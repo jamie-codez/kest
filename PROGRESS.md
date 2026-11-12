@@ -111,3 +111,8 @@ See `docs/nestjs-parity.md` and the docs page "What is not built yet". The impor
 - Toolchain: Gradle 9.9.1, Kotlin 2.3.21, KSP 2.3.13 (Kotlin 2.0.21 could not generate POMs under Gradle 9). The processor now writes no declared result type for handlers whose inferred type cannot be written in source (new KSP reports them as error types).
 - Publishing: POM metadata and a GitHub Packages repository (only when `GITHUB_TOKEN` is set), BOM included; `release` workflow with semantic-release (Conventional Commits), CLI zip/tar and `install.sh` attached to each GitHub release; `ci` workflow for pull requests.
 - Not done: Maven Central (needs a verified namespace for `io.kest.framework` and signing); packages on GitHub Packages need a token even to read; other JVM languages (Scala, Groovy, Clojure) are not supported.
+
+## Plan (in order)
+
+1. Load testing (last item of the framework plan, still deferred).
+2. After the load test: support for Scala, Groovy and Clojure, and for Maven builds (requested by the user).

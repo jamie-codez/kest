@@ -112,7 +112,8 @@ class Pong(val id: Int)
 
 @Injectable
 class StreamSagas {
-    companion object { val log: MutableList<String> = Collections.synchronizedList(ArrayList()) }
+    // copy-on-write: tests iterate it (count, filter) while saga threads append, which a synchronized list does not allow
+    companion object { val log: MutableList<String> = java.util.concurrent.CopyOnWriteArrayList() }
     @CommandHandler fun remind(c: Remind) { log += "remind:${c.cart}" }
     @CommandHandler fun batch(c: Batch) { log += "batch:${c.carts.sorted().joinToString(",")}" }
     @CommandHandler fun pong(c: Pong) { log += "pong:${c.id}" }

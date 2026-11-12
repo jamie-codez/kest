@@ -10,8 +10,8 @@ Kest wires your application **at build time**: a processor reads your annotated 
 |---|---|---|
 | **Kotlin** | supported, the primary language | [Start with Gradle](/docs/getting-started/gradle), or `kest new` |
 | **Java** | supported and tested (`examples/java-api`, with a real PostgreSQL) | Gradle with the Kotlin plugin hosting KSP: [Start with Gradle](/docs/getting-started/gradle#java), [Using Kest from Java](/docs/guides/java) |
-| **Scala, Groovy, Clojure, others** | **not supported** | see below |
-| Maven build for Kotlin or Java | **not supported** | KSP only runs under Gradle |
+| **Scala, Groovy, Clojure, others** | **not supported yet** (planned) | see below |
+| Maven build for Kotlin or Java | **not supported yet** (planned) | KSP only runs under Gradle |
 
 ## Why other languages do not work (yet)
 
@@ -33,7 +33,7 @@ There is also a low-level entry point that takes hand-written module descriptors
 
 Both languages can live in the same project, and a library written in one can be used from the other.
 
-If a Scala, Groovy or Clojure integration matters to you, tell us which and how you would use it: it would need its own build-time processor, which is a real piece of work and not planned yet.
+**Planned:** support for Scala, Groovy and Clojure, and for Maven builds, is on the roadmap. It comes **after the load test**, which is itself the last item of the current plan. It needs a build-time processor per language (or a language-neutral one) and a Maven plugin, so it is a real piece of work; the table above says what works today.
 
 
 ## Read more
