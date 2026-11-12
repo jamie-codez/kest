@@ -1,0 +1,150 @@
+---
+title: "Reliability"
+description: "Circuit breakers, bulkheads, time limits, fallbacks, retries with jitter, idempotency keys and distributed locks."
+---
+
+Production traffic means slow dependencies, retries and several instances. These packages are the Kest answer to the NestJS reliability recipes: resilience, idempotency keys and distributed locks.
+
+## Resilience (`resilience`)
+
+Method decorators, like `@Retry` and `@Cacheable`. The class and method must be `open`; several decorators nest in the order written, the first outermost.
+
+```kotlin
+@Injectable
+open class PriceClient(private val http: HttpClient) {
+    @CircuitBreaker(name = "price", failureThreshold = 5, openMillis = 30_000, ignore = [NotFoundException::class])
+    @TimeLimit(2_000)
+    @Fallback("cached")
+    open fun price(sku: String): Price = http.get("https://pricing/api/$sku")
+
+    open fun cached(sku: String, cause: Throwable): Price = lastKnown(sku)      // the arguments, and optionally the cause
+
+    @Bulkhead(name = "reports", maxConcurrent = 4, maxWaitMillis = 200)
+    open fun report(): Report = ...
+
+    @RetryWith(attempts = 4, delayMillis = 100, multiplier = 2.0, maxDelayMillis = 5_000, jitter = 0.2, stopOn = [IllegalArgumentException::class])
+    open fun send(m: Message) = ...
+}
+```
+
+| Decorator | Behaviour |
+|---|---|
+| `@CircuitBreaker` | After `failureThreshold` failures in a row the circuit opens and calls fail at once with `CircuitOpenException` for `openMillis`. Then `halfOpenCalls` trial calls go through: a success closes it, a failure opens it again. `on` limits what counts, `ignore` exempts exceptions. Methods that return a `CompletionStage` are judged by the future. |
+| `@Bulkhead` | At most `maxConcurrent` calls at once, others wait up to `maxWaitMillis` and then get `BulkheadFullException`, so one slow dependency cannot use every thread. |
+| `@TimeLimit(ms)` | `OperationTimeoutException` when the call takes longer; the call is interrupted. |
+| `@Fallback("method")` | Calls another method with the same arguments (plus the exception, if it takes one) when the call fails. |
+| `@RetryWith` | Like `@Retry`, with exponential growth up to a ceiling, random jitter so clients that failed together do not retry together, and `stopOn`. An open circuit is never retried. |
+
+`Resilience.states()` returns the state of every circuit, for a health indicator or a metric. Breaker state is per name (the method when no name is given) and per process.
+
+## Idempotency keys (`idempotency`)
+
+The Stripe-style `Idempotency-Key` header, so a client can retry a `POST` after a timeout without charging twice.
+
+```kotlin
+Kest.run<AppModule>().startHttp(NettyHttpAdapter(8080)) {
+    useMiddleware(IdempotencyMiddleware(IdempotencyOptions().apply { required = true; ttl = Duration.ofHours(24) }))
+}
+```
+
+| Situation | Result |
+|---|---|
+| first request with a key | runs, and the response is stored |
+| the same key, same request | the stored response again, with `Idempotent-Replayed: true`; the handler does not run |
+| the same key while the first is still running | `409` with `Retry-After` |
+| the same key, different method, path, query or body | `422` |
+| a `5xx` response | not stored, so the retry runs again |
+| no key | passes through, or `400` when `required` |
+
+Keys are private to the caller (by default scoped by the `Authorization` header). The store is `InMemoryIdempotencyStore`; implement `IdempotencyStore` over Redis or a table to share it between instances.
+
+## Distributed locks (`locks`, `locks-redis`)
+
+```kotlin
+Kest.run<AppModule> { import(LocksModule.forRoot(RedisLockStore("redis", 6379))) }      // no argument: in-process only
+
+@Injectable
+open class Billing(private val locks: LockService) {
+    @Locked("invoice:{0}", waitMillis = 5_000)                       // {0} is the first argument
+    open fun pay(invoiceId: String) { ... }
+
+    @Locked("nightly-report", skipIfLocked = true)                   // run on one instance only: the others return at once
+    open fun nightly() { ... }
+
+    fun manual() = locks.withLock("rebuild", ttl = Duration.ofMinutes(5)) { ... }
+    fun maybe() = locks.ifFree("cleanup") { ... }                    // null when somebody else holds it
+}
+```
+
+Every lock has a lease (`ttl`) so a crashed holder cannot block others forever, and a unique token so only the holder can release it: a holder whose lease ran out cannot free the lock of whoever took it next. `Lock.renew(ttl)` extends the lease of a long job and returns false if it was lost. With one Redis node, a failover can grant a lock twice, so keep leases short and renew them for jobs that must never overlap.
+
+Import `LocksModule` in the module that uses `@Locked`.
+
+## Transactional outbox (`outbox`)
+
+Write the message in the same transaction as your data. A relay delivers it afterwards, so a crash can no longer lose the announcement, and a rolled-back change announces nothing.
+
+```kotlin
+OutboxModule.forRoot {
+    store = SqlOutboxStore(ds)                       // PostgreSQL or MySQL; creates the kest_outbox table
+    on("order.created") { m -> kafka.emit("orders", m.payload) }
+    on("user.*") { m -> ... }                        // prefix match
+}
+
+tx.run { orders.save(order); outbox.publish("order.created", mapOf("id" to order.id)) }
+```
+
+Delivery is at least once, so use `m.id` as an idempotency key downstream. Failures retry with exponential backoff and, after `maxAttempts`, are parked as dead letters (`deadLetters()`, `revive(id)`). Several instances can run relays on one table: a conditional UPDATE decides who gets each message, and a claimed message nobody finishes becomes due again. Order is preserved within one relay, not across retries. SQL databases only; there is no MongoDB store.
+
+## Durable workflows (`workflow`)
+
+A multi-step process written as ordinary code that survives crashes and deploys.
+
+```kotlin
+WorkflowModule.forRoot {
+    store = SqlWorkflowStore(ds)
+    workflow("order") { ctx ->
+        val charge = ctx.step("charge", retries = 3) { payments.charge(ctx.input["card"]) }
+        ctx.waitForEvent("approved", Duration.ofDays(2)) ?: return@workflow "expired"
+        ctx.step("ship") { shipping.create(charge) }
+        ctx.sleep("survey-delay", Duration.ofDays(3))
+        ctx.step("survey") { mail.send(...) }
+    }
+}
+val id = engine.start("order", mapOf("card" to "tok_1")); engine.signal(id, "approved")
+```
+
+Each step's result is stored. After a restart the function runs again from the top and finished steps return their stored result instead of running, so a payment is never taken twice. Sleeps and waits park the run without holding a thread. Rules: take time, randomness and I/O only inside `step { }`; step results are JSON values (maps, lists, strings, numbers, booleans), on the first run too. A step that outlasts `leaseMillis` may be run by another instance as well.
+
+## Webhooks (`webhooks`)
+
+```kotlin
+val sender = WebhookSender()
+sender.subscribe("https://customer.example/hook", secret, "order.*")
+sender.publish("order.paid", mapOf("id" to 7))      // signed, retried with backoff, same webhook-id on every attempt
+
+useGuards(WebhookGuard("whsec_..."))                 // incoming: Standard Webhooks, GitHub or Stripe signatures
+WebhookVerifier(listOf(newSecret, oldSecret))        // key rotation
+```
+
+Requests carry `webhook-id`, `webhook-timestamp` and `webhook-signature` (HMAC-SHA256). A 4xx answer other than 408, 425 and 429 is not retried. Private and loopback targets are refused by default. For delivery that survives a crash, publish through the outbox and call `deliver` from its handler.
+
+## MCP server (`mcp`)
+
+Let AI assistants call into your application over the Model Context Protocol (JSON-RPC over HTTP).
+
+```kotlin
+@Injectable class Inventory {
+    @McpTool("find_product", "Looks a product up by SKU", readOnly = true) fun find(sku: String): Product? = ...
+    @McpResource("inventory://low-stock", "Low stock") fun lowStock() = ...
+    @McpPrompt("restock_plan", "Drafts a plan") fun plan(category: String) = "Plan a restock for $category."
+}
+Kest.run<AppModule> { import(McpModule.forRoot { name = "inventory"; bearerToken = System.getenv("MCP_TOKEN") }) }
+startHttp(NettyHttpAdapter(8080)) { useMiddleware(mcp.middleware("/mcp")) }
+```
+
+Parameter names and types become the tool's input schema. A tool that throws is reported to the model as `isError`, not as a protocol error. Tools without annotations: `tool("echo", "...", mapOf("text" to "string")) { args -> ... }`. Supported: initialize, ping, tools, resources (fixed URIs), prompts, batches. Not supported: stdio transport, server-sent streaming, resource templates and subscriptions, OAuth.
+
+## Lazy-loaded modules
+
+`LazyModuleLoader.load(ReportsModule::class)` (or `container.load(...)`) registers a module and its imports after start-up and runs their lifecycle hooks. Loading twice does nothing. Controllers' routes and handlers read when a server starts (`@OnEvent`, `@Cron`, `@MessagePattern`) are not picked up from a module loaded later, so use it for services.

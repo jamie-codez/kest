@@ -1,0 +1,67 @@
+package io.kest.orm
+
+import io.kest.core.OnShutdown
+
+/**
+ * Holds every database the application talks to, by name. Several can be open at once, of different kinds:
+ * ```
+ * val orm = Orm {
+ *     postgres("main", "jdbc:postgresql://localhost/app", user = "app", password = "...")
+ *     mysql("reports", "jdbc:mysql://localhost/reports", user = "ro", password = "...")
+ *     mongo("events", "mongodb://localhost", database = "events")
+ * }
+ * ```
+ * Each plugin (orm-postgres, orm-mysql, orm-mongo) adds its own builder function. Provide it with
+ * `Kest.run<AppModule> { override<Orm>(orm) }`; repositories bind to a connection with `@Repository(connection = "main")`.
+ */
+@io.kest.core.Provided
+class Orm private constructor(private val stores: Map<String, Datastore>) : OnShutdown, AutoCloseable {
+
+    class Builder {
+        @PublishedApi internal val stores = LinkedHashMap<String, Datastore>()
+
+        /** Create missing tables / collections as repositories start (like TypeORM `synchronize`). For development; use migrations in production. */
+        var synchronize: Boolean = false
+
+        /** What database plugins call from their builder functions. */
+        fun add(store: Datastore) {
+            if (stores.put(store.name, store) != null) throw OrmException("Two connections are named '${store.name}'")
+        }
+    }
+
+    val connections: Set<String> get() = stores.keys
+
+    /** [name], or when empty the application's only connection (or the one called `default`). */
+    fun resolveConnection(name: String): String = when {
+        name.isNotEmpty() -> name
+        DEFAULT in stores -> DEFAULT
+        stores.size == 1 -> stores.keys.first()
+        else -> throw OrmException("There is more than one connection (${stores.keys.joinToString()}): say which one, with @InjectRepository(Entity::class, \"name\") or @Entity(connection = \"name\")")
+    }
+
+    fun connection(name: String = DEFAULT): Datastore = stores[name]
+        ?: throw OrmException("No connection named '$name'. Configured: ${stores.keys.joinToString().ifEmpty { "none" }}")
+
+    /** Runs [block] in one atomic transaction on connection [name]. Nested calls on the same connection join it. */
+    fun <R> transaction(name: String = DEFAULT, block: () -> R): R = connection(name).transaction(block)
+
+    fun <R> transaction(name: String = DEFAULT, options: TransactionOptions, block: () -> R): R = connection(name).transaction(options, block)
+
+    /** The transaction managers of every connection. */
+    val transactions: TransactionManagers by lazy { TransactionManagers(this) }
+
+    /** Creates missing tables / collections on every connection (development convenience, like TypeORM `synchronize`). */
+    fun createSchema() = stores.values.forEach { it.createSchema() }
+
+    override fun onShutdown() = close()
+    override fun close() = stores.values.forEach { runCatching { it.close() } }.let { }
+
+    companion object {
+        const val DEFAULT = "default"
+        operator fun invoke(configure: Builder.() -> Unit): Orm {
+            val b = Builder().apply(configure)
+            b.stores.values.forEach { it.synchronize = b.synchronize }
+            return Orm(b.stores.toMap())
+        }
+    }
+}

@@ -1,0 +1,110 @@
+---
+title: "Security"
+description: "JWT, passwords with PBKDF2, bcrypt or argon2id, OAuth and social login, sessions, CSRF, rate limiting and headers."
+---
+
+## JWT
+
+```kotlin
+Kest.run<AppModule> { import(JwtModule.register { secret = System.getenv("JWT_SECRET"); expiresIn = Duration.ofHours(1) }) }
+
+@Injectable
+class AuthService(private val jwt: JwtService, private val users: UserService, private val hasher: PasswordHasher) {
+    fun login(email: String, password: String): String {
+        val user = users.byEmail(email)?.takeIf { hasher.verify(password, it.passwordHash) } ?: throw UnauthorizedException("Bad credentials")
+        return jwt.sign(mapOf("sub" to user.id, "roles" to user.roles))
+    }
+}
+```
+
+`JwtService` signs and verifies HS256, HS384, HS512 and RS256 (set `privateKeyPem` and `publicKeyPem`). `JwtAuthGuard` protects routes and sets the principal; `@Public` exempts one; `@Role("admin")` and `@Roles(...)` then check it. API-key and Basic strategies work the same way through `StrategyGuard`.
+
+```kotlin
+app.http(adapter) { useGuards(JwtAuthGuard::class) }
+```
+
+## Passwords
+
+`PasswordHasher` hashes with one of three algorithms. The result is a self-describing string, so **any hasher verifies any hash**: change the algorithm for new passwords and old ones keep working, then upgrade each on login.
+
+```kotlin
+val hasher = PasswordHasher.argon2id()           // or bcrypt(cost = 12), or pbkdf2()
+val stored = hasher.hash("secret")
+
+if (hasher.verify(password, user.hash) && hasher.needsRehash(user.hash)) {
+    users.save(user.copy(hash = hasher.hash(password)))        // moved to the current algorithm or stronger settings
+}
+```
+
+| Algorithm | Factory | Notes |
+|---|---|---|
+| PBKDF2-HMAC-SHA256 | `pbkdf2(iterations = 210_000)` | JDK only, no extra library |
+| bcrypt | `bcrypt(cost = 12)` | uses the first 72 bytes of the password; `$2y$` hashes from other tools verify |
+| argon2id | `argon2id(memoryKb = 65_536, iterations = 3, parallelism = 1)` | the OWASP minimum by default; the PHC string format, so hashes from the reference implementation verify |
+
+bcrypt and argon2id use Bouncy Castle, which is **not bundled**: add `org.bouncycastle:bcprov-jdk18on` to your build to use them (a clear error says so if it is missing). `needsRehash` is true for another algorithm, a lower cost, less memory, or fewer iterations than this instance wants.
+
+## OAuth 2.0 and social login
+
+`OAuth2Provider` is the OAuth 2.0 authorization-code flow with PKCE and a signed state cookie. The full guide, with Google, GitHub, Microsoft, Facebook, X and Apple, is [Social login](/docs/security/social-login).
+
+```kotlin
+val google = OAuth2Provider.google {
+    clientId = System.getenv("GOOGLE_ID"); clientSecret = System.getenv("GOOGLE_SECRET")
+    redirectUri = "https://app.example.com/auth/google/callback"
+    stateSecret = System.getenv("OAUTH_STATE_SECRET")                // 16+ characters, the same on every instance
+}
+
+@Controller("/auth/google")
+class GoogleAuth(private val jwt: JwtService, private val users: UserService) {
+    @Public @Get fun login(@Response res: RawResponse) { google.begin(res) }          // redirects to Google
+
+    @Public @Get("/callback")
+    fun callback(ctx: HttpContext): TokenDto {
+        val profile = google.complete(ctx)                  // checks state and PKCE, exchanges the code, loads the profile
+        val user = users.findOrCreate(profile.provider, profile.id, profile.email, profile.name)
+        return TokenDto(jwt.sign(mapOf("sub" to user.id)))
+    }
+}
+```
+
+Presets: `google`, `github` (fetches the primary verified email when it is private), `microsoft(tenant)`, and `custom(name) { authorizeUrl; tokenUrl; userInfoUrl; ... }` for any OAuth 2 or OpenID Connect provider. The profile carries the provider's stable `id` (store that, not the email), `email`, `name`, `avatarUrl`, the tokens and the raw answer.
+
+How it stays safe: the state and the PKCE verifier travel in a signed, ten minute, single-use cookie, so no server state is needed and several instances work together. A forged or missing state, a tampered cookie, a refused code and an `error=` answer are all 401s.
+
+<Callout type="note" title="What is tested">
+The flow is tested end to end against a local provider written for the test (code exchange, PKCE verification, user info, forged and replayed state). The Google, GitHub and Microsoft presets use those providers' documented endpoints but were **not** run against the real services.
+</Callout>
+
+## Rate limiting
+
+```kotlin
+ThrottlerModule.forRoot { limit = 100 }
+app.http(adapter) { useGuards(ThrottlerGuard::class) }
+```
+
+With `throttler-redis` the counters are atomic Lua scripts in Redis, so several instances share one limit.
+
+## Sessions, CSRF and headers
+
+`useSession` keeps sessions in memory, or in Redis with `session-redis` so any instance can serve any request. `useCsrf` adds double-submit-cookie protection, `useSecurityHeaders` the helmet-style headers, `enableCors` CORS.
+
+## `@Authenticated`: protect a controller or single methods
+
+```kotlin
+@Controller("/orders") @Authenticated                 // every method needs a signed-in caller
+class OrdersController {
+    @Get fun mine() = ...
+    @Public @Get("/health") fun health() = "ok"        // opts one method out
+}
+
+@Controller("/admin")
+class AdminController {
+    @Get("/stats") fun stats() = ...                   // open
+    @Authenticated @Roles("admin") @Delete("/{id}") fun remove(@Param id: String) = ...   // only this one is protected
+}
+```
+
+`@Authenticated` on a class covers all its methods; on a method it covers that one. No global guard is needed. The caller is authenticated by whichever `Authenticator` providers exist:
+`JwtModule` provides one (Bearer tokens), and `AuthenticationModule.forRoot(ApiKeyStrategy(...), BasicStrategy { user, pass -> ... })` adds others. A missing or bad credential is a `401`, a missing role (`@Roles`) a `403`.
+It works the same on [GraphQL resolvers](/platform/graphql). A global `useGuards(JwtAuthGuard::class)` that has already set the principal is respected.

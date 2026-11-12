@@ -1,0 +1,43 @@
+---
+title: "Events and scheduling"
+description: "In-process events with wildcards and priorities, and cron, interval and timeout jobs."
+---
+
+## Events
+
+`event-emitter` is `@nestjs/event-emitter`.
+
+```kotlin
+@Injectable
+class Billing {
+    @OnEvent("order.created") fun charge(e: OrderCreated) { ... }
+    @OnEvent("order.*", priority = 10) fun audit(e: Any) { ... }       // wildcards; higher priority first
+}
+
+@Injectable
+class Orders(private val events: EventEmitter) {
+    fun place(o: Order) { events.emit("order.created", OrderCreated(o.id)) }       // runs the handlers, returns whether any listened
+}
+```
+
+Import `EventEmitterModule.forRoot()`. Handlers run in the emitting thread, one after another; an exception in one is logged and the others still run. `emitAsync` runs them on virtual threads.
+
+## Scheduling
+
+`schedule` is `@nestjs/schedule`.
+
+```kotlin
+@Injectable
+class Jobs(private val orders: OrderService) {
+    @Cron("0 0 2 * * *", timeZone = "Europe/London") fun nightly() { orders.archive() }     // 5 or 6 fields; MON-FRI, */5, a-b/n, JAN...
+    @Interval(30_000) fun poll() { ... }                                                     // every 30 s
+    @Timeout(5_000) fun once() { ... }                                                       // once, 5 s after start
+    @Cron("*/10 * * * * *", name = "sync", allowOverlap = false) fun sync() { ... }
+}
+```
+
+`CronExpression.EVERY_5_MINUTES` and friends are ready-made strings. `SchedulerRegistry` lets you add, stop and delete jobs at run time. By default a run that is still going when the next fires is **skipped** (`allowOverlap = false`).
+
+<Callout type="warning" title="Every instance runs it">
+Scheduled methods run on **every** instance of the application. To run something once per cluster, make it a [repeatable queue job](/docs/messaging/queues): its occurrences are claimed in Redis, so exactly one instance runs each.
+</Callout>

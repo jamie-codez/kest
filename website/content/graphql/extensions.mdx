@@ -1,0 +1,26 @@
+---
+title: "Extensions"
+description: "Add your own data to the response's extensions."
+---
+{/* gen-pages */}
+
+A GraphQL response may carry an `extensions` object next to `data` and `errors`. Set `responseExtensions` to compute it for every result:
+
+```kotlin
+useGraphQL {
+    schema = SDL
+    responseExtensions = { result -> mapOf("requestId" to RequestContext.current()?.requestId, "errors" to result.errors.size) }
+}
+```
+
+```json
+{ "data": { "greeting": "hello" }, "extensions": { "requestId": "9f1c", "errors": 0 } }
+```
+
+Errors already carry `extensions.code` and `extensions.status` (see [Resolvers](/docs/graphql/resolvers)); your entries are merged with whatever the engine adds.
+
+
+## Read more
+
+- [Plugins](/docs/graphql/plugins)
+- [Resolvers](/docs/graphql/resolvers)

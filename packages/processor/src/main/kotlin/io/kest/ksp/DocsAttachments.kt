@@ -1,0 +1,192 @@
+package io.kest.ksp
+
+import com.google.devtools.ksp.symbol.ClassKind
+import com.google.devtools.ksp.symbol.KSAnnotated
+import com.google.devtools.ksp.symbol.KSAnnotation
+import com.google.devtools.ksp.symbol.KSClassDeclaration
+import com.google.devtools.ksp.symbol.KSType
+import com.google.devtools.ksp.symbol.KSValueParameter
+
+/** Set per processing run: true when the app has `io.kest.framework:api-docs` on its classpath, so generated code may reference it. */
+object Features { @Volatile var docs = false }
+
+private const val DOCS = "io.kest.apidocs."
+private const val API_TAG = DOCS + "ApiTag"
+private const val API_OPERATION = DOCS + "ApiOperation"
+private const val API_RESPONSE = DOCS + "ApiResponse"
+private const val API_PROPERTY = DOCS + "ApiProperty"
+private const val API_PARAM = DOCS + "ApiParam"
+private const val API_BODY = DOCS + "ApiBody"
+private const val API_HIDDEN = DOCS + "ApiHidden"
+private const val API_BEARER = DOCS + "ApiBearerAuth"
+private const val HTTP_ROLE = "io.kest.http.Role"
+private const val HTTP_ROLES = "io.kest.http.Roles"
+private const val HTTP_GUARDED = "io.kest.http.Guarded"
+private const val HTTP_METADATA = "io.kest.http.Metadata"
+
+/**
+ * io.kest.apidocs: turns each controller into a `ControllerDoc` (operations, parameter and body types, response shapes,
+ * validation constraints, roles, decorators) attached to its provider. Nothing is read by reflection at runtime.
+ */
+class DocsAttachmentGenerator : AttachmentGenerator {
+
+    override fun generate(provider: ProviderInfo, indent: String): String? {
+        if (!Features.docs) return null
+        if (provider.basePath == null || provider.routes.isEmpty()) return null
+        val decl = provider.decl
+        if (decl.annotation(API_HIDDEN) != null) return null
+
+        val schemas = SchemaCollector()
+        val tag = decl.annotation(API_TAG)
+        val tagName = tag?.string("name")?.ifBlank { null } ?: decl.simpleName.asString().removeSuffix("Controller")
+        val classRoles = rolesOf(decl)
+        val ops = provider.routes.filter { it.fn.annotation(API_HIDDEN) == null }.map { operation(decl, it, classRoles, schemas) }
+        val items = ops.joinToString(",\n$indent        ", "listOf(\n$indent        ", "\n$indent    )")
+        return "io.kest.apidocs.ControllerDoc(tag = ${kstr(tagName)}, tagDescription = ${kstr(tag?.string("description") ?: "")}, " +
+            "operations = ${if (ops.isEmpty()) "listOf()" else items}, schemas = ${schemas.render()})"
+    }
+
+    private fun rolesOf(target: KSAnnotated): List<String> = target.annotations.flatMap { a ->
+        when (a.fqn()) {
+            HTTP_ROLE -> listOf(a.string("value"))
+            HTTP_ROLES -> a.strings("value")
+            else -> emptyList()
+        }
+    }.toList()
+
+    private fun operation(owner: KSClassDeclaration, r: RouteInfo, classRoles: List<String>, schemas: SchemaCollector): String {
+        val fn = r.fn
+        val op = fn.annotation(API_OPERATION)
+        val doc = fn.docString?.trim().orEmpty()
+        val docSummary = doc.lineSequence().firstOrNull { it.isNotBlank() }?.trim()?.removeSuffix(".").orEmpty()
+        val summary = op?.string("summary")?.ifBlank { null } ?: docSummary.ifBlank { humanize(fn.simpleName.asString()) }
+        val description = op?.string("description")?.ifBlank { null } ?: doc.lineSequence().drop(1).joinToString("\n").trim()
+        val deprecated = op?.bool("deprecated") == true || fn.annotation("kotlin.Deprecated") != null
+
+        val roles = rolesOf(fn).ifEmpty { classRoles }
+        val secured = roles.isNotEmpty() || fn.annotation(API_BEARER) != null || owner.annotation(API_BEARER) != null
+
+        val decorators = (fn.annotations + owner.annotations).mapNotNull { decoratorLabel(it) }.distinct().toList()
+
+        val kotlinParams = fn.parameters.associateBy { it.name?.asString() }
+        val params = r.params.filter { it.kind == "PARAM" || it.kind == "QUERY" || it.kind == "HEADER" }.map { p ->
+            val meta = kotlinParams[p.name]?.annotation(API_PARAM) ?: fn.parameters.firstOrNull { it.name?.asString() == p.name }?.annotation(API_PARAM)
+            val location = when (p.kind) { "PARAM" -> "path"; "QUERY" -> "query"; else -> "header" }
+            val required = p.kind == "PARAM" || !p.optional
+            "io.kest.apidocs.ParamDoc(${kstr(p.name)}, ${kstr(location)}, ${typeExpr(p.type, schemas)}, $required, ${kstr(meta?.string("description") ?: "")}, ${kstr(meta?.string("example") ?: "")})"
+        }
+        val bodyParam = r.params.firstOrNull { it.kind == "BODY" }
+        val bodyAnn = fn.annotation(API_BODY)
+        val body = bodyParam?.let { "io.kest.apidocs.BodyDoc(${typeExpr(it.type, schemas)}, ${kstr(bodyAnn?.string("description") ?: "")}, ${kstr(bodyAnn?.string("example") ?: "")})" }
+
+        val declared = fn.annotations.filter { it.fqn() == API_RESPONSE }.toList()
+        val responses = ArrayList<String>()
+        fun response(status: Int, text: String, type: String?) = responses.add("io.kest.apidocs.ResponseDoc($status, ${kstr(text)}, ${type ?: "null"})")
+        for (a in declared) {
+            val t = (a.arg("type") as? KSType)?.takeIf { it.declaration.qualifiedName?.asString() != "kotlin.Unit" }
+            val status = a.int("status", 200)
+            response(status, a.string("description").ifBlank { reason(status) }, t?.let { typeExpr(it, schemas) } ?: if (status >= 400) "io.kest.apidocs.T.ref(\"ErrorResponse\")" else null)
+        }
+        if (declared.none { it.int("status", 0) in 200..299 }) {
+            val status = if (r.returnType == null) 204 else if (r.method == "POST") 201 else 200
+            responses.add(0, "io.kest.apidocs.ResponseDoc($status, ${kstr(reason(status))}, ${r.returnType?.let { typeExpr(it, schemas) } ?: "null"})")
+        }
+        val error = "io.kest.apidocs.T.ref(\"ErrorResponse\")"
+        if ((body != null || params.isNotEmpty()) && declared.none { it.int("status", 0) == 400 }) response(400, "Malformed request or failed validation", error)
+        if (secured && declared.none { it.int("status", 0) == 401 }) response(401, "Missing or invalid token", error)
+        if (roles.isNotEmpty() && declared.none { it.int("status", 0) == 403 }) response(403, "The caller lacks the required role", error)
+
+        return "io.kest.apidocs.OperationDoc(method = ${kstr(r.method)}, path = ${kstr(r.path)}, name = ${kstr(fn.simpleName.asString())}, " +
+            "summary = ${kstr(summary)}, description = ${kstr(description)}, deprecated = $deprecated, secured = $secured, " +
+            "roles = ${strList(roles)}, decorators = ${strList(decorators)}, " +
+            "params = listOf(${params.joinToString(", ")}), body = ${body ?: "null"}, responses = listOf(${responses.joinToString(", ")}))"
+    }
+
+    /** "RateLimit(perMinute=30)" for custom decorators; roles are shown separately, plain framework markers are skipped. */
+    private fun decoratorLabel(a: KSAnnotation): String? {
+        val decl = a.annotationType.resolve().declaration as? KSClassDeclaration ?: return null
+        val name = decl.qualifiedName?.asString() ?: return null
+        if (name == HTTP_ROLE || name == HTTP_ROLES) return null
+        if (decl.annotation(HTTP_GUARDED) == null && decl.annotation(HTTP_METADATA) == null) return null
+        val args = a.arguments.filter { it.name != null }.joinToString(", ") { "${it.name!!.asString()}=${show(it.value)}" }
+        return if (args.isEmpty()) decl.simpleName.asString() else "${decl.simpleName.asString()}($args)"
+    }
+
+    private fun show(v: Any?): String = when (v) {
+        is List<*> -> v.joinToString(", ", "[", "]") { show(it) }
+        is KSType -> v.declaration.simpleName.asString()
+        else -> v.toString()
+    }
+
+    private fun strList(items: List<String>) = if (items.isEmpty()) "listOf()" else items.joinToString(", ", "listOf(", ")") { kstr(it) }
+    private fun reason(status: Int) = when (status) { 200 -> "Success"; 201 -> "Created"; 204 -> "No content"; 400 -> "Bad request"; 401 -> "Unauthorized"; 403 -> "Forbidden"; 404 -> "Not found"; 409 -> "Conflict"; else -> "Response" }
+    private fun humanize(fn: String) = fn.replace(Regex("([a-z0-9])([A-Z])"), "$1 $2").replaceFirstChar { it.uppercase() }
+}
+
+private fun KSAnnotation.fqn(): String? = (annotationType.resolve().declaration as? KSClassDeclaration)?.qualifiedName?.asString()
+
+/** Collects the DTO classes reachable from a controller's parameters and return types. */
+private class SchemaCollector {
+    private val rendered = LinkedHashMap<String, String>()
+    private val inProgress = HashSet<String>()
+
+    fun render(): String = if (rendered.isEmpty()) "listOf()" else rendered.values.joinToString(", ", "listOf(", ")")
+
+    fun add(decl: KSClassDeclaration) {
+        val name = decl.simpleName.asString()
+        if (name in rendered || !inProgress.add(name)) return
+        val rows = membersOf(decl).map { m ->
+            val pname = m.name
+            val meta = m.annotation(API_PROPERTY)
+            val t = m.type
+            val constraints = m.annotations.mapNotNull(::constraint).distinct()
+            // Java fields cannot say "required": treat those with a presence constraint (or a primitive type) as required.
+            val required = if (decl.isJava) (!m.nullable || constraints.any { it.startsWith("NotBlank") || it.startsWith("NotEmpty") }) else !t.isMarkedNullable && !m.hasDefault
+            "io.kest.apidocs.PropDoc(${kstr(pname)}, ${typeExpr(t, this)}, $required, " +
+                "${kstr(meta?.string("description") ?: "")}, ${kstr(meta?.string("example") ?: "")}, " +
+                "${if (constraints.isEmpty()) "listOf()" else constraints.joinToString(", ", "listOf(", ")") { kstr(it) }})"
+        }
+        rendered[name] = "io.kest.apidocs.SchemaDoc(${kstr(name)}, ${kstr(decl.docString?.trim() ?: "")}, listOf(${rows.joinToString(", ")}))"
+        inProgress.remove(name)
+    }
+
+    private fun constraint(a: Ann): String? {
+        val fqn = a.fqn ?: return null
+        if (!fqn.startsWith("io.kest.validation.")) return null
+        val args = a.args.filter { it.first !in setOf("message", "groups") && it.second != null }
+            .joinToString(" ") { (k, v) -> "$k=${if (v is List<*>) v.joinToString("|") else if (v is SrcRef) v.name else v}" }
+        return fqn.substringAfterLast('.') + if (args.isEmpty()) "" else " $args"
+    }
+}
+
+private fun typeExpr(t: KSType, schemas: SchemaCollector): String {
+    val n = "nullable = ${t.isMarkedNullable}"
+    val d = t.declaration as? KSClassDeclaration
+    val q = d?.qualifiedName?.asString()
+    val T = "io.kest.apidocs.T"
+    return when {
+        q == "kotlin.String" || q == "kotlin.Char" -> "$T.string(nullable = ${t.isMarkedNullable})"
+        q == "java.util.UUID" -> "$T.string(\"uuid\", ${t.isMarkedNullable})"
+        q == "kotlin.Int" || q == "kotlin.Short" || q == "kotlin.Byte" -> "$T.int($n)"
+        q == "kotlin.Long" -> "$T.long($n)"
+        q == "kotlin.Double" -> "$T.number(\"double\", ${t.isMarkedNullable})"
+        q == "kotlin.Float" -> "$T.number(\"float\", ${t.isMarkedNullable})"
+        q == "java.math.BigDecimal" -> "$T.number(\"decimal\", ${t.isMarkedNullable})"
+        q == "kotlin.Boolean" -> "$T.bool($n)"
+        q == "java.time.Instant" || q == "java.time.LocalDateTime" || q == "java.time.OffsetDateTime" || q == "java.time.ZonedDateTime" -> "$T.string(\"date-time\", ${t.isMarkedNullable})"
+        q == "java.time.LocalDate" -> "$T.string(\"date\", ${t.isMarkedNullable})"
+        q == "kotlin.ByteArray" -> "$T.string(\"byte\", ${t.isMarkedNullable})"
+        q == "kotlin.Any" -> "$T.any($n)"
+        q in setOf("kotlin.collections.List", "kotlin.collections.Set", "kotlin.collections.Collection", "kotlin.collections.Iterable",
+            "kotlin.collections.MutableList", "kotlin.collections.MutableSet", "kotlin.collections.MutableCollection", "java.util.List", "java.util.Set") ->
+            "$T.array(${t.arguments.firstOrNull()?.type?.resolve()?.let { typeExpr(it, schemas) } ?: "$T.any()"}, ${t.isMarkedNullable})"
+        q == "kotlin.collections.Map" || q == "kotlin.collections.MutableMap" || q == "java.util.Map" ->
+            "$T.map(${t.arguments.getOrNull(1)?.type?.resolve()?.let { typeExpr(it, schemas) } ?: "$T.any()"}, ${t.isMarkedNullable})"
+        d != null && d.classKind == ClassKind.ENUM_CLASS ->
+            "$T.enum(listOf(${d.declarations.filterIsInstance<KSClassDeclaration>().filter { it.classKind == ClassKind.ENUM_ENTRY }.joinToString(", ") { kstr(it.simpleName.asString()) }}), ${t.isMarkedNullable})"
+        d != null && d.classKind == ClassKind.CLASS && (d.primaryConstructor != null || d.isJava) -> { schemas.add(d); "$T.ref(${kstr(d.simpleName.asString())}, ${t.isMarkedNullable})" }
+        else -> "$T.any($n)"
+    }
+}
+
+private fun com.google.devtools.ksp.symbol.KSClassDeclaration.getDeclaredProperties() = this.declarations.filterIsInstance<com.google.devtools.ksp.symbol.KSPropertyDeclaration>()

@@ -1,0 +1,76 @@
+---
+title: "Overview"
+description: "Connect to one or several databases and bind entities to them."
+---
+{/* gen-pages */}
+
+Kest has its own ORM (object-relational mapper): you describe your data as Kotlin classes (**entities**), and repositories give you methods to save and find them, without writing SQL for the common cases. The same entity model works on **PostgreSQL, MySQL and MongoDB**.
+
+```mermaid
+flowchart LR
+  E["@Entity data class Order"] --> R["@Repository interface OrderRepository"]
+  R --> D[(PostgreSQL / MySQL / MongoDB)]
+  S[OrderService] --> R
+```
+
+## Connect
+
+Name each connection once in the module that sets up the ORM, then bind entities and repositories to it:
+
+```kotlin
+import(OrmModule.forRoot {
+    postgres("main", pgUrl, user, password)                    // "main" is just a name you choose
+    mysql("reports", myUrl, user, password)
+    mongo("events", mongoUri, database = "events")
+})
+
+@Entity("orders", connection = "main")   data class Order(...)
+@Entity("daily_totals", connection = "reports") data class DailyTotal(...)
+@Entity("audit_log", connection = "events") data class AuditEntry(...)
+
+@Repository interface OrderRepository : CrudRepository<Order, String>                       // uses the entity's connection: main
+@Repository("reports") interface ReportRepository : CrudRepository<Order, String>           // the same entity in another database
+```
+
+Most applications have **one** database and never write `connection =` at all (the connection called `default` is used). Several connections are for real needs: a read replica, a reporting database, an event store.
+
+Or inject by entity and data source, with no interface (see [ORM basics](/docs/data/orm)):
+
+```kotlin
+class Reports(@InjectRepository(Order::class, "reports") val orders: Repository<Order>, @InjectRepository(AuditEntry::class, "events") val audit: MongoRepository<AuditEntry>)
+```
+
+**Which connection does a repository use?** In this order: `@Repository("name")`, else the entity's `connection`, else `default`. A relation uses its target entity's connection unless it names another (`@OneToMany(Event::class, "orderId", connection = "events")`).
+
+## Where to go from here
+
+| You want | Read |
+|---|---|
+| define entities, save, find, derived queries | [TypeORM (ORM basics)](/docs/data/orm) |
+| link entities (one-to-many, many-to-many) | [Relations](/docs/data/relations) |
+| several changes that succeed or fail together | [Transactions](/docs/data/transactions) |
+| change the schema safely over time | [Migrations](/docs/data/migrations) |
+| lists in pages, cursors | [Pagination](/docs/data/pagination) |
+| a typed query builder | [Drizzle](/docs/data/drizzle) |
+| collect changes and flush | [MikroORM](/docs/data/mikroorm) |
+| a document database | [MongoDB](/docs/data/mongodb) |
+| cache expensive reads | [Caching](/docs/platform/cache) |
+
+## How it works (briefly)
+
+One generated mapper serves SQL and MongoDB, and the same contract test runs against all three databases. The mapping is generated **at build time** by the processor, so there is no runtime reflection over your entities. Relations across databases load with batched queries and filters resolve in steps; cascades and `EXISTS` filters use one database when both sides share it.
+
+`health-orm` adds a [health indicator](/docs/platform/health) per connection, so readiness reflects database availability.
+
+## Good practice
+
+- Keep database settings (URL, user, password) in [configuration](/docs/core/configuration) and secrets in the environment.
+- Close connections on shutdown (the module does) and avoid creating the ORM in tests without `module.close()`: leaked pools make later tests fail.
+- Use migrations, not automatic schema changes, in production.
+
+
+## Read more
+
+- [TypeORM (ORM basics)](/docs/data/orm)
+- [Migrations](/docs/data/migrations)
+- [Transactions](/docs/data/transactions)

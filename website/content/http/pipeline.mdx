@@ -1,0 +1,92 @@
+---
+title: "The request pipeline"
+description: "Middleware, guards, interceptors, pipes and filters, and how to write custom decorators."
+---
+
+| Piece | Interface | Applied with |
+|---|---|---|
+| Middleware | `Middleware` | `useMiddleware(..., forRoutes, exclude)` |
+| Guard | `Guard` | `@UseGuards`, `useGuards(...)` |
+| Interceptor | `Interceptor` | `@UseInterceptors`, `useInterceptors(...)` |
+| Pipe | `Pipe` | `@UsePipes`, `usePipes(...)` |
+| Exception filter | `ExceptionFilter` | `@UseFilters` |
+
+Built-in interceptors: `LoggingInterceptor`, `TimeoutInterceptor`, `CacheInterceptor`.
+
+## Roles
+
+```kotlin
+@Role("ADMIN")
+@Get("/audit")
+fun audit(): List<AuditEntry> = ...
+```
+
+`@Role` and `@Roles` work with any guard that reads the roles of the caller, such as `JwtAuthGuard`.
+
+## Custom decorators
+
+Your own annotations can attach any of these, carry several of them at once (`applyDecorators`), compute handler parameters, or wrap methods. The processor does it at build time, so a decorator costs nothing per request. See [Custom decorators](/docs/core/decorators).
+
+## The same pipeline everywhere
+
+Guards, roles, interceptors, filters and pipes also run on [microservice](/docs/messaging/microservices), [WebSocket](/docs/messaging/websockets) and [gRPC](/docs/messaging/grpc) handlers. For those, message headers or gRPC metadata appear as request headers.
+
+## Dispatch
+
+On the Netty engine each request runs on a virtual thread by default, so blocking handlers are safe. A handler that never blocks can be marked `@NonBlocking` to run directly on the I/O thread, at roughly half the CPU per request. See [Engines and performance](/docs/http/engines).
+
+## Controller advice: one place for error handling
+
+Spring's `@ControllerAdvice` for exceptions. Exception filters attach to a route or controller; advice handles every controller, in one class:
+
+```kotlin
+@ControllerAdvice
+class ApiErrors {
+    @ExceptionHandler(OrderNotFound::class) @ResponseStatus(404)
+    fun notFound(e: OrderNotFound) = mapOf("error" to "order_not_found", "id" to e.id)
+
+    @ExceptionHandler fun stock(e: OutOfStock, request: HttpRequest) = HttpResponse(409, ..., ...)    // a whole response
+    @ExceptionHandler fun fallback(e: Exception) = mapOf("error" to "internal")                         // everything else
+}
+@Module(providers = [ApiErrors::class], controllers = [...]) class AppModule
+```
+
+Handlers take the exception, and optionally the `HttpRequest` or `ExecutionContext`. The handler for the most specific exception type wins. The status is `@ResponseStatus`, else the exception's own status when it is an `HttpException`, else 500.
+Order: filters on the handler, then on the controller, then global `useFilters`, then advice, then the framework's default JSON error. Advice also sees 404s, 405s, validation and authentication errors.
+
+## Exception filters
+
+A filter turns an exception into a response. Throw from anywhere in a handler, guard, pipe or interceptor; the filter decides what the client sees.
+
+```kotlin
+@Catch(PaymentFailed::class)                                   // which exceptions it handles; no @Injectable needed
+class PaymentFilter : ExceptionFilter {
+    override suspend fun catch(exception: Throwable, ctx: ExecutionContext): HttpResponse? =
+        HttpResponse(402, mapOf("content-type" to "application/json"), """{"error":"payment"}""".toByteArray())
+}
+
+@Controller("/orders")
+class OrdersController {
+    @Get("/pay") @UseFilters(PaymentFilter::class) fun pay(): String = throw PaymentFailed("E1")   // on one route
+}
+@UseFilters(PaymentFilter::class) class AllOrders { ... }                                           // or on a whole controller
+```
+
+List the filter in a module's `providers`. Three ways to attach it:
+
+| Where | How |
+|---|---|
+| one handler or a whole controller | `@UseFilters(PaymentFilter::class)` |
+| every route, chosen when starting the server | `useFilters(PaymentFilter::class)` |
+| every route, declared on the class | `@Catch(PaymentFailed::class, global = true)` (NestJS `APP_FILTER`) |
+
+- `@Catch` with no types, or no `@Catch` at all, handles every exception. You can also override `catches` yourself.
+- Return `null` to **decline**: the next filter is tried, and if none answers, the default JSON error (an `HttpException` keeps its status; anything else is a logged 500) is sent.
+- Order: handler filters, controller filters, global filters (`useFilters` first, then `@Catch(global = true)`), [controller advice](#controller-advice-one-place-for-error-handling), then the default.
+- The `ExecutionContext` gives the request, the principal and the handler's annotations, so a filter can answer differently for different routes.
+- Filters run for HTTP, and also for [microservice](/docs/messaging/microservices#the-pipeline-applies), [WebSocket](/docs/messaging/websockets) and gRPC handlers. GraphQL resolvers report errors as GraphQL errors with `extensions.code` instead (see [GraphQL](/docs/platform/graphql)).
+
+**Filters or controller advice?** They do the same job: turn an exception into a response. Use whichever reads better, and mix them freely.
+- **Filters** (NestJS style): one class per exception type, attached to a route, a controller, or globally with `@Catch(global = true)`.
+- **Controller advice** (Spring style): one class holding several `@ExceptionHandler` methods that map your whole API's errors in one place.
+Filters run first, advice second, so a route-specific filter can override what the advice would do.

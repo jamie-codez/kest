@@ -1,0 +1,94 @@
+import io.kest.cli.*
+import java.io.File
+import kotlin.io.path.createTempDirectory
+import kotlin.test.*
+
+class CliTest {
+    private fun project(vararg args: String): File {
+        val dir = createTempDirectory("kest-cli").toFile().also { it.deleteOnExit() }
+        val target = File(dir, "shop")
+        Project.create(target, "shop", Options.parse(listOf("--package", "com.acme.shop") + args))
+        return target
+    }
+    private fun gen(root: File, schematic: String, name: String, vararg more: String) = Generator(root).generate(schematic, name, null)
+
+    @Test fun `new writes a project with a module, main, build file, config and a test`() {
+        val p = project("--orm", "postgres")
+        for (f in listOf("settings.gradle.kts", "build.gradle.kts", ".env", "kest.json", "src/main/kotlin/com/acme/shop/AppModule.kt", "src/main/kotlin/com/acme/shop/Main.kt", "src/main/kotlin/com/acme/shop/Migrations.kt", "src/test/kotlin/com/acme/shop/AppTest.kt"))
+            assertTrue(File(p, f).isFile, "$f exists")
+        val build = File(p, "build.gradle.kts").readText()
+        assertTrue("io.kest.framework:orm-postgres" in build && "migrationGenerate" in build && "tasks.register<JavaExec>(\"kest\")" in build)
+        assertTrue(build.indexOf("val kestCli") < build.indexOf("add(\"kestCli\""), "the configuration is declared before it is used")
+        assertFailsWith<CliException> { Project.create(p, "shop", Options.parse(emptyList())) }          // not empty
+        assertFailsWith<CliException> { project("--template", "nonsense") }
+    }
+
+    @Test fun `generate writes the file and adds it to the nearest module`() {
+        val p = project()
+        val app = File(p, "src/main/kotlin/com/acme/shop/AppModule.kt")
+        assertEquals(listOf("CREATE src/main/kotlin/com/acme/shop/users/UsersService.kt", "UPDATE src/main/kotlin/com/acme/shop/AppModule.kt").map { it.replace('/', File.separatorChar) }.size, gen(p, "service", "users").size)
+        val svc = File(p, "src/main/kotlin/com/acme/shop/users/UsersService.kt").readText()
+        assertTrue("package com.acme.shop.users" in svc && "class UsersService" in svc && "@Injectable" in svc)
+        val m = app.readText()
+        assertTrue("providers = [UsersService::class]" in m, m); assertTrue("import com.acme.shop.users.UsersService" in m, m)
+        gen(p, "guard", "auth"); assertTrue("providers = [UsersService::class, AuthGuard::class]" in app.readText(), app.readText())
+        gen(p, "controller", "users"); assertTrue("controllers = [HealthController::class, UsersController::class]" in app.readText(), app.readText())
+        assertTrue("@Controller(\"/users\")" in File(p, "src/main/kotlin/com/acme/shop/users/UsersController.kt").readText())
+        // a second run does not overwrite, and a name clash is an error
+        assertFailsWith<CliException> { gen(p, "service", "users") }
+    }
+
+    @Test fun `resource writes a CRUD module and imports it into the app module`() {
+        val p = project()
+        val out = gen(p, "resource", "orders")
+        assertTrue(out.any { it.endsWith("OrdersService.kt") } && out.any { it.endsWith("CreateOrderDto.kt") } && out.any { it.endsWith("OrdersModule.kt") }, out.toString())
+        val dir = File(p, "src/main/kotlin/com/acme/shop/orders")
+        val controller = File(dir, "OrdersController.kt").readText()
+        assertTrue("@Post fun create(@Body dto: CreateOrderDto)" in controller && "@Get(\"/{id}\")" in controller && "class OrdersController(private val service: OrdersService)" in controller)
+        assertTrue("data class Order(" in File(dir, "Order.kt").readText())
+        assertTrue("imports = [JacksonJsonModule::class, ValidationModule::class, OrdersModule::class]" in File(p, "src/main/kotlin/com/acme/shop/AppModule.kt").readText())
+        assertTrue("providers = [OrdersService::class]" in File(dir, "OrdersModule.kt").readText())
+        // a service generated inside the resource folder goes into the resource's own module
+        gen(p, "guard", "orders/approval"); val own = File(dir, "OrdersModule.kt").readText()
+        assertTrue("ApprovalGuard::class" in own, own)
+    }
+
+    @Test fun `decorators, aspects, gateways, entities, libraries and names with dashes`() {
+        val p = project()
+        gen(p, "decorator", "current-user"); val d = File(p, "src/main/kotlin/com/acme/shop/currentuser/CurrentUser.kt").readText()
+        assertTrue("@ParamDecorator(CurrentUserResolver::class)" in d && "ParamResolver<CurrentUser>" in d && "x-current-user" in d)
+        gen(p, "aspect", "audited"); assertTrue("@MethodAspect(AuditedAspect::class)" in File(p, "src/main/kotlin/com/acme/shop/audited/Audited.kt").readText())
+        gen(p, "gateway", "chat-room"); File(p, "src/main/kotlin/com/acme/shop/chatroom/ChatRoomGateway.kt").readText().let { g -> assertTrue("@WebSocketGateway(\"/chat-room\")" in g && "@Injectable" !in g, "a gateway is declared like a controller") }
+        gen(p, "resolver", "order"); File(p, "src/main/kotlin/com/acme/shop/order/OrderResolver.kt").readText().let { r -> assertTrue("@Resolver" in r && "@Injectable" !in r) }
+        File(p, "src/main/kotlin/com/acme/shop/AppModule.kt").readText().let { m -> assertTrue(Regex("controllers\\s*=\\s*\\[[^\\]]*ChatRoomGateway::class").containsMatchIn(m) && Regex("controllers\\s*=\\s*\\[[^\\]]*OrderResolver::class").containsMatchIn(m), "both are listed under controllers: $m") }
+        gen(p, "entity", "product"); assertTrue("@Entity(\"product\")" in File(p, "src/main/kotlin/com/acme/shop/product/Product.kt").readText())
+        File(p, "settings.gradle.kts").appendText("")
+        val lib = gen(p, "library", "billing-core"); assertTrue(File(p, "libs/billing-core/build.gradle.kts").isFile && lib.any { it == "UPDATE settings.gradle.kts" }); assertTrue("include(\":libs:billing-core\")" in File(p, "settings.gradle.kts").readText())
+        assertFailsWith<CliException> { gen(p, "nothing", "x") }
+        assertEquals("OrderLines", Names("order-lines").pascal); assertEquals("order-lines", Names("OrderLines").kebab); assertEquals("Category", Names("categories").singular); assertEquals("Order", Names("orders").singular)
+    }
+
+    @Test fun `module editing handles empty, single-line and multi-line module annotations`() {
+        assertEquals("@Module(providers = [A::class])\nclass M", ModuleEdit.add("@Module\nclass M", "providers", "A", null))
+        assertEquals("@Module(providers = [A::class])\nclass M", ModuleEdit.add("@Module()\nclass M", "providers", "A", null))
+        assertEquals("@Module(imports = [X::class], providers = [A::class])\nclass M", ModuleEdit.add("@Module(imports = [X::class])\nclass M", "providers", "A", null))
+        assertEquals("@Module(providers = [B::class, A::class])\nclass M", ModuleEdit.add("@Module(providers = [B::class])\nclass M", "providers", "A", null))
+        assertNull(ModuleEdit.add("@Module(providers = [A::class])\nclass M", "providers", "A", null), "already listed")
+        val multi = ModuleEdit.add("@Module(\n    providers = [\n        B::class,\n    ],\n)\nclass M", "providers", "A", null)!!
+        assertTrue("B::class" in multi && "A::class" in multi, multi)
+        assertTrue("import a.b.A" in ModuleEdit.add("package p\n\nimport x.Y\n\n@Module\nclass M", "providers", "A", "a.b.A")!!)
+    }
+}
+
+class CliTasksTest {
+    @Test fun `task commands become gradle tasks, per project in a workspace`() {
+        val root = createTempDirectory("kest-tasks").toFile().also { it.deleteOnExit() }
+        File(root, "gradlew").writeText("#!/bin/sh\n")
+        fun cmd(c: String, vararg a: String) = Tasks.command(root, c, Options.parse(a.toList()))
+        assertEquals(listOf(File(root, "gradlew").absolutePath, "build"), cmd("build"))
+        assertEquals(listOf(File(root, "gradlew").absolutePath, ":orders:test"), cmd("test", "--project", "orders"))
+        assertEquals(listOf(File(root, "gradlew").absolutePath, "-t", ":api:run", "--console=plain"), cmd("dev", "--project", ":api"))
+        assertEquals(listOf(File(root, "gradlew").absolutePath, "migrationRun", "-Pname=x"), cmd("run", "migrationRun", "-Pname=x"))
+        assertFailsWith<CliException> { cmd("run") }
+    }
+}

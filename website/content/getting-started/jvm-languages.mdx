@@ -1,0 +1,42 @@
+---
+title: "JVM languages"
+description: "Which languages you can write a Kest application in, today."
+---
+{/* gen-pages */}
+
+Kest wires your application **at build time**: a processor reads your annotated classes while the compiler runs and generates the connecting code. That design decides which languages work, because the processor is a **KSP** plugin and KSP understands exactly two source languages.
+
+| Language | Status | How |
+|---|---|---|
+| **Kotlin** | supported, the primary language | [Start with Gradle](/docs/getting-started/gradle), or `kest new` |
+| **Java** | supported and tested (`examples/java-api`, with a real PostgreSQL) | Gradle with the Kotlin plugin hosting KSP: [Start with Gradle](/docs/getting-started/gradle#java), [Using Kest from Java](/docs/guides/java) |
+| **Scala, Groovy, Clojure, others** | **not supported** | see below |
+| Maven build for Kotlin or Java | **not supported** | KSP only runs under Gradle |
+
+## Why other languages do not work (yet)
+
+A Scala, Groovy or Clojure class with `@Controller` is invisible to KSP, so no routes or wiring would be generated, and the build-time checks would not run. The libraries themselves (`core`, `http-server`, `orm`...) are ordinary JVM jars and can be *called* from any JVM language, but the compile-time wiring is what makes them a framework.
+
+If you want to use another JVM language for part of a system, the approach that fits today is **mixed projects**: keep the Kest application (modules, controllers, services) in a Kotlin or Java Gradle subproject, and call your Scala, Groovy or Clojure code from it as an ordinary library (or the other way round, call the Kest subproject's classes). This relies on normal JVM interoperability; it is not something the repository tests.
+
+There is also a low-level entry point that takes hand-written module descriptors (`Kest.create(descriptor)`), which is what the generated code uses. Writing descriptors by hand in another language is possible in principle but has not been tried and is not documented as supported.
+
+## Choosing between Kotlin and Java
+
+| | Kotlin | Java |
+|---|---|---|
+| nullable parameters are optional | `String?` | `@Nullable` |
+| parameter names in routes | automatic | write `@Param("id")` / `@Query("name")` (Java does not keep names) |
+| coroutines | yes | handlers are blocking (virtual threads make that cheap) |
+| data classes and `copy` for entities | yes | classes or records (relations are not supported on records) |
+| extra build setup | none | the Kotlin Gradle plugin as a host for KSP |
+
+Both languages can live in the same project, and a library written in one can be used from the other.
+
+If a Scala, Groovy or Clojure integration matters to you, tell us which and how you would use it: it would need its own build-time processor, which is a real piece of work and not planned yet.
+
+
+## Read more
+
+- [Start with Gradle](/docs/getting-started/gradle)
+- [Using Kest from Java](/docs/guides/java)

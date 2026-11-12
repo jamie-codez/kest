@@ -1,0 +1,37 @@
+---
+title: "Exception filters"
+description: "Shape the error a caller receives."
+---
+{/* gen-pages */}
+
+An exception thrown by a `@MessagePattern` handler becomes an **error reply**. `RpcException` carries a status. The default answer is `{"err": {"message": ..., "status": ...}}`, which `client.send` raises as an `RpcException`:
+
+```kotlin
+@MessagePattern("charge") fun charge(req: ChargeRequest): Receipt {
+    if (req.cents <= 0) throw RpcException("amount must be positive", 400)       // the caller gets this message and status
+    return gateway.charge(req)
+}
+
+// the caller
+try { client.send<Receipt>("charge", ChargeRequest(0)) } catch (e: RpcException) { println("${e.status}: ${e.message}") }
+```
+
+| Thrown in the handler | The caller gets |
+|---|---|
+| `RpcException(msg, status)` or an `HttpException` | that message and status |
+| anything else | `Internal server error`, status 500; the real error is logged and sent to [error monitoring](/docs/observability/error-monitoring) |
+| no answer in time (caller side) | `RpcException` with status 408 |
+
+Attach an `ExceptionFilter` with `@UseFilters` to shape errors yourself (translate a domain exception into a status):
+
+```kotlin
+@UseFilters(PaymentErrors::class) @MessagePattern("charge") fun charge(req: ChargeRequest): Receipt = ...
+```
+
+See [Exception filters](/docs/concepts/exception-filters). For **events** there is no caller to answer: a failing event handler is logged and reported, and (depending on the broker) the message may be redelivered.
+
+
+## Read more
+
+- [Overview](/docs/messaging/microservices)
+- [Exception filters](/docs/concepts/exception-filters)

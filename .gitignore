@@ -1,0 +1,30 @@
+# build output and tool caches
+build/
+.gradle/
+.kotlin/
+out/
+*.class
+*.log
+.DS_Store
+
+# IDE
+.idea/
+*.iml
+
+# website
+website/node_modules/
+website/.next/
+website/out/
+website/.env*
+website/tsconfig.tsbuildinfo
+node_modules/
+
+# local secrets and uploads (never commit these)
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.p12
+*.jks
+uploads/

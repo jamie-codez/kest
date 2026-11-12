@@ -1,0 +1,206 @@
+{
+ "application/file-storage": [
+  "todo",
+  "A storage abstraction with local-disk, S3-compatible and Google Cloud Storage drivers: `storage.put(key, stream)`, `get`, `delete`, signed URLs and streaming. Uploads already work (`@FormFile`, kept in memory) and `StreamableFile` serves files."
+ ],
+ "data/drizzle": [
+  "todo",
+  "Drizzle is a TypeScript query builder, so there is no one-to-one port. The JVM equivalent would be a typed query DSL over the same entity metadata (`Orm`), with joins and projections checked at compile time. Today: derived finders, `@Query`-style native SQL and the repository API in [ORM basics](/docs/data/orm)."
+ ],
+ "data/prisma": [
+  "todo",
+  "Prisma generates a client from a schema file. Kest already generates entity mappers and repositories at build time from annotated classes (KSP); a `.prisma` schema importer would be a thin layer on top. Not built."
+ ],
+ "data/mikroorm": [
+  "todo",
+  "MikroORM's unit of work and identity map (change tracking, flush) are not in Kest: repositories write immediately and `@Transactional` groups writes. A unit-of-work layer is planned."
+ ],
+ "data/sequelize": [
+  "na",
+  "Sequelize is a JavaScript ORM; Kest's own ORM covers the same ground (models, associations, migrations, transactions, hooks via `@CreateDate` and friends). See [ORM basics](/docs/data/orm) and [Relations](/docs/data/relations)."
+ ],
+ "observability/overview": [
+  "partial",
+  "Observability in Kest today: [Metrics](/docs/platform/metrics) (Prometheus), [OpenTelemetry tracing](/docs/platform/opentelemetry), [health checks](/docs/platform/health) and a structured [logger](/docs/core/lifecycle). What is missing is an error-monitoring client and a dashboard, listed on the other pages in this section."
+ ],
+ "observability/sdk": [
+  "todo",
+  "A small client SDK that captures exceptions, breadcrumbs and traces and ships them to a collector. The OpenTelemetry exporter is the supported route today."
+ ],
+ "observability/dashboard": [
+  "todo",
+  "A built-in page of live request rates, latencies and errors. Today: scrape the Prometheus endpoint with Grafana."
+ ],
+ "observability/production-rules": [
+  "todo",
+  "Alert and sampling rules shipped as defaults. Not built."
+ ],
+ "observability/choosing-an-apm": [
+  "partial",
+  "Any backend that accepts OTLP works with the `opentelemetry` package (Jaeger, Tempo, Honeycomb, Datadog, New Relic, Grafana Cloud). Metrics are Prometheus. Only a local collector has been tested, no vendor backend."
+ ],
+ "graphql/directives": [
+  "todo",
+  "Schema directives (`@deprecated` is built into graphql-java) with custom behaviour are not wired. Use guards (`@Authenticated`, `@Roles`) on resolvers instead."
+ ],
+ "graphql/field-middleware": [
+  "todo",
+  "Guards run before a resolver method (see Resolvers). Per-field middleware that wraps results is not built."
+ ],
+ "graphql/mapped-types": [
+  "na",
+  "Mapped types (`PartialType`, `PickType`) derive classes in TypeScript. In Kotlin write a second data class or use `copy`; for a partial update make the properties nullable. See [Generating SDL](/docs/graphql/generating-sdl) and [Sharing models](/docs/graphql/sharing-models)."
+ ],
+ "graphql/plugins": [
+  "todo",
+  "Server plugins (tracing, caching, persisted queries) are not built. graphql-java instrumentations could back them."
+ ],
+ "graphql/extensions": [
+  "partial",
+  "Errors carry `extensions.code` and `extensions.status` (see Resolvers). Custom field extensions are not built."
+ ],
+ "graphql/cli-plugin": [
+  "na",
+  "The Nest CLI plugin infers code-first schema from TypeScript. Not applicable to schema-first."
+ ],
+ "graphql/generating-sdl": [
+  "todo",
+  "Generating SDL from annotated Kotlin classes (code-first) is not built. Today you write the SDL."
+ ],
+ "graphql/sharing-models": [
+  "todo",
+  "Sharing the same class between REST DTOs, validation and GraphQL types needs code-first generation. Not built."
+ ],
+ "graphql/other-features": [
+  "partial",
+  "Data loaders (`@BatchLoader`) and subscriptions are built; see [GraphQL](/docs/platform/graphql)."
+ ],
+ "graphql/federation": [
+  "todo",
+  "Apollo Federation subgraphs (`@key`, `_entities`, `_service`) are not built."
+ ],
+ "mcp/testing": [
+  "todo",
+  "Testing helpers for MCP servers. Today: post JSON-RPC to the mounted endpoint with `TestServer` (see the MCP test in the repository)."
+ ],
+ "mcp/migration": [
+  "na",
+  "There is nothing to migrate from yet: the Kest MCP server is new."
+ ],
+ "ai/overview": [
+  "todo",
+  "An AI module is not built. The plan: a `ChatModel` interface with Anthropic and OpenAI-compatible providers, tool calling that reuses `@McpTool` methods, embeddings, and test doubles."
+ ],
+ "ai/models": [
+  "todo",
+  "Provider clients for chat and streaming completions. Not built; use the providers' own JVM SDKs directly for now."
+ ],
+ "ai/tools": [
+  "partial",
+  "Methods annotated `@McpTool` already describe themselves with a JSON schema; a model-calling loop that uses them is not built."
+ ],
+ "ai/agents": [
+  "todo",
+  "An agent loop with tool use, memory and limits. Durable workflows (see Reliability) are the intended runtime. Not built."
+ ],
+ "ai/embeddings": [
+  "todo",
+  "Embedding calls and a vector store interface. Not built."
+ ],
+ "ai/testing": [
+  "todo",
+  "Deterministic fake models for tests. Not built."
+ ],
+ "cli/workspaces": [
+  "todo",
+  "Multi-app monorepos. Today a Gradle multi-project build does this natively: one `packages/` or `apps/` directory per module."
+ ],
+ "cli/scripts": [
+  "todo",
+  "`kest build`, `kest start --watch` and friends are not built; use `./gradlew build` and `./gradlew run`."
+ ],
+ "openapi/security": [
+  "todo",
+  "Declaring security schemes (bearer, API key, OAuth2) in the OpenAPI document and marking `@Authenticated` operations as secured. Not built."
+ ],
+ "openapi/mapped-types": [
+  "na",
+  "Mapped types derive DTO classes in TypeScript. Kotlin data classes use `copy()` and separate DTOs."
+ ],
+ "openapi/cli-plugin": [
+  "na",
+  "Kest reads the types at build time with the KSP processor, so no plugin is needed."
+ ],
+ "openapi/other-features": [
+  "partial",
+  "The reference site, sandbox and OpenAPI 3 export are built. Not built: multiple documents per application, callbacks and webhooks sections."
+ ],
+ "recipes/repl": [
+  "todo",
+  "An interactive console to call providers from a running container. The JVM's `jshell`, or a Kotlin script with `Kest.create<AppModule>()`, does the job today; a `kest repl` command is planned."
+ ],
+ "recipes/swc": [
+  "na",
+  "SWC speeds up TypeScript compilation. Kotlin has its own compiler and Gradle build caching; there is nothing to swap."
+ ],
+ "recipes/hot-reload": [
+  "todo",
+  "Restart-on-change for development. Use `./gradlew -t run` (continuous build) today; a faster reload is not built."
+ ],
+ "recipes/router-module": [
+  "todo",
+  "NestJS' RouterModule nests module routes under a path. In Kest set the controller's path, or use `setGlobalPrefix`. A module-level prefix is not built."
+ ],
+ "recipes/nextjs": [
+  "na",
+  "Serve a Next.js front end from its own process or static export (`serveStatic`), and call Kest over HTTP. There is no in-process integration."
+ ],
+ "recipes/supabase": [
+  "na",
+  "Supabase is Postgres plus auth plus storage. Use the `orm-postgres` connection to its database and verify its JWTs with `JwtModule` (HS256 with the project's JWT secret)."
+ ],
+ "recipes/commander": [
+  "todo",
+  "Command-line programs built on the container. Today write a `main` that calls `Kest.create<AppModule>()` and runs a provider (the standalone application pattern); an argument-parsing layer is not built."
+ ],
+ "recipes/async-local-storage": [
+  "partial",
+  "Request-scoped providers give per-request state, and handlers run on virtual threads, so a `ThreadLocal` or `ScopedValue` set in middleware is visible to the whole request. A packaged `AsyncLocalStorage`-style helper is not built."
+ ],
+ "recipes/socket-activation": [
+  "na",
+  "systemd socket activation passes an already-open listening socket to the process (`LISTEN_FDS`, descriptor 3). The JVM cannot adopt an arbitrary inherited descriptor (`System.inheritedChannel()` only handles inetd-style descriptor 0), so this is not supported. To get zero-downtime restarts run two instances behind a load balancer, or use a proxy that holds the socket (systemd-socket-proxyd, nginx)."
+ ],
+ "recipes/serverless": [
+  "todo",
+  "Running on AWS Lambda and similar. Start-up time matters: compile-time wiring helps, and a GraalVM native image would help more, but neither has been tried."
+ ],
+ "recipes/cloudflare-workers": [
+  "na",
+  "Workers run JavaScript/WASM, not the JVM."
+ ],
+ "faq/common-errors": [
+  "todo",
+  "A list of start-up errors and their fixes (`ProviderNotFoundException`, `DuplicateProviderException`, KSP visibility errors). The messages already say what to do; the page is not written."
+ ],
+ "faq/version-compatibility": [
+  "todo",
+  "Supported JDK (21+), Kotlin and KSP versions are set by the build in the repository; a compatibility matrix is not published."
+ ],
+ "devtools/overview": [
+  "todo",
+  "A visual module graph and route explorer. The graph exists as data (`Container.modules`, the route table printed at start-up); a UI does not."
+ ],
+ "devtools/ci-cd": [
+  "todo",
+  "Publishing the module graph from CI. Not built."
+ ],
+ "reference/examples": [
+  "partial",
+  "The repository's `examples/` folder holds runnable applications and the test suites: `basic`, `store-api` (ORM, REST, migrations), `java-api`, `parity` (NestJS-parity checks), `platform-tests` and `microservices-tests` (real brokers and databases)."
+ ],
+ "reference/api": [
+  "todo",
+  "Generated API documentation (Dokka) is not published. Types carry KDoc comments."
+ ]
+}

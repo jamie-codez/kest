@@ -1,0 +1,104 @@
+---
+title: "Overview"
+description: "Let services talk to each other through messages instead of HTTP calls."
+---
+{/* gen-pages */}
+
+A large system is often several **services** (orders, payments, shipping). They need to talk. You can use HTTP, but a **message-based** style has advantages: the services do not need to know each other's address, a message can wait while a service restarts, and one message can reach many services. `microservices` is `@nestjs/microservices`: services talk by sending **messages** through a **transport** (a message broker, or a TCP connection).
+
+Two kinds of message:
+
+| Kind | Meaning | You get |
+|---|---|---|
+| **Message** (request/reply) | "compute this and answer me" | a reply (or an error) |
+| **Event** (fire and forget) | "this happened" | nothing; any number of services may react |
+
+```mermaid
+flowchart LR
+  O[Orders service] -- "send('charge', order)  → reply" --> P[Payments service]
+  O -- "emit('order.created', order)" --> B((Broker))
+  B --> M[Mail service]
+  B --> S[Stock service]
+```
+
+## Handling messages
+
+```kotlin
+@Injectable
+class MathHandlers {
+    @MessagePattern("sum") fun sum(numbers: List<Int>): Int = numbers.sum()                       // request/reply
+    @MessagePattern("greet") fun greet(name: String, ctx: MessageContext) = "hello $name via ${ctx.transport}"
+    @EventPattern("order.created") fun onOrder(e: OrderCreated) { /* no reply */ }               // event
+    @Role("ADMIN") @MessagePattern("admin.reset") fun reset() = "done"
+}
+```
+
+A handler is a normal method on a provider. Its **pattern** (`"sum"`) is the message's name. Handlers are found at build time (the same `@Discoverable` mechanism as `@Cron`). The parameter is the **payload**, decoded with the application's codec (and validated if you use a pipe); a `MessageContext` parameter gives the transport and pattern.
+
+Start serving with a transport (see [Transports compared](/docs/messaging/transports)):
+
+```kotlin
+val app = Kest.run<AppModule>(args)
+app.microservice(TcpServer(4000))             // or RedisServer, NatsServer, KafkaServer ...
+```
+
+## Calling
+
+```kotlin
+val client = ClientProxy(TcpClient("localhost", 4000)) { app.get(Codec::class) }        // one client transport per broker
+val total: Int? = client.send("sum", listOf(1, 2, 3))           // waits for the reply (10 s by default); null when the handler returned null
+client.emit("order.created", OrderCreated("o1"))                // fire and forget
+```
+
+`send<T>(pattern, data, timeout, headers)` waits for the answer and throws **`RpcException`** if the handler failed (with its `status`) or nobody answered in time (status **408**). `ClientProxy.headers["authorization"] = "Bearer ..."` adds headers to every message.
+
+## The pipeline applies
+
+Guards, `@Role`, interceptors, filters and pipes run on message handlers **exactly as on HTTP routes**: [Guards](/docs/microservices/guards), [Pipes](/docs/microservices/pipes), [Interceptors](/docs/microservices/interceptors), [Exception filters](/docs/microservices/exception-filters). What a guard sees as request headers are the message's headers (or gRPC metadata), so a token can ride along with the message.
+
+## Hybrid applications
+
+One container serves HTTP and one or more microservice transports at once, sharing providers:
+
+```kotlin
+val app = Kest.run<AppModule>(args)
+app.http(NettyHttpAdapter(8080))
+app.microservice(TcpServer(4000))
+```
+
+## Request/reply or events?
+
+- **Request/reply** when the caller needs the answer to continue (check the price, charge the card). The caller waits, and a slow or dead service shows up as a timeout: protect it with [resilience](/docs/reliability/resilience).
+- **Events** when the sender does not care who reacts (an order was placed). Use the [transactional outbox](/docs/reliability/transactional-outbox) so the event is never lost or sent for a rolled-back change.
+
+## When the broker restarts
+
+A server and a client that are already connected carry on by themselves when the broker restarts; nothing needs restarting. This is tested against the real brokers: each is restarted with `docker restart` while a server and client are connected.
+
+| Transport | How it recovers |
+|---|---|
+| Redis | the subscriber reconnects with a growing pause (0.2 s up to 3 s) and subscribes again |
+| NATS | the client library reconnects and resubscribes |
+| MQTT | automatic reconnect, and subscriptions are made again on every reconnect (the session is clean, so the broker forgot them) |
+| RabbitMQ | automatic connection and topology recovery; the reply queue has a name the client chose, so it comes back under the same name |
+| Kafka | the consumer group rejoins |
+
+Requests made while the broker is down fail with a timeout (408) rather than waiting for ever, so retry in the caller (`@RetryWith`).
+
+## Concurrency and delivery
+
+Each message is handled on its own virtual thread, so handlers run in parallel and must be thread-safe. Delivery depends on the transport: TCP and the request/reply brokers answer each request once; Kafka, RabbitMQ and MQTT are **at least once** when the handler fails and the message is redelivered, so make handlers **idempotent** ([Idempotency keys](/docs/reliability/idempotency-keys)).
+
+<Callout type="gap" title="Limits">
+- **Streaming responses**: on the message-broker transports a request gets **one** reply; there is no stream of replies (gRPC streams, see [gRPC](/docs/messaging/grpc)).
+- **Cluster failover**: recovery is tested by restarting a **single** broker under a connected server and client, not by failing over inside a broker cluster, and messages sent while the broker is down are not queued by the client: they time out.
+- **Interop with NestJS**: the TCP and Redis wire formats follow NestJS's, but the services were never run against a real NestJS peer.
+- Errors in handlers are reported to [error monitoring](/docs/observability/error-monitoring) (`source=microservice`); trace context is not propagated through brokers yet.
+</Callout>
+
+
+## Read more
+
+- [Transports compared](/docs/messaging/transports)
+- [Hybrid application](/docs/faq/hybrid-application)
+- [gRPC](/docs/messaging/grpc)

@@ -1,0 +1,24 @@
+---
+title: "Version compatibility"
+description: "What Kest is built and tested with."
+---
+{/* gen-pages */}
+
+| | Version |
+|---|---|
+| JDK | **21 or newer** (virtual threads); built and tested on 21 |
+| Kotlin | 2.3.21, with KSP 2.3.13 |
+| Gradle | 9.9.1 (the wrapper in the repository); Gradle 9 needs Kotlin 2.3 or newer to publish |
+| Netty | 4.2 |
+| Jackson | 2.18 (when using `json-jackson`) |
+| graphql-java | 22.3 |
+| Databases tested | PostgreSQL 16, MySQL 8.0, MongoDB 7 (replica set) |
+| Brokers tested | Redis 7, NATS 2.10, MQTT (Mosquitto 2), RabbitMQ 3.13, Kafka |
+
+The processor is a Kotlin Symbol Processing (KSP) plugin, so the build is Gradle with the Kotlin and KSP plugins applied, including for Java sources ([Using Kest from Java](/docs/guides/java)). All Kest artifacts share one version through the `bom`.
+
+
+## Read more
+
+- [Getting started](/docs/getting-started)
+- [Using Kest from Java](/docs/guides/java)

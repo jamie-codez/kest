@@ -1,0 +1,375 @@
+import os
+from gen_pages_lib import *
+for slug in ["messaging/microservices", "messaging/transports"]:
+    f = os.path.join(ROOT, slug + ".mdx")
+    if os.path.exists(f) and MARK not in open(f).read(): os.remove(f)
+
+page("messaging/microservices", "Overview", "Let services talk to each other through messages instead of HTTP calls.", '''
+A large system is often several **services** (orders, payments, shipping). They need to talk. You can use HTTP, but a **message-based** style has advantages: the services do not need to know each other's address, a message can wait while a service restarts, and one message can reach many services. `microservices` is `@nestjs/microservices`: services talk by sending **messages** through a **transport** (a message broker, or a TCP connection).
+
+Two kinds of message:
+
+| Kind | Meaning | You get |
+|---|---|---|
+| **Message** (request/reply) | "compute this and answer me" | a reply (or an error) |
+| **Event** (fire and forget) | "this happened" | nothing; any number of services may react |
+
+```mermaid
+flowchart LR
+  O[Orders service] -- "send('charge', order)  → reply" --> P[Payments service]
+  O -- "emit('order.created', order)" --> B((Broker))
+  B --> M[Mail service]
+  B --> S[Stock service]
+```
+
+## Handling messages
+
+```kotlin
+@Injectable
+class MathHandlers {
+    @MessagePattern("sum") fun sum(numbers: List<Int>): Int = numbers.sum()                       // request/reply
+    @MessagePattern("greet") fun greet(name: String, ctx: MessageContext) = "hello $name via ${ctx.transport}"
+    @EventPattern("order.created") fun onOrder(e: OrderCreated) { /* no reply */ }               // event
+    @Role("ADMIN") @MessagePattern("admin.reset") fun reset() = "done"
+}
+```
+
+A handler is a normal method on a provider. Its **pattern** (`"sum"`) is the message's name. Handlers are found at build time (the same `@Discoverable` mechanism as `@Cron`). The parameter is the **payload**, decoded with the application's codec (and validated if you use a pipe); a `MessageContext` parameter gives the transport and pattern.
+
+Start serving with a transport (see [Transports compared](/docs/messaging/transports)):
+
+```kotlin
+val app = Kest.run<AppModule>(args)
+app.microservice(TcpServer(4000))             // or RedisServer, NatsServer, KafkaServer ...
+```
+
+## Calling
+
+```kotlin
+val client = ClientProxy(TcpClient("localhost", 4000)) { app.get(Codec::class) }        // one client transport per broker
+val total: Int? = client.send("sum", listOf(1, 2, 3))           // waits for the reply (10 s by default); null when the handler returned null
+client.emit("order.created", OrderCreated("o1"))                // fire and forget
+```
+
+`send<T>(pattern, data, timeout, headers)` waits for the answer and throws **`RpcException`** if the handler failed (with its `status`) or nobody answered in time (status **408**). `ClientProxy.headers["authorization"] = "Bearer ..."` adds headers to every message.
+
+## The pipeline applies
+
+Guards, `@Role`, interceptors, filters and pipes run on message handlers **exactly as on HTTP routes**: [Guards](/docs/microservices/guards), [Pipes](/docs/microservices/pipes), [Interceptors](/docs/microservices/interceptors), [Exception filters](/docs/microservices/exception-filters). What a guard sees as request headers are the message's headers (or gRPC metadata), so a token can ride along with the message.
+
+## Hybrid applications
+
+One container serves HTTP and one or more microservice transports at once, sharing providers:
+
+```kotlin
+val app = Kest.run<AppModule>(args)
+app.http(NettyHttpAdapter(8080))
+app.microservice(TcpServer(4000))
+```
+
+## Request/reply or events?
+
+- **Request/reply** when the caller needs the answer to continue (check the price, charge the card). The caller waits, and a slow or dead service shows up as a timeout: protect it with [resilience](/docs/reliability/resilience).
+- **Events** when the sender does not care who reacts (an order was placed). Use the [transactional outbox](/docs/reliability/transactional-outbox) so the event is never lost or sent for a rolled-back change.
+
+## When the broker restarts
+
+A server and a client that are already connected carry on by themselves when the broker restarts; nothing needs restarting. This is tested against the real brokers: each is restarted with `docker restart` while a server and client are connected.
+
+| Transport | How it recovers |
+|---|---|
+| Redis | the subscriber reconnects with a growing pause (0.2 s up to 3 s) and subscribes again |
+| NATS | the client library reconnects and resubscribes |
+| MQTT | automatic reconnect, and subscriptions are made again on every reconnect (the session is clean, so the broker forgot them) |
+| RabbitMQ | automatic connection and topology recovery; the reply queue has a name the client chose, so it comes back under the same name |
+| Kafka | the consumer group rejoins |
+
+Requests made while the broker is down fail with a timeout (408) rather than waiting for ever, so retry in the caller (`@RetryWith`).
+
+## Concurrency and delivery
+
+Each message is handled on its own virtual thread, so handlers run in parallel and must be thread-safe. Delivery depends on the transport: TCP and the request/reply brokers answer each request once; Kafka, RabbitMQ and MQTT are **at least once** when the handler fails and the message is redelivered, so make handlers **idempotent** ([Idempotency keys](/docs/reliability/idempotency-keys)).
+
+<Callout type="gap" title="Limits">
+- **Streaming responses**: on the message-broker transports a request gets **one** reply; there is no stream of replies (gRPC streams, see [gRPC](/docs/messaging/grpc)).
+- **Cluster failover**: recovery is tested by restarting a **single** broker under a connected server and client, not by failing over inside a broker cluster, and messages sent while the broker is down are not queued by the client: they time out.
+- **Interop with NestJS**: the TCP and Redis wire formats follow NestJS's, but the services were never run against a real NestJS peer.
+- Errors in handlers are reported to [error monitoring](/docs/observability/error-monitoring) (`source=microservice`); trace context is not propagated through brokers yet.
+</Callout>
+''' + more(("Transports compared", "messaging/transports"), ("Hybrid application", "faq/hybrid-application"), ("gRPC", "messaging/grpc")))
+
+page("messaging/transports", "Transports compared", "Choose how your services' messages travel.", '''
+A **transport** is the road the messages travel on: a plain TCP connection, or a message **broker** (a server that receives messages and delivers them). Your handlers do not change when you switch: you change the module you import and the connection options.
+
+| Package | Server | Client | Reply mechanism |
+|---|---|---|---|
+| `microservices` | `TcpServer(port)` | `TcpClient(host, port)` | the same connection |
+| `microservices-redis` | `RedisServer` | `RedisClient` | a reply channel per request |
+| `microservices-nats` | `NatsServer` | `NatsClient` | NATS request/reply |
+| `microservices-mqtt` | `MqttServer` | `MqttClientTransport` | a reply topic |
+| `microservices-rabbitmq` | `RabbitServer` | `RabbitClient` | `replyTo` queue and correlation id |
+| `microservices-kafka` | `KafkaServer` | `KafkaClient` | a reply topic with a correlation header |
+| `microservices-grpc` | `app.grpc(port, schema)` | `GrpcClient` | the call itself, see [gRPC](/docs/messaging/grpc) |
+
+`app.microservice(server)` starts serving; `ClientProxy(client) { codec }` calls. Constructor parameters are the broker's address and group or queue names; see each page.
+
+One contract (request and reply, events, errors, guards, roles, interceptors, filters, pipes) runs against **every** transport with real brokers, so they behave the same.
+
+```mermaid
+flowchart LR
+  C[ClientProxy.send] -->|pattern + payload + headers| T[(Transport)]
+  T --> S[Server]
+  S --> P[Guards, pipes, interceptors, filters]
+  P --> H["@MessagePattern handler"]
+  H -->|reply| T
+  T --> C
+```
+
+## Which one?
+
+| Choose | When |
+|---|---|
+| **TCP** | two services you control, nothing else to run |
+| **Redis** | you already run Redis and want something simple (no message persistence) |
+| **NATS** | low-latency request/reply, many small messages, queue groups for load sharing |
+| **RabbitMQ** | reliable queues, routing, work distribution with acknowledgements |
+| **Kafka** | a durable log you can **replay**, very high volume, event streams |
+| **MQTT** | devices and low-bandwidth links |
+| **gRPC** | typed calls with a `.proto` contract, streaming, many languages |
+
+When unsure, start with what your team already operates. Nothing in your handlers is tied to the choice.
+
+**Where a new service starts reading (Kafka).** A consumer group that has never read a topic starts at the **end**, like NestJS's `fromBeginning: false`, so requests and events sent before the service existed are not replayed (replaying old requests would answer callers that are long gone). Pass `fromBeginning = true` for event processing that needs history.
+
+<Callout type="note" title="Restarts are tested">
+Each broker is restarted under a connected server and client, and both carry on without being restarted. See [Overview](/docs/messaging/microservices).
+</Callout>
+
+<Callout type="gap" title="Not verified">
+Failover inside a broker cluster; running against a NestJS peer; and TLS or authentication options beyond what each client library accepts as connection settings.
+</Callout>
+''' + more(("Overview", "messaging/microservices"), ("Custom transporters", "microservices/custom-transporters")))
+
+def broker(slug, title, what, code, how, notes, choose):
+    page(slug, title, what, f'''
+{how}
+
+```kotlin
+{code}
+```
+
+{notes}
+
+## When to choose it
+
+{choose}
+
+Your handlers are the same on every transport: see [Overview](/docs/messaging/microservices). Compare all of them in [Transports compared](/docs/messaging/transports).
+''' + more(("Overview", "messaging/microservices"), ("Transports compared", "messaging/transports")))
+
+broker("microservices/redis", "Redis", "Use Redis pub/sub as the transport.",
+ '''app.microservice(RedisServer("redis-host", 6379, password = null))                 // a service: handlers answer messages
+val client = ClientProxy(RedisClient("redis-host", 6379)) { app.get(Codec::class) }  // a caller
+val total: Int? = client.send("sum", listOf(1, 2, 3))''',
+ "**Redis** is a fast in-memory server, and its *publish/subscribe* feature can carry messages. If you already run Redis for caching or sessions, this transport needs nothing new.",
+ '''- Requests use a **reply channel per request**; events are published to the pattern's channel.
+- The subscriber **reconnects with a growing pause (0.2 s to 3 s) and subscribes again** after a Redis restart (tested).
+- **Pub/sub does not store messages.** If a service is down or disconnected when a message is published, **it never receives it**. For work that must not be lost, use a [queue](/docs/messaging/queues) (also on Redis, but durable) or RabbitMQ/Kafka.
+- Every subscriber to a pattern gets the message: with several instances of one service **each** handles events. (NATS queue groups and Kafka consumer groups share the work instead.)''',
+ "Simple setups, development, notifications where a lost message is acceptable. Not for must-not-lose work.")
+
+broker("microservices/nats", "NATS", "Use NATS for fast request/reply and load sharing.",
+ '''app.microservice(NatsServer("nats://nats:4222", queue = "orders"))                   // queue: instances of one service share the work
+val client = ClientProxy(NatsClient("nats://nats:4222")) { app.get(Codec::class) }''',
+ "**NATS** is a small, very fast message server with request/reply built in. It is popular in microservice systems because it is simple to run and has very low latency.",
+ '''- Requests use NATS's own **request/reply**.
+- Give the instances of a service the same **`queue`** name: each message then goes to **one** of them (load balancing). Without it, every instance would receive every message.
+- The client library **reconnects and resubscribes** by itself after a restart (tested).
+- Core NATS does not store messages: a message sent while no subscriber is connected is lost (for persistence NATS has JetStream, which this transport does not use).''',
+ "Low-latency calls between services, many small messages, simple operations.")
+
+broker("microservices/mqtt", "MQTT", "Use MQTT, the lightweight protocol of devices.",
+ '''app.microservice(MqttServer("tcp://broker:1883", user = "svc", password = System.getenv("MQTT_PASSWORD")))
+val client = ClientProxy(MqttClientTransport("tcp://broker:1883")) { app.get(Codec::class) }''',
+ "**MQTT** is a very light publish/subscribe protocol designed for **devices** (sensors, vehicles, phones) and unreliable or low-bandwidth networks. Brokers include Mosquitto and EMQX.",
+ '''- Requests use a **reply topic**.
+- The connection reconnects automatically and **subscriptions are made again on every reconnect** (the session is clean, so the broker forgets them).
+- Messages are handled **at least once** at the quality levels used; make handlers idempotent.
+- Use authentication (`user`, `password`) and TLS (`ssl://`) on any broker reachable from outside.''',
+ "IoT, devices, mobile, links with poor connectivity. For service-to-service traffic inside a data centre, NATS, RabbitMQ or Kafka are usually better.")
+
+broker("microservices/rabbitmq", "RabbitMQ", "Use RabbitMQ for reliable queues.",
+ '''app.microservice(RabbitServer("amqp://user:pass@rabbit:5672", queue = "orders", prefetch = 10))
+val client = ClientProxy(RabbitClient("amqp://user:pass@rabbit:5672", queue = "orders")) { app.get(Codec::class) }''',
+ "**RabbitMQ** is a mature message broker built around **queues**: a message waits in a queue until a consumer takes it and acknowledges it. It is a good fit when messages must not be lost and work should be shared fairly.",
+ '''- Requests use a **`replyTo` queue and a correlation id**; the reply queue has a name the client chose, so it **comes back under the same name** after a broker restart.
+- **Connection and topology recovery are automatic.**
+- `prefetch` limits unacknowledged messages per consumer, so a slow handler is not flooded.
+- Messages are **at least once**: a handler that fails or a service that dies mid-message causes redelivery. Make handlers idempotent.
+- All instances of a service use the same `queue`: each message goes to one of them.''',
+ "Reliable work distribution, task queues between services, when you need acknowledgements and persistence.")
+
+broker("microservices/kafka", "Kafka", "Use Kafka for a durable, replayable stream of events.",
+ '''app.microservice(KafkaServer("kafka:9092", group = "orders-service", fromBeginning = false))
+val client = ClientProxy(KafkaClient("kafka:9092")) { app.get(Codec::class) }''',
+ "**Kafka** is a distributed **log**: messages are appended to a *topic* and kept for days or forever. Consumers read at their own pace and can **replay** history. It handles very high volume and is the usual backbone for event streaming.",
+ '''- Requests use a **reply topic with a correlation header**.
+- A service reads as part of a **consumer group** (`group`); instances of one service share the work, and each group sees every message.
+- **A consumer group that has never read a topic starts at the end** (like NestJS `fromBeginning: false`), so requests sent before the service existed are not replayed. Pass `fromBeginning = true` for event processing that needs the history.
+- The consumer group rejoins after a broker restart (tested for a single broker; cluster failover is not tested).
+- Delivery is **at least once**: make handlers idempotent.''',
+ "Event streaming, analytics pipelines, audit logs, anything where you want to keep and replay events. For simple request/reply it is heavier than NATS or RabbitMQ.")
+
+page("microservices/guards", "Guards", "Protect message handlers.", '''
+[Guards](/docs/concepts/guards), `@Role` and `@Roles` run on message handlers. The caller's identity cannot come from an HTTP header, so it rides in a **message header**:
+
+```kotlin
+// the caller
+val client = ClientProxy(NatsClient("nats://nats:4222")) { codec }
+client.headers["authorization"] = "Bearer " + serviceToken            // sent with every message
+
+// the service
+@Injectable
+class ServiceTokenGuard(private val jwt: JwtService) : Guard {
+    override suspend fun canActivate(ctx: ExecutionContext): Boolean {
+        val token = ctx.request.header("authorization")?.removePrefix("Bearer ") ?: throw UnauthorizedException("token required")
+        ctx.principal = jwt.principal(jwt.verify(token))
+        return true
+    }
+}
+
+@UseGuards(ServiceTokenGuard::class) @Role("ADMIN") @MessagePattern("admin.reset") fun reset() = "done"
+```
+
+The handler's headers are the message's headers (or gRPC metadata), so a token can ride in a header and be checked by a guard **exactly as for HTTP**. A refused message gets an error reply (`RpcException` with status 401 or 403 on the caller).
+
+Remember that anything that can publish to the broker can send messages: also **secure the broker** (credentials, network rules, TLS), and give each service only the topics it needs.
+''' + more(("Overview", "messaging/microservices"), ("Guards", "concepts/guards")))
+
+page("microservices/pipes", "Pipes", "Validate message payloads.", '''
+A message's payload is decoded into your parameter type, and `ValidationPipe` checks its constraint annotations, so a bad message is rejected **before** the handler runs.
+
+```kotlin
+data class SumRequest(@field:Size(min = 1, max = 100) val numbers: List<Int>)
+
+@MessagePattern("sum") fun sum(@UsePipes(ValidationPipe::class) req: SumRequest): Int = req.numbers.sum()
+```
+
+The caller of `client.send("sum", ...)` receives an `RpcException` with status **400** and the validation message. For **events** (`@EventPattern`) there is nobody to answer: an invalid event is logged and dropped, so validate there too and decide what to do (a dead-letter topic) in the handler.
+
+Do not trust other services' data just because they are yours: a bug or an old version can send anything. See [Pipes](/docs/concepts/pipes) and [Validation](/docs/http/validation).
+''' + more(("Overview", "messaging/microservices"), ("Pipes", "concepts/pipes")))
+
+page("microservices/interceptors", "Interceptors", "Time, log or cache message handlers.", '''
+[Interceptors](/docs/concepts/interceptors) wrap message handlers: logging, timing, caching, tracing. They see the pattern as the handler name and the message headers as request headers.
+
+```kotlin
+@Injectable
+class TimingInterceptor : Interceptor {
+    private val log = Logger("Messages")
+    override suspend fun intercept(ctx: ExecutionContext, next: CallHandler): Any? {
+        val t = System.nanoTime()
+        try { return next.handle() } finally { log.log("${ctx.handler} took ${(System.nanoTime() - t) / 1_000_000} ms") }
+    }
+}
+
+@UseInterceptors(TimingInterceptor::class) @MessagePattern("sum") fun sum(n: List<Int>) = n.sum()
+```
+
+To apply one to **every** message of the service, register it once: `app.microservice(TcpServer(4000)) { useInterceptors(TimingInterceptor::class) }` ([Pre-request hooks](/docs/microservices/pre-request-hooks)).
+
+Good uses: a metric per pattern (count and duration, see [Metrics](/docs/platform/metrics)), an audit line, a per-pattern timeout.
+''' + more(("Overview", "messaging/microservices"), ("Interceptors", "concepts/interceptors")))
+
+page("microservices/exception-filters", "Exception filters", "Shape the error a caller receives.", '''
+An exception thrown by a `@MessagePattern` handler becomes an **error reply**. `RpcException` carries a status. The default answer is `{"err": {"message": ..., "status": ...}}`, which `client.send` raises as an `RpcException`:
+
+```kotlin
+@MessagePattern("charge") fun charge(req: ChargeRequest): Receipt {
+    if (req.cents <= 0) throw RpcException("amount must be positive", 400)       // the caller gets this message and status
+    return gateway.charge(req)
+}
+
+// the caller
+try { client.send<Receipt>("charge", ChargeRequest(0)) } catch (e: RpcException) { println("${e.status}: ${e.message}") }
+```
+
+| Thrown in the handler | The caller gets |
+|---|---|
+| `RpcException(msg, status)` or an `HttpException` | that message and status |
+| anything else | `Internal server error`, status 500; the real error is logged and sent to [error monitoring](/docs/observability/error-monitoring) |
+| no answer in time (caller side) | `RpcException` with status 408 |
+
+Attach an `ExceptionFilter` with `@UseFilters` to shape errors yourself (translate a domain exception into a status):
+
+```kotlin
+@UseFilters(PaymentErrors::class) @MessagePattern("charge") fun charge(req: ChargeRequest): Receipt = ...
+```
+
+See [Exception filters](/docs/concepts/exception-filters). For **events** there is no caller to answer: a failing event handler is logged and reported, and (depending on the broker) the message may be redelivered.
+''' + more(("Overview", "messaging/microservices"), ("Exception filters", "concepts/exception-filters")))
+
+page("microservices/pre-request-hooks", "Pre-request hooks", "Run something before every message.", '''
+Anything that must happen **before the handler** is a [guard](/docs/microservices/guards), [pipe](/docs/microservices/pipes) or [interceptor](/docs/microservices/interceptors): they all run on message handlers. For work around **every** message, register an interceptor (or guard or pipe) for the whole service instead of repeating it on each handler:
+
+```kotlin
+app.microservice(TcpServer(4000)) { useInterceptors(AuditInterceptor::class) }
+```
+
+Typical hooks: authenticate (a guard reading the `authorization` message header), validate (`ValidationPipe`), measure, or put a request id from a message header into a [`RequestContext`](/docs/recipes/async-local-storage) so logs line up.
+
+```kotlin
+@Injectable
+class CorrelationInterceptor : Interceptor {
+    override suspend fun intercept(ctx: ExecutionContext, next: CallHandler): Any? =
+        RequestContext.runSuspending(mapOf("requestId" to (ctx.request.header("x-request-id") ?: UUID.randomUUID().toString()))) { next.handle() }
+}
+```
+
+The handler's headers are the message's headers (or gRPC metadata), so a token or a correlation id can ride in a header and be read by the hook exactly as for HTTP.
+''' + more(("Overview", "messaging/microservices"), ("Interceptors", "microservices/interceptors")))
+
+page("microservices/custom-transporters", "Custom transporters", "Add a message system Kest does not support.", '''
+Built-in transports cover TCP, Redis, NATS, MQTT, RabbitMQ, Kafka and gRPC. If you use something else (a cloud queue, an in-house bus) you can add a transport. It is **two small interfaces**: messages travel as JSON **envelope strings**, and the transport only *moves* them. Kest handles everything else: finding the handler, the guard/pipe/interceptor/filter pipeline, encoding and replies.
+
+```kotlin
+class MyBusServer : MicroserviceTransport {
+    override val name = "mine"
+    override fun listen(patterns: Set<String>, handler: (String) -> String?) {
+        // subscribe to each pattern; for every message string call handler(msg):
+        //   a request returns the reply envelope to send back; an event returns null
+    }
+    override fun close() { /* disconnect */ }
+}
+
+class MyBusClient : ClientTransport {
+    override val name = "mine"
+    override fun connect() { /* open the connection */ }
+    override fun request(pattern: String, id: String, dataJson: String, timeout: Duration, headers: Map<String, String>): String = TODO("send, then wait for the reply or throw TimeoutException")
+    override fun publish(pattern: String, dataJson: String, headers: Map<String, String>) { /* fire and forget */ }
+    override fun close() { }
+}
+
+app.microservice(MyBusServer())
+val client = ClientProxy(MyBusClient()) { app.get(Codec::class) }
+```
+
+## What you implement
+
+| Interface | Methods | Job |
+|---|---|---|
+| `MicroserviceTransport` (server) | `listen(patterns, handler)`, `close()` | receive messages for the patterns; give each to `handler(messageText)`; for a request, send back the string it returns |
+| `ClientTransport` (caller) | `connect()`, `request(...)`, `publish(...)`, `close()` | send a request and **wait for the matching reply** (by `id`), or throw `TimeoutException`; or just publish an event |
+
+The envelope helpers (`Envelope.parse(text)`) and the router do the rest.
+
+## Test it
+
+The shared contract test (`TransportContractTest`) runs the **same checks** against every built-in transport (request/reply, events, errors, guards, roles, interceptors, filters, pipes). Run it against yours: if it passes, your transport behaves like the others.
+
+## Hints
+
+- Make the client **reconnect** after the broker restarts, and re-subscribe on every reconnect.
+- Never wait forever for a reply: honour `timeout`.
+- Carry `headers` end to end so guards work.
+''' + more(("Transports compared", "messaging/transports"), ("Overview", "messaging/microservices")))

@@ -1,0 +1,30 @@
+---
+title: "Kafka"
+description: "Use Kafka for a durable, replayable stream of events."
+---
+{/* gen-pages */}
+
+**Kafka** is a distributed **log**: messages are appended to a *topic* and kept for days or forever. Consumers read at their own pace and can **replay** history. It handles very high volume and is the usual backbone for event streaming.
+
+```kotlin
+app.microservice(KafkaServer("kafka:9092", group = "orders-service", fromBeginning = false))
+val client = ClientProxy(KafkaClient("kafka:9092")) { app.get(Codec::class) }
+```
+
+- Requests use a **reply topic with a correlation header**.
+- A service reads as part of a **consumer group** (`group`); instances of one service share the work, and each group sees every message.
+- **A consumer group that has never read a topic starts at the end** (like NestJS `fromBeginning: false`), so requests sent before the service existed are not replayed. Pass `fromBeginning = true` for event processing that needs the history.
+- The consumer group rejoins after a broker restart (tested for a single broker; cluster failover is not tested).
+- Delivery is **at least once**: make handlers idempotent.
+
+## When to choose it
+
+Event streaming, analytics pipelines, audit logs, anything where you want to keep and replay events. For simple request/reply it is heavier than NATS or RabbitMQ.
+
+Your handlers are the same on every transport: see [Overview](/docs/messaging/microservices). Compare all of them in [Transports compared](/docs/messaging/transports).
+
+
+## Read more
+
+- [Overview](/docs/messaging/microservices)
+- [Transports compared](/docs/messaging/transports)

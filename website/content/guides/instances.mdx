@@ -1,0 +1,45 @@
+---
+title: "Running several instances"
+description: "Scale out: what is shared through Redis or the database, and worker processes."
+---
+
+State that must be shared between instances has an implementation backed by Redis or the database. Swap the store; your code does not change.
+
+| Concern | Package | What is shared |
+|---|---|---|
+| Cache | `cache-redis`, `cache-memcached` | entries, with expiry |
+| Rate limits | `throttler-redis` | atomic counters, so the limit is global |
+| Sessions | `session-redis` | any instance can serve any request |
+| Queues | `queue-redis` | waiting, delayed and repeatable jobs, priorities, the rate limit |
+| Migrations | the database | a lock lets instances start together |
+| Messaging | the broker | each message to one consumer of a group |
+
+```mermaid
+flowchart LR
+  LB[Load balancer] --> A[api 1] & B[api 2] & C[api 3]
+  A & B & C --> R[(Redis: cache, sessions, limits, queues)]
+  A & B & C --> DB[(Database)]
+  W1[worker 1] & W2[worker 2] --> R
+  W1 & W2 --> DB
+```
+
+## A worker process
+
+```bash
+kest new jobs --template worker
+```
+
+No HTTP server: `Kest.run<AppModule>(args)` starts queue processors, `@Cron` jobs, `@OnEvent` handlers and message consumers, then waits. Start as many as the load needs; they share queues and the repeat schedule through Redis. Give API and worker processes different `concurrency` settings to size them independently.
+
+## What is **not** shared
+
+- **WebSocket rooms** are per instance: a message sent to a room reaches the connections of this process only. Fan out through a broker or Redis pub/sub yourself.
+- **In-process caches** (`CaffeineCacheStore`, `InMemoryCacheStore`) differ between instances: put them in front of a shared store with `LayeredCacheStore` and a short near TTL.
+- **`@Scheduled` jobs** (`@Cron`, `@Interval`) run on **every** instance. For once-per-cluster, use a repeatable queue job: its occurrences are claimed in Redis.
+- **Transactions** do not span instances or databases.
+
+## Graceful shutdown
+
+`Kest.run` registers a shutdown hook that closes the container: destroy and shutdown hooks run, queue workers stop taking jobs, the HTTP server stops accepting and drains. Send `SIGTERM` and give it a few seconds.
+
+See [Concurrency model](/docs/concurrency) for what happens inside one process.

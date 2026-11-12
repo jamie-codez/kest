@@ -1,0 +1,272 @@
+import os
+from gen_pages_lib import *
+for slug in ["platform/api-docs"]:
+    f = os.path.join(ROOT, slug + ".mdx")
+    if os.path.exists(f) and MARK not in open(f).read(): os.remove(f)
+
+page("cli/usage", "Usage", "Create a project and generate code with the kest command line tool.", '''
+The `kest` tool saves you from writing boilerplate: it **creates a whole project**, and **generates** controllers, services, modules and more, wiring each into your application the way `nest g` does.
+
+## Get it
+
+```bash
+./gradlew :cli:installDist          # in the Kest checkout
+packages/cli/build/install/kest/bin/kest list
+```
+
+Inside any generated project the same tool runs as a Gradle task, so **nothing needs installing**:
+
+```bash
+./gradlew kest --args="g controller users"
+```
+
+## Create a project
+
+```bash
+kest new shop --package com.acme.shop --orm postgres
+```
+
+| Option | Meaning |
+|---|---|
+| `--package` | Base package (default `app.<name>`) |
+| `--template` | `api` (HTTP, the default), `worker` (no HTTP: queues, schedules, events) or `microservice` |
+| `--orm` | `postgres`, `mysql` or `mongo`: adds the ORM, a database connection in `Main.kt`, and for SQL a migrations entry point |
+| `--kest-version` | Version of the framework to depend on |
+| `--local <path>` | Build against a checkout of Kest instead of a published version (a composite build) |
+
+What it writes:
+
+```
+shop/
+  settings.gradle.kts            the Gradle settings
+  build.gradle.kts               Kotlin + KSP + the Kest BOM, the `kest` task (and migration tasks with --orm)
+  kest.json                      the project's settings for the tool
+  .env                           configuration for local runs
+  README.md                      how to run it
+  src/main/kotlin/com/acme/shop/
+    AppModule.kt                 the root module
+    Main.kt                      starts the application
+    HealthController.kt          a first endpoint (template api)
+  src/test/kotlin/com/acme/shop/
+    AppTest.kt                   a first test
+```
+
+```bash
+cd shop && gradle wrapper && ./gradlew run          # `gradle wrapper` once, if there is no ./gradlew yet
+curl localhost:8080/                                # {"app":"shop","status":"ok"}
+```
+
+`--orm postgres` or `mysql` also adds the Gradle tasks `migrationGenerate`, `migrationRun` and `migrationRevert` ([Migrations](/docs/data/migrations)).
+
+## Everyday commands
+
+| Command | Does |
+|---|---|
+| `kest new <name>` | create a project |
+| `kest g <schematic> <name>` | generate code ([Generating code](/docs/recipes/crud-generator)) |
+| `kest list` | list the schematics |
+| `kest build`, `start`, `dev`, `test`, `run <task>` | short names for Gradle tasks ([Scripts](/docs/cli/scripts)) |
+| `kest version` | the tool's version |
+
+## A typical first hour
+
+```bash
+kest new shop --package com.acme.shop --orm postgres
+cd shop && gradle wrapper
+./gradlew kest --args="g resource orders"       # a CRUD API: module, controller, service, model, DTOs
+./gradlew kest --args="g guard auth"
+./gradlew run                                    # try it
+```
+''' + more(("Generating code", "recipes/crud-generator"), ("Scripts", "cli/scripts"), ("Libraries", "cli/libraries")))
+
+page("cli/libraries", "Libraries", "Split code into reusable Gradle subprojects.", '''
+As an application grows, parts of it become **reusable**: a billing module used by the API and by a worker, shared data models, an internal client. A **library** is a Gradle subproject that holds such code, so several applications in the same repository depend on it.
+
+```bash
+kest g library billing-core        # creates libs/billing-core, includes it in settings.gradle.kts, adds it to your build
+```
+
+```
+shop/
+  settings.gradle.kts              include(":libs:billing-core")
+  build.gradle.kts                 implementation(project(":libs:billing-core"))
+  libs/billing-core/
+    build.gradle.kts
+    src/main/kotlin/.../BillingCoreModule.kt     a @Module
+    src/main/kotlin/.../BillingCoreService.kt    an @Injectable
+```
+
+A library is a Gradle subproject under `libs/` with its own `build.gradle.kts` and sources. Put shared **modules, entities and providers** there and depend on them from any application in the repository:
+
+```kotlin
+// the app's build.gradle.kts
+implementation(project(":libs:billing-core"))
+ksp(project(":processor"))              // the processor runs in the library too (its build file has it)
+
+// the app's module
+@Module(imports = [BillingCoreModule::class]) class AppModule
+```
+
+## Why libraries are good
+
+- **Boundaries Gradle enforces.** An application can only use what the library exposes; internal classes can be `internal`.
+- **Faster builds.** Gradle rebuilds only what changed.
+- **One place for shared rules**, used by the API and the worker alike.
+
+The processor works across projects, so the build-time wiring checks (visibility, cycles) include library modules.
+''' + more(("Workspaces", "cli/workspaces"), ("Usage", "cli/usage"), ("Modules", "core/modules")))
+
+page("platform/api-docs", "Introduction", "A documentation site, a Try-it sandbox and an OpenAPI export, built from your code.", '''
+Good APIs are **documented**, and documentation that is written by hand goes out of date. `api-docs` (`@nestjs/swagger`'s counterpart) builds the reference **from your code**: the processor already knows your routes, parameters and types at build time, so the reference needs almost no annotations and cannot drift from the real API.
+
+```kotlin
+app.http(NettyHttpAdapter(8080)) {
+    useDocs {
+        title = "Shop API"; version = "1.0.0"; description = "Orders and products"
+        page("Getting started", "# Getting started\\n\\nGet a token from `POST /auth/login`...")      // extra markdown pages in the sidebar
+    }
+}
+```
+
+| Address | What it is |
+|---|---|
+| `/docs` | the site: a GitBook-style layout, with a **Try it** panel on every endpoint and **Authorize** for bearer tokens |
+| `/docs/spec.json` | the raw model |
+| `/docs/openapi.json` | **OpenAPI 3**, which Postman, Insomnia, Swagger UI and code generators read |
+
+```mermaid
+flowchart LR
+  C["Your controllers and DTOs"] -->|"processor reads them at build time"| M[API model]
+  M --> S["/docs site + Try it"]
+  M --> O["/docs/openapi.json"]
+  O --> P[Postman / Insomnia]
+  O --> G["Generated clients (TypeScript, Java...)"]
+```
+
+The docs routes skip your global guards, so they open without a token; turn them off outside development with `useDocs { enabled = System.getenv("ENV") != "production" }` if the API is private.
+
+## What you get with no annotations
+
+- every route with its method, path and parameters (path, query, header);
+- request and response models from the handler's types, including nested objects, lists, enums and the **validation constraints** (`@Size(min = 2)` appears as `minLength`, `@Pattern` as `pattern`);
+- which endpoints need a token (`@Authenticated`, `@Roles`);
+- the error shape (one shared `ErrorResponse` model) and a `401` response for secured endpoints.
+
+## Make it friendlier with annotations
+
+| Annotation | On | Adds |
+|---|---|---|
+| `@ApiTag(name, description)` | controller | the section of the sidebar |
+| `@ApiOperation(summary, description, deprecated)` | handler | a title and text; a KDoc comment on the handler is used when there is none |
+| `@ApiResponse(status, description, type)` | handler | another documented response (repeatable) |
+| `@ApiProperty(description, example)` | a DTO property | text and an example in the model |
+| `@ApiParam`, `@ApiBody` | parameter | text and examples |
+| `@ApiBearerAuth` | controller or handler | marks it as needing a token |
+| `@ApiHidden` | controller or handler | leaves it out |
+
+Details: [Types and parameters](/docs/openapi/types-and-parameters), [Operations](/docs/openapi/operations), [Decorators](/docs/openapi/decorators), [Security](/docs/openapi/security).
+
+## Use the OpenAPI file
+
+- **Postman / Insomnia:** import `/docs/openapi.json` to get a ready collection.
+- **Typed clients:** `npx openapi-typescript http://localhost:8080/docs/openapi.json -o api.ts` (TypeScript), or `openapi-generator` for Java, Swift and more.
+- **Contract checks in CI:** fetch the file in a test and compare it to a saved copy, so an accidental breaking change is visible in review ([Devtools: CI/CD](/docs/devtools/ci-cd) shows the same idea for routes).
+
+<Callout type="note" title="Tested">The docs routes, the spec, the OpenAPI export and the annotations are exercised in `examples/store-api` and the Java example.</Callout>
+''' + more(("Types and parameters", "openapi/types-and-parameters"), ("Operations", "openapi/operations"), ("Security", "openapi/security")))
+
+page("openapi/types-and-parameters", "Types and Parameters", "Describe request and response models, with examples.", '''
+The reference reads your handlers' **types** at build time, so a correct model needs **no annotations**. Add them to make the documentation more useful to the people who read it: a description says *what a field means*, an example shows *what a good value looks like*.
+
+```kotlin
+data class CreateOrder(
+    @ApiProperty("Product code", example = "\\"A1\\"") @NotBlank val sku: String,
+    @ApiProperty("How many to buy", example = "2") @Min(1) val quantity: Int,
+    @ApiProperty("Delivery notes") val note: String? = null,
+)
+
+@Post fun place(
+    @ApiBody("The order to place", example = "{\\"sku\\":\\"A1\\",\\"quantity\\":2}") @Body order: CreateOrder,
+    @ApiParam("Coupon code", example = "SPRING") @Query coupon: String?,
+): Order = orders.place(order, coupon)
+```
+
+| Annotation | On | Adds |
+|---|---|---|
+| `@ApiProperty(description, example)` | a DTO property | text and an example in the model. `example` is a **JSON literal**: a string is `"\\"A1\\""`, a number is `"2"` |
+| `@ApiParam(description, example)` | a path, query or header parameter | text and an example (plain text) |
+| `@ApiBody(description, example)` | the handler | text and a full JSON example shown in the **Try it** panel |
+
+## What is read from the types
+
+| In your code | In the reference |
+|---|---|
+| `val note: String?` | optional (nullable) |
+| `List<Item>`, nested data classes | arrays and nested models |
+| `enum class` | the allowed values |
+| `@NotBlank`, `@Size(min, max)`, `@Min`, `@Pattern`, `@Email` | `minLength`, `maxLength`, `minimum`, `pattern`, `format` |
+| a handler returning `Page<T>` | the page model |
+
+Errors share one `ErrorResponse` shape. Nothing needs annotating for the reference to be correct.
+
+## Tips
+
+- Examples matter most on **bodies**: the Try-it panel starts from the example, so a good one lets a reader call the endpoint with one click.
+- Describe **units and formats** ("amount in cents", "ISO date"): that is what the types cannot say.
+- Keep descriptions short, one line.
+''' + more(("Operations", "openapi/operations"), ("Validation", "http/validation"), ("Introduction", "platform/api-docs")))
+
+page("openapi/operations", "Operations", "Group, name and describe endpoints.", '''
+An **operation** is one endpoint (`POST /orders`). By default Kest groups endpoints by controller and names them from the method; these annotations let you improve both.
+
+| Annotation | On | Adds |
+|---|---|---|
+| `@ApiTag(name, description)` | controller | the **section** of the sidebar (default: the class name without "Controller") |
+| `@ApiOperation(summary, description, deprecated)` | handler | a title and text; a KDoc comment on the handler is used when there is none |
+| `@ApiResponse(status, description, type)` | handler | another documented response (repeatable); `type` is the body (`Unit::class` for none) |
+
+```kotlin
+@Controller("/orders") @ApiTag("Orders", "Place and track orders")
+class OrdersController {
+
+    /** Looks an order up by id. */                                         // a KDoc comment: its first sentence is the summary
+    @Get("/{id}") fun find(@Param id: String): Order = ...
+
+    @ApiOperation("Place an order", "Reserves stock and charges the card.")
+    @ApiResponse(409, "Out of stock", ErrorResponse::class)
+    @ApiResponse(402, "Payment declined")
+    @Post fun place(@Body order: CreateOrder): Order = ...
+
+    @ApiOperation("Cancel (old)", deprecated = true) @Delete("/{id}") fun cancel(@Param id: String) = ...
+}
+```
+
+## Marking things deprecated
+
+`deprecated = true` shows the operation struck through in the reference and flags it in the OpenAPI file, so client generators warn their users. Pair it with an API [version](/docs/http/versioning) and a removal date.
+
+## Responses
+
+The success response is taken from the return type. List the **other outcomes** a client should handle (404, 409, 422) with `@ApiResponse`, so people know what to expect; a `401` is added for secured endpoints.
+
+Open `/docs` for the site with a **Try it** panel on every endpoint, `/docs/openapi.json` for the OpenAPI 3 export.
+''' + more(("Introduction", "platform/api-docs"), ("Decorators", "openapi/decorators"), ("Versioning", "http/versioning")))
+
+page("openapi/decorators", "Decorators", "Mark endpoints as secured or hidden.", '''
+Two annotations control **who sees what** in the documentation:
+
+| Annotation | On | Effect |
+|---|---|---|
+| `@ApiBearerAuth` | controller or handler | marks it as needing a bearer token; the **Authorize** button in the reference then sends it |
+| `@ApiHidden` | controller or handler | leaves it out of the reference and the export |
+
+```kotlin
+@Controller("/admin") @ApiBearerAuth @ApiHidden class InternalController { ... }       // needs a token, and is not documented publicly
+```
+
+- `@Authenticated`, `@Role` and `@Roles` **imply** `@ApiBearerAuth`: an endpoint guarded that way is already shown as secured. Use the annotation for endpoints you protect in some other way (a guard of your own).
+- **Hidden is not secret.** `@ApiHidden` only omits the endpoint from the docs. Protect it with a guard as usual.
+- Hide **internal and operational** endpoints (health, metrics, admin tools) from the public reference.
+
+For the **kind** of authentication (bearer, API key, OAuth2) shown in the OpenAPI file see [Security](/docs/openapi/security).
+''' + more(("Operations", "openapi/operations"), ("Security", "openapi/security"), ("Authentication", "security/authentication")))

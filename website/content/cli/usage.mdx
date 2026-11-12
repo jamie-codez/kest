@@ -1,0 +1,85 @@
+---
+title: "Usage"
+description: "Create a project and generate code with the kest command line tool."
+---
+{/* gen-pages */}
+
+The `kest` tool saves you from writing boilerplate: it **creates a whole project**, and **generates** controllers, services, modules and more, wiring each into your application the way `nest g` does.
+
+## Get it
+
+```bash
+./gradlew :cli:installDist          # in the Kest checkout
+packages/cli/build/install/kest/bin/kest list
+```
+
+Inside any generated project the same tool runs as a Gradle task, so **nothing needs installing**:
+
+```bash
+./gradlew kest --args="g controller users"
+```
+
+## Create a project
+
+```bash
+kest new shop --package com.acme.shop --orm postgres
+```
+
+| Option | Meaning |
+|---|---|
+| `--package` | Base package (default `app.<name>`) |
+| `--template` | `api` (HTTP, the default), `worker` (no HTTP: queues, schedules, events) or `microservice` |
+| `--orm` | `postgres`, `mysql` or `mongo`: adds the ORM, a database connection in `Main.kt`, and for SQL a migrations entry point |
+| `--kest-version` | Version of the framework to depend on |
+| `--local <path>` | Build against a checkout of Kest instead of a published version (a composite build) |
+
+What it writes:
+
+```
+shop/
+  settings.gradle.kts            the Gradle settings
+  build.gradle.kts               Kotlin + KSP + the Kest BOM, the `kest` task (and migration tasks with --orm)
+  kest.json                      the project's settings for the tool
+  .env                           configuration for local runs
+  README.md                      how to run it
+  src/main/kotlin/com/acme/shop/
+    AppModule.kt                 the root module
+    Main.kt                      starts the application
+    HealthController.kt          a first endpoint (template api)
+  src/test/kotlin/com/acme/shop/
+    AppTest.kt                   a first test
+```
+
+```bash
+cd shop && gradle wrapper && ./gradlew run          # `gradle wrapper` once, if there is no ./gradlew yet
+curl localhost:8080/                                # {"app":"shop","status":"ok"}
+```
+
+`--orm postgres` or `mysql` also adds the Gradle tasks `migrationGenerate`, `migrationRun` and `migrationRevert` ([Migrations](/docs/data/migrations)).
+
+## Everyday commands
+
+| Command | Does |
+|---|---|
+| `kest new <name>` | create a project |
+| `kest g <schematic> <name>` | generate code ([Generating code](/docs/recipes/crud-generator)) |
+| `kest list` | list the schematics |
+| `kest build`, `start`, `dev`, `test`, `run <task>` | short names for Gradle tasks ([Scripts](/docs/cli/scripts)) |
+| `kest version` | the tool's version |
+
+## A typical first hour
+
+```bash
+kest new shop --package com.acme.shop --orm postgres
+cd shop && gradle wrapper
+./gradlew kest --args="g resource orders"       # a CRUD API: module, controller, service, model, DTOs
+./gradlew kest --args="g guard auth"
+./gradlew run                                    # try it
+```
+
+
+## Read more
+
+- [Generating code](/docs/recipes/crud-generator)
+- [Scripts](/docs/cli/scripts)
+- [Libraries](/docs/cli/libraries)

@@ -1,0 +1,76 @@
+package store
+
+import io.kest.core.Injectable
+import io.kest.core.Kest
+import io.kest.core.Module
+import io.kest.orm.*
+import io.kest.orm.mongo.MongoRepository
+import io.kest.orm.mongo.mongo
+import io.kest.orm.mysql.mysql
+import io.kest.orm.postgres.postgres
+import io.kest.orm.sql.Repository
+import org.junit.jupiter.api.Assumptions.assumeTrue
+import org.junit.jupiter.api.Test
+import kotlin.test.*
+
+@Entity("ir_gadgets", connection = "main") data class Gadget(@Id @Generated val id: String? = null, val name: String, val price: Int = 0, val colour: String? = null)
+
+@Injectable
+class GadgetService(
+    @InjectRepository(Gadget::class) val bound: Repository<Gadget>,                       // the entity's own data source: "main"
+    @InjectRepository(Gadget::class, "reports") val reports: Repository<Gadget>,          // the same entity on MySQL
+    @InjectRepository(Gadget::class, "events") val events: MongoRepository<Gadget>,       // and on MongoDB
+)
+@Module(providers = [GadgetService::class]) class GadgetModule
+
+@Injectable class WrongKind(@InjectRepository(Gadget::class, "events") val bad: Repository<Gadget>)
+@Module(providers = [WrongKind::class]) class WrongKindModule
+
+class InjectRepositoryTest {
+    private fun orm(): Orm = Orm {
+        synchronize = true
+        postgres("main", env("PG_URL", "jdbc:postgresql://localhost:55432/kest"), env("PG_USER", "kest"), env("PG_PASSWORD", "kest"))
+        mysql("reports", env("MYSQL_URL", "jdbc:mysql://localhost:53306/kest?allowPublicKeyRetrieval=true&useSSL=false"), env("MYSQL_USER", "root"), env("MYSQL_PASSWORD", "kest"))
+        mongo("events", env("MONGO_URI", "mongodb://localhost:57017/?replicaSet=rs0"), database = "kest_ir")
+    }
+
+    @Test fun `InjectRepository gives Repository for SQL and MongoRepository for MongoDB, bound to their data sources`() {
+        val o = try { orm().also { it.connection("main").ping() } } catch (e: Exception) { assumeTrue(false, "databases not reachable"); return }
+        val app = Kest.create<GadgetModule> { import(OrmModule.forRoot { synchronize = true; o.connections.forEach { add(o.connection(it)) } }) }
+        try {
+            val svc = app.get(GadgetService::class)
+            listOf<Pair<String, EntityRepository<Gadget>>>("main" to svc.bound, "reports" to svc.reports, "events" to svc.events).forEach { (c, repo) ->
+                repo.deleteAll(); if (c != "events") repo.hardDelete("none")
+                val a = repo.save(Gadget(name = "a", price = 10, colour = "red")); val b = repo.save(Gadget(name = "b", price = 20, colour = "red")); repo.save(Gadget(name = "c", price = 30))
+                assertNotNull(a.id, "[$c] save"); assertEquals("b", repo.findById(b.id!!)!!.name)
+                assertEquals(listOf("a", "b"), repo.findBy("colour", "red").map { it.name }.sorted(), "[$c] findBy")
+                assertEquals(listOf("c"), repo.findBy(mapOf("colour" to null)).map { it.name }, "[$c] null matches missing")
+                assertEquals("b", repo.findOneBy(mapOf("colour" to "red", "price" to 20))!!.name, "[$c] several properties")
+                assertNull(repo.findOneBy("name", "zzz"))
+                assertEquals(2, repo.findByIds(listOf(a.id!!, b.id!!)).size, "[$c] findByIds"); assertEquals(emptyList(), repo.findByIds(emptyList()))
+                assertEquals(2L, repo.countBy(mapOf("colour" to "red"))); assertTrue(repo.existsBy(mapOf("name" to "c"))); assertFalse(repo.existsBy(mapOf("name" to "d")))
+                assertEquals(listOf("c", "b"), repo.findPage(orderBy = "price", descending = true, limit = 2).map { it.name }, "[$c] page")
+                assertEquals(listOf("b"), repo.findPage(orderBy = "price", limit = 1, offset = 1).map { it.name })
+                val (rows, total) = repo.findAndCount(mapOf("colour" to "red"), "name", limit = 1); assertEquals(listOf("a"), rows.map { it.name }); assertEquals(2L, total, "[$c] findAndCount")
+                assertFailsWith<OrmException> { repo.findBy("nope", 1) }
+                assertEquals(1L, repo.deleteBy(mapOf("name" to "c")), "[$c] deleteBy"); assertEquals(2L, repo.count())
+            }
+            // each data source holds its own rows
+            assertEquals(2, svc.bound.count().toInt()); svc.reports.save(Gadget(name = "only-mysql")); assertEquals(2L, svc.bound.count()); assertEquals(3L, svc.reports.count())
+
+            // SQL extras and MongoDB extras
+            assertEquals(listOf("a", "b"), svc.bound.query("select * from ir_gadgets where price >= ? order by price", 10).map { it.name })
+            assertEquals(1L, svc.bound.execute("update ir_gadgets set price = price + 1 where name = ?", "a")); assertEquals(11, svc.bound.findOneBy("name", "a")!!.price)
+            val agg = svc.events.aggregate(listOf(mapOf("\$group" to mapOf("_id" to "\$colour", "n" to mapOf("\$sum" to 1)))))
+            assertEquals(1, agg.size, agg.toString()); assertEquals(2, (agg.single()["n"] as Number).toInt())
+            assertEquals(listOf("b"), svc.events.findRaw(mapOf("price" to mapOf("\$gt" to 10))).map { it.name })
+            assertNotNull(svc.events.collection.countDocuments())
+        } finally { app.close() }
+    }
+
+    @Test fun `the wrong repository type for a data source is a clear error`() {
+        val o = try { orm().also { it.connection("main").ping() } } catch (e: Exception) { assumeTrue(false, "databases not reachable"); return }
+        val e = assertFailsWith<OrmException> { Kest.create<WrongKindModule> { import(OrmModule.forRoot { o.connections.forEach { add(o.connection(it)) } }) } }
+        assertTrue("not a SQL database" in e.message!! && "events" in e.message!! && "MongoRepository" in e.message!!, e.message)
+    }
+}

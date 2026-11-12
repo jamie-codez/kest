@@ -1,0 +1,24 @@
+---
+title: "Scripts"
+description: "Short commands for build, run and test."
+---
+{/* gen-pages */}
+
+The `kest` command line tool has short names for the Gradle tasks of your project. Run it as `./gradlew kest --args="..."` (the generated build has the task), or install it as a command.
+
+| Command | Runs |
+|---|---|
+| `kest build` | `./gradlew build` |
+| `kest start` | `./gradlew run` |
+| `kest dev` | `./gradlew -t run`: restarts the app when sources change ([Hot reload](/docs/recipes/hot-reload)) |
+| `kest test` | `./gradlew test` |
+| `kest check` / `kest clean` | `./gradlew check` / `clean` |
+| `kest run <task> [args]` | any Gradle task: `kest run migrationRun`, `kest run migrationGenerate -Pname=add_phone` |
+
+`--project <name>` picks one subproject of a workspace (`:name:task`). `--dry-run` prints the command without running it. The project wrapper (`./gradlew`) is used when it exists, otherwise `gradle`.
+
+
+## Read more
+
+- [Workspaces](/docs/cli/workspaces)
+- [Usage](/docs/cli/usage)

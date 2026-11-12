@@ -1,0 +1,54 @@
+---
+title: "Introduction"
+description: "What Kest is, what it borrows from NestJS, and where it goes beyond it."
+---
+
+Kest is a framework for building backends on the JVM in Kotlin or Java. If you know NestJS you know most of the vocabulary: **modules** group providers and controllers, **providers** are injected through constructors, **controllers** declare routes, and **guards, interceptors, pipes and filters** wrap handlers.
+
+The difference is *when* the wiring happens. NestJS reads decorator metadata through reflection when the process starts. Kest runs a [KSP](https://kotlinlang.org/docs/ksp-overview.html) processor during compilation, reads the same declarations, checks the module graph, and generates plain Kotlin that builds your application. A missing provider is a build error, not a startup crash.
+
+<Callout type="note" title="Status">
+Kest is version `0.1.0-SNAPSHOT`. The full test suite (149 tests) runs against real PostgreSQL, MySQL, MongoDB, Redis, Memcached, NATS, RabbitMQ, MQTT, Kafka and SMTP servers. Several features are partial; [What is not built yet](/docs/reference/gaps) lists them without rounding up.
+</Callout>
+
+## Why the JVM changes the picture
+
+A Node.js process runs your code on one thread. A JVM process runs requests, jobs and messages **in parallel** on virtual threads, uses every core, can block without penalty, and can still be scaled across processes. Kest is built for that: components are thread-safe, queues have parallel workers, `@Async` and `@Retry` are one annotation away. Read the [Concurrency model](/docs/concurrency).
+
+## What you get
+
+```mermaid
+flowchart LR
+  subgraph build[Build time]
+    SRC[Your code<br/>@Module @Controller @Entity] --> KSP[Kest processor]
+    KSP --> GEN[Generated wiring,<br/>routes, validators,<br/>ORM mappers, wrappers]
+  end
+  subgraph run[Run time]
+    GEN --> APP[Container]
+    APP --> HTTP[HTTP: Netty or JDK]
+    APP --> MS[Microservices, gRPC]
+    APP --> RT[WebSockets, queues, events]
+    APP --> DATA[ORM: PostgreSQL, MySQL, MongoDB]
+  end
+```
+
+- A small `core` plus opt-in packages, the way NestJS splits `@nestjs/common` from the rest.
+- **Custom decorators** of four kinds: metadata and guards, composite annotations, parameter decorators, and method aspects (`@Async`, `@Retry`, `@Cacheable`, `@Timed`, `@Traced`, `@Transactional`, your own). See [Custom decorators](/docs/core/decorators).
+- An ORM with `@Column` options, junction tables, cascades, lazy loading, transactions and **generated migrations**.
+- Messaging over six brokers and gRPC with TLS, WebSockets, queues with repeatable jobs and rate limits, CQRS with stream sagas.
+- Caching on memory, Caffeine, files, Redis and Memcached; MVC views; mail templates; GraphQL with data loaders.
+- Metrics (Prometheus) and OpenTelemetry tracing, health checks including databases.
+- A command line, `kest`, that scaffolds projects and generates code.
+
+## What it is not
+
+Kest is not a drop-in for NestJS. It does not run TypeScript, it has not been run against NestJS services, and some NestJS features have no equivalent yet (Socket.IO, GraphQL subscriptions, federation, code-first schemas among them). Read [Kest vs NestJS](/docs/reference/nestjs-comparison) before committing to it.
+
+<Cards>
+  <Card title="Getting started" href="/docs/getting-started">Create a project and serve it in minutes.</Card>
+  <Card title="The command line" href="/docs/cli">kest new and kest generate.</Card>
+  <Card title="Custom decorators" href="/docs/core/decorators">The four kinds, with examples.</Card>
+  <Card title="Using Kest from Java" href="/docs/guides/java">A Java-only backend, step by step.</Card>
+  <Card title="Concurrency model" href="/docs/concurrency">Threads, virtual threads and processes.</Card>
+  <Card title="What is not built yet" href="/docs/reference/gaps">The honest list.</Card>
+</Cards>

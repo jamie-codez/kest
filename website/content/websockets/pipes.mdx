@@ -1,0 +1,38 @@
+---
+title: "Pipes"
+description: "Validate and convert the data of a message."
+---
+{/* gen-pages */}
+
+A [pipe](/docs/concepts/pipes) works on the **payload** of a message before your handler sees it, as it does for an HTTP body. Use `ValidationPipe` so a bad message is refused with a clear error and your handler only receives valid data.
+
+```kotlin
+data class ChatMessage(@field:NotBlank val room: String, @field:Size(min = 1, max = 500) val text: String)
+
+@WebSocketGateway("/chat")
+class ChatGateway {
+    @SubscribeMessage("say")
+    fun say(client: WsClient, @UsePipes(ValidationPipe::class) msg: ChatMessage) { ... }      // ChatMessage carries @NotBlank etc.
+}
+```
+
+A client that sends `{"event":"say","data":{"room":"","text":""}}` receives:
+
+```json
+{ "event": "exception", "data": { "status": 400, "message": "..." } }
+```
+
+and the handler does not run. Pipes can also be attached to the whole gateway (`@UsePipes` on the class) or globally (`useWebSockets { ... }` pipeline configuration).
+
+## Notes
+
+- The pipe sees the message payload as a `BODY` argument, with its name and type, so your own `Pipe` (trim, normalise) works the same as for HTTP.
+- Always validate: a WebSocket is open to any client, and a handler that trusts its input is a vulnerability.
+- Limit message size at the server (the engine's frame limits) as well as validating fields.
+
+
+## Read more
+
+- [Gateways](/docs/websockets/gateways)
+- [Pipes](/docs/concepts/pipes)
+- [Validation](/docs/http/validation)

@@ -1,0 +1,406 @@
+package io.kest.core
+
+import kotlin.reflect.KClass
+
+/**
+ * A provider key that is not a class, like a NestJS injection token: `Token<String>("db.url")`. Two tokens with the same name are
+ * the same key. Register with `provide(Token<String>("db.url")) { "..." }`, inject with `@Inject("db.url") url: String`.
+ */
+class Token<T : Any>(val name: String) {
+    override fun equals(other: Any?) = other is Token<*> && other.name == name
+    override fun hashCode() = name.hashCode()
+    override fun toString() = "Token($name)"
+}
+
+/** Looks providers up. Passed to generated factories. */
+interface Resolver {
+    fun <T : Any> get(type: KClass<T>): T
+    fun <T : Any> getOrNull(type: KClass<T>): T?
+    fun <T : Any> get(token: Token<T>): T = getOrNull(token) ?: throw KestException("No provider registered for $token")
+    fun <T : Any> getOrNull(token: Token<T>): T?
+}
+
+/**
+ * Lifecycle hooks, as in NestJS. Startup order: [OnModuleInit] (after every provider exists), then [OnApplicationBootstrap].
+ * Shutdown order (reverse of creation): [OnModuleDestroy], [BeforeApplicationShutdown], [OnApplicationShutdown].
+ * [OnInit] and [OnShutdown] are the short forms of the first and last.
+ */
+interface OnModuleInit { fun onModuleInit() }
+interface OnApplicationBootstrap { fun onApplicationBootstrap() }
+interface OnModuleDestroy { fun onModuleDestroy() }
+interface BeforeApplicationShutdown { fun beforeApplicationShutdown(signal: String?) }
+interface OnApplicationShutdown { fun onApplicationShutdown(signal: String?) }
+interface OnInit { fun onInit() }
+interface OnShutdown { fun onShutdown() }
+
+/**
+ * One provider, as emitted by the KSP processor.
+ * [factory] is plain generated Kotlin that calls the constructor: no reflection.
+ */
+class ProviderDef(
+    val type: KClass<*>,
+    val binds: List<KClass<*>> = emptyList(),
+    val scope: Scope = Scope.SINGLETON,
+    /**
+     * Transport metadata emitted by the processor, e.g. `io.kest.http.HttpController` (routes). Core never looks inside:
+     * each transport package (http-server, websocket, kafka...) picks out the attachment types it understands.
+     */
+    val attachments: List<Any> = emptyList(),
+    /** When set, this provider is registered under a [Token] instead of (as well as, for [binds]) its class. */
+    val token: Token<*>? = null,
+    val factory: (Resolver) -> Any,
+) {
+    internal val keys: List<Any> get() = listOf(token ?: type) + binds
+}
+
+/**
+ * A module configured at startup, like NestJS `TypeOrmModule.forRoot(...)`: its providers are created from values only the
+ * application knows (a database URL, a secret). Build it in a module's `forRoot` function and pass it to
+ * `Kest.run<AppModule> { import(OrmModule.forRoot { ... }) }`. Its providers are visible everywhere.
+ */
+class DynamicModule @JvmOverloads constructor(
+    val module: KClass<*>,
+    val providers: List<ProviderDef> = emptyList(),
+    /** Other dynamic modules this one is built from, NestJS `imports: [ConfigModule, TypeOrmModule.forRootAsync(...)]`. They are registered with it. */
+    val imports: List<DynamicModule> = emptyList(),
+    /** NestJS `exports`. Informational: every provider is already visible everywhere, so nothing is hidden by leaving it out. */
+    val exports: List<KClass<*>> = emptyList(),
+    /** NestJS `global`. Informational, as above. */
+    val global: Boolean = true,
+) {
+    /** This module followed by everything it imports, depth first, each once. */
+    internal fun flatten(seen: MutableSet<DynamicModule> = java.util.Collections.newSetFromMap(java.util.IdentityHashMap())): List<DynamicModule> =
+        if (!seen.add(this)) emptyList() else listOf(this) + imports.flatMap { it.flatten(seen) }
+
+    /** Builder for your own configurable modules (NestJS `static forRoot(options): DynamicModule { module, imports, providers, exports, global }`). */
+    class Builder(private val module: KClass<*>) {
+        private val imports = ArrayList<DynamicModule>(); private val providers = ArrayList<ProviderDef>(); private val exports = ArrayList<KClass<*>>()
+        var global: Boolean = true
+        fun imports(vararg modules: DynamicModule) { imports += modules }
+        fun exports(vararg types: KClass<*>) { exports += types }
+        /** A ready value: `provide(PostgresOptions::class, options)`. */
+        fun <T : Any> provide(type: KClass<T>, value: T) { providers += ProviderDef(type = type, factory = { value }) }
+        /** NestJS `useFactory`, with the container to inject from: `provide(Pool::class) { r -> Pool(r.get(ConfigService::class).getOrThrow<String>("db.url")) }`. */
+        fun <T : Any> provide(type: KClass<T>, factory: (Resolver) -> T) { providers += ProviderDef(type = type, factory = factory) }
+        /** Registered under a token. */
+        fun <T : Any> provide(token: Token<T>, factory: (Resolver) -> T) { providers += ProviderDef(type = Any::class, token = token, factory = factory) }
+        inline fun <reified T : Any> provide(value: T) = provide(T::class, value)
+        inline fun <reified T : Any> provide(noinline factory: (Resolver) -> T) = provide(T::class, factory)
+        internal fun build() = DynamicModule(module, providers.toList(), imports.toList(), exports.toList(), global)
+    }
+
+    companion object {
+        /**
+         * A module you write yourself, NestJS-style:
+         * ```
+         * @Module class PostgresModule { companion object {
+         *     fun forRoot(options: PostgresOptions = PostgresOptions()) = DynamicModule.create(PostgresModule::class) {
+         *         global = options.isGlobal
+         *         imports(ConfigModule.forRoot(), OrmModule.forRootAsync { config: ConfigService -> buildPostgresOptions(config) })
+         *         provide(options)
+         *     }
+         * } }
+         * ```
+         */
+        @JvmStatic fun create(module: KClass<*>, configure: Builder.() -> Unit): DynamicModule = Builder(module).apply(configure).build()
+        @JvmStatic fun create(module: Class<*>, configure: java.util.function.Consumer<Builder>): DynamicModule = create(module.kotlin) { configure.accept(this) }
+
+        /**
+         * A dynamic module whose settings come from other providers, NestJS `forRootAsync({ inject: [ConfigService], useFactory })`. The module is built the first time one of
+         * its [provides] is needed, from the container, so [build] can read the `ConfigService` (or anything else registered): `async(JwtModule::class, listOf(JwtService::class)) { r -> JwtModule.register { secret = r.get(ConfigService::class).getOrThrow("jwt.secret") } }`.
+         * [provides] must list every type the built module registers.
+         */
+        @JvmStatic fun async(module: KClass<*>, provides: List<KClass<*>>, build: (Resolver) -> DynamicModule): DynamicModule {
+            val built = java.util.concurrent.atomic.AtomicReference<DynamicModule?>()
+            fun module(r: Resolver): DynamicModule = built.get() ?: synchronized(built) { built.get() ?: build(r).also { built.set(it) } }
+            return DynamicModule(module, provides.map { type ->
+                ProviderDef(type = type, factory = { r ->
+                    val def = module(r).providers.firstOrNull { it.type == type } ?: throw KestException("The async module ${module.simpleName} did not register ${type.qualifiedName}")
+                    def.factory(r)
+                })
+            })
+        }
+
+        /** For Java: `DynamicModule.of(OrmModule.class, providers)`. */
+        @JvmStatic fun of(module: Class<*>, providers: List<ProviderDef>) = DynamicModule(module.kotlin, providers)
+    }
+}
+
+/** Generated, one per @Module class, named `<Module>_Kest`. */
+abstract class ModuleDescriptor(
+    val type: KClass<*>,
+    val imports: List<ModuleDescriptor> = emptyList(),
+    val providers: List<ProviderDef> = emptyList(),
+    val controllers: List<ProviderDef> = emptyList(),
+    val exports: List<KClass<*>> = emptyList(),
+    val global: Boolean = false,
+)
+
+open class KestException(message: String) : RuntimeException(message)
+class ProviderNotFoundException(type: KClass<*>) :
+    KestException("No provider registered for ${type.qualifiedName}. If it is configured at startup (a database, a secret), " +
+        "import its module with `Kest.run<AppModule> { import(TheModule.forRoot { ... }) }`.")
+class DuplicateProviderException(type: KClass<*>) :
+    KestException("More than one provider registered for ${type.qualifiedName}")
+/** A request-scoped provider was asked for outside a request. The container uses it to find which providers must be request-scoped too. */
+class RequestScopeRequired(type: KClass<*>) : KestException("${type.qualifiedName} is request-scoped, so it can only be used while a request is being handled")
+class CircularDependencyException(path: List<String>) :
+    KestException("Circular constructor dependency: ${path.joinToString(" -> ")}")
+
+/** Holds the resolver that is currently constructing an object, so `by inject()` can capture it. */
+internal object Construction {
+    private val current = ThreadLocal<Resolver?>()
+    fun get(): Resolver? = current.get()
+    fun <R> with(resolver: Resolver, block: () -> R): R {
+        val previous = current.get()
+        current.set(resolver)
+        try { return block() } finally { current.set(previous) }
+    }
+}
+
+class Container internal constructor(
+    root: ModuleDescriptor,
+    overrides: Map<Any, ProviderDef>,
+    dynamic: List<DynamicModule> = emptyList(),
+) : Resolver, AutoCloseable {
+
+    /** Every module reachable from the root, deduplicated, imports first. */
+    var modules: List<ModuleDescriptor>; private set
+
+    private val defsByKey = HashMap<Any, ProviderDef>()
+    private val requestScoped = HashSet<ProviderDef>()
+    private val allDefs = ArrayList<ProviderDef>()
+    private val instances = HashMap<ProviderDef, Any>()
+    private val creationOrder = ArrayList<Any>()
+    private val creating = ArrayList<ProviderDef>()
+
+    init {
+        val seen = LinkedHashSet<ModuleDescriptor>()
+        fun visit(m: ModuleDescriptor) { if (seen.add(m)) m.imports.forEach(::visit) }
+        visit(root)
+        modules = seen.toList()
+
+        for (m in modules) for (def in m.providers + m.controllers) {
+            allDefs += def
+            for (key in def.keys) {
+                // Overrides may shadow a key; otherwise a key must have exactly one provider.
+                if (key in overrides) continue
+                if (defsByKey.put(key, def) != null) throw DuplicateProviderException(key as? KClass<*> ?: Any::class)
+            }
+        }
+        val seenDynamic = java.util.Collections.newSetFromMap<DynamicModule>(java.util.IdentityHashMap())
+        for (dm in dynamic.flatMap { it.flatten(seenDynamic) }) for (def in dm.providers) {
+            allDefs += def
+            for (key in def.keys) {
+                if (key in overrides) continue
+                if (defsByKey.put(key, def) != null) throw DuplicateProviderException(key as? KClass<*> ?: Any::class)
+            }
+        }
+        defsByKey.putAll(overrides)
+        // The container can be injected (NestJS `ModuleRef`): packages use it to discover handlers at startup.
+        if (Container::class !in defsByKey) defsByKey[Container::class] = ProviderDef(type = Container::class, factory = { this })
+        if (LazyModuleLoader::class !in defsByKey) defsByKey[LazyModuleLoader::class] = ProviderDef(type = LazyModuleLoader::class, factory = { LazyModuleLoader(this) })
+    }
+
+    val providerCount: Int get() = allDefs.size
+
+    /**
+     * Every provider (controllers included) with its attachments: packages that react to annotated methods on ANY provider
+     * (@Cron, @OnEvent, @MessagePattern...) read `def.attachments` from here.
+     */
+    fun providers(): List<Pair<ProviderDef, Any>> =
+        allDefs.filter { it.keys.any { k -> defsByKey[k] === it } && it.scope == Scope.SINGLETON && it !in requestScoped }.map { def ->
+            @Suppress("UNCHECKED_CAST")
+            def to (def.token?.let { t -> getOrNull(t as Token<Any>) } ?: get(def.type as KClass<Any>))      // a provider under a token is found by its token
+        }
+
+    /** Every controller instance with its definition, in module order. Transport packages read `def.attachments`. Request-scoped controllers are not here, see [controllerDefs]. */
+    fun controllers(): List<Pair<ProviderDef, Any>> =
+        modules.flatMap { it.controllers }.filter { !isRequestScoped(it) }.map { def ->
+            @Suppress("UNCHECKED_CAST")
+            def to get(def.type as KClass<Any>)
+        }
+
+    /** Every controller definition, including request-scoped ones (which have no instance until a request arrives). */
+    fun controllerDefs(): List<ProviderDef> = modules.flatMap { it.controllers }
+
+    /** True for `Scope.REQUEST` providers and for singletons that depend on one (they cannot be shared between requests). */
+    fun isRequestScoped(def: ProviderDef): Boolean = def.scope == Scope.REQUEST || def in requestScoped
+
+    /** A fresh scope for one request: request-scoped providers are built once per scope and shared inside it. */
+    fun newRequestScope(): RequestScope = RequestScope(this)
+
+    internal fun defFor(key: Any): ProviderDef? = defsByKey[key]
+
+    internal fun start(): Container {
+        // Eagerly build every singleton (Nest does the same): wiring problems surface at boot, not first request.
+        // Deterministic order: module order, then override definitions. A provider whose every key is overridden is skipped.
+        val live = LinkedHashSet<ProviderDef>()
+        for (def in allDefs) if (def.keys.any { defsByKey[it] === def }) live += def
+        live += defsByKey.values.filter { it !in allDefs }
+        // A singleton that needs a request-scoped provider is request-scoped too (NestJS "scope bubbling"): it is skipped here.
+        for (def in live) if (def.scope == Scope.SINGLETON && def !in requestScoped) {
+            try { instanceOf(def) } catch (e: RequestScopeRequired) { requestScoped += def }
+        }
+        val created = creationOrder.toList()
+        created.forEach { (it as? OnInit)?.onInit(); (it as? OnModuleInit)?.onModuleInit() }
+        created.forEach { (it as? OnApplicationBootstrap)?.onApplicationBootstrap() }
+        return this
+    }
+
+    @Synchronized
+    override fun <T : Any> getOrNull(type: KClass<T>): T? {
+        val def = defsByKey[type] ?: return null
+        @Suppress("UNCHECKED_CAST")
+        return instanceOf(def) as T
+    }
+
+    @Synchronized
+    override fun <T : Any> getOrNull(token: Token<T>): T? {
+        val def = defsByKey[token] ?: return null
+        @Suppress("UNCHECKED_CAST")
+        return instanceOf(def) as T
+    }
+
+    override fun <T : Any> get(type: KClass<T>): T = getOrNull(type) ?: throw ProviderNotFoundException(type)
+
+    /**
+     * NestJS `moduleRef.create(Type)`: builds an instance of a class that is NOT registered, taking its constructor arguments from this container
+     * (the public constructor with the most parameters). It is not kept and gets no lifecycle calls. Uses reflection, unlike generated providers.
+     */
+    fun <T : Any> create(type: KClass<T>): T {
+        val ctor = type.java.constructors.maxByOrNull { it.parameterCount } ?: throw KestException("${type.qualifiedName} has no public constructor")
+        val args = ctor.parameterTypes.map { p ->
+            @Suppress("UNCHECKED_CAST") (getOrNull(p.kotlin as KClass<Any>) ?: throw ProviderNotFoundException(p.kotlin))
+        }
+        @Suppress("UNCHECKED_CAST") return ctor.newInstance(*args.toTypedArray()) as T
+    }
+    fun <T : Any> create(type: Class<T>): T = create(type.kotlin)
+
+    /** NestJS `moduleRef.resolve(Type)`: a provider asked for by type, for transient scope a NEW instance each call, otherwise the shared one. */
+    @Synchronized fun <T : Any> resolve(type: KClass<T>): T {
+        val def = defsByKey[type] ?: throw ProviderNotFoundException(type)
+        @Suppress("UNCHECKED_CAST")
+        return if (def.scope == Scope.TRANSIENT) Construction.with(this) { def.factory(this) } as T else get(type)
+    }
+
+    /** Java: `container.get(UserService.class)`. */
+    fun <T : Any> get(type: Class<T>): T = get(type.kotlin)
+
+    private fun instanceOf(def: ProviderDef): Any {
+        if (def.scope == Scope.REQUEST || def in requestScoped) throw RequestScopeRequired(def.type)
+        if (def.scope == Scope.SINGLETON) instances[def]?.let { return it }
+        if (creating.any { it === def }) {
+            throw CircularDependencyException((creating + def).map { it.type.simpleName ?: "?" })
+        }
+        creating += def
+        try {
+            val created = Construction.with(this) { def.factory(this) }
+            if (def.scope == Scope.SINGLETON) {
+                instances[def] = created
+                creationOrder += created
+            }
+            return created
+        } catch (e: RequestScopeRequired) {
+            requestScoped += def           // it depends on something request-scoped: bubble up
+            throw e
+        } finally {
+            creating.removeAt(creating.lastIndex)
+        }
+    }
+
+    /**
+     * NestJS `LazyModuleLoader.load(() => import('./users.module'))`: registers a module (and what it imports) after start-up, builds its singletons and runs their lifecycle hooks.
+     * Loading the same module twice does nothing. A module that is already part of the application is not loaded again.
+     * Providers and handlers that are read from the container when a server STARTS (controllers' routes, `@OnEvent`, `@Cron`, `@MessagePattern`) are not picked up by a module loaded later; use it for services.
+     */
+    @Synchronized
+    fun load(vararg roots: ModuleDescriptor): List<ModuleDescriptor> {
+        val known = modules.toHashSet(); val fresh = LinkedHashSet<ModuleDescriptor>()
+        fun visit(m: ModuleDescriptor) { if (m !in known && fresh.add(m)) m.imports.forEach(::visit) }
+        roots.forEach(::visit)
+        if (fresh.isEmpty()) return emptyList()
+        val newDefs = fresh.flatMap { it.providers + it.controllers }
+        for (def in newDefs) for (key in def.keys) { if (defsByKey.containsKey(key)) throw DuplicateProviderException(key as? KClass<*> ?: Any::class) }
+        for (def in newDefs) { allDefs += def; for (key in def.keys) defsByKey[key] = def }
+        modules = modules + fresh
+        val before = creationOrder.size
+        for (def in newDefs) if (def.scope == Scope.SINGLETON && def !in requestScoped) {
+            try { instanceOf(def) } catch (e: RequestScopeRequired) { requestScoped += def }
+        }
+        val created = creationOrder.drop(before)
+        created.forEach { (it as? OnInit)?.onInit(); (it as? OnModuleInit)?.onModuleInit() }
+        created.forEach { (it as? OnApplicationBootstrap)?.onApplicationBootstrap() }
+        return fresh.toList()
+    }
+
+    /** Like [load] for a module class: `container.load(UsersModule::class)` finds the generated `UsersModule_Kest`. */
+    fun load(vararg modules: KClass<*>): List<ModuleDescriptor> = load(*modules.map { Kest.descriptorOf(it) }.toTypedArray())
+
+    /** Registers dynamic modules after start-up, such as `SearchModule.forRoot { ... }`, and builds their singletons. */
+    @Synchronized
+    fun load(vararg dynamic: DynamicModule): Container {
+        val defs = dynamic.flatMap { it.flatten() }.flatMap { it.providers }
+        for (def in defs) for (key in def.keys) { if (defsByKey.containsKey(key)) throw DuplicateProviderException(key as? KClass<*> ?: Any::class) }
+        for (def in defs) { allDefs += def; for (key in def.keys) defsByKey[key] = def }
+        val before = creationOrder.size
+        defs.filter { it.scope == Scope.SINGLETON }.forEach { instanceOf(it) }
+        val created = creationOrder.drop(before)
+        created.forEach { (it as? OnInit)?.onInit(); (it as? OnModuleInit)?.onModuleInit() }
+        created.forEach { (it as? OnApplicationBootstrap)?.onApplicationBootstrap() }
+        return this
+    }
+
+    override fun close() = close(null)
+
+    /** [signal] is passed to the shutdown hooks (e.g. "SIGTERM"), as in NestJS. */
+    @Synchronized
+    fun close(signal: String?) {
+        val all = creationOrder.asReversed().toList()
+        all.forEach { (it as? OnModuleDestroy)?.onModuleDestroy() }
+        all.forEach { (it as? BeforeApplicationShutdown)?.beforeApplicationShutdown(signal) }
+        all.forEach { (it as? OnApplicationShutdown)?.onApplicationShutdown(signal); (it as? OnShutdown)?.onShutdown() }
+        creationOrder.clear()
+        instances.clear()
+    }
+}
+
+/**
+ * Providers for one request. Request-scoped providers (and singletons that depend on them) are created here once and shared by
+ * everything handled in the same request; everything else comes from the container. Seed per-request values with [provide]
+ * (the HTTP layer adds the request and its context). Closing the scope closes instances that implement [AutoCloseable].
+ */
+class RequestScope internal constructor(private val container: Container) : Resolver, AutoCloseable {
+    private val instances = HashMap<ProviderDef, Any>()
+    private val seeded = HashMap<Any, Any>()
+
+    fun provide(type: KClass<*>, value: Any) { seeded[type] = value }
+
+    private fun resolve(key: Any): Any? {
+        seeded[key]?.let { return it }
+        val def = container.defFor(key) ?: return null
+        if (!container.isRequestScoped(def)) {
+            @Suppress("UNCHECKED_CAST")
+            return if (key is Token<*>) container.getOrNull(key as Token<Any>) else container.getOrNull(key as KClass<Any>)
+        }
+        synchronized(instances) {
+            instances[def]?.let { return it }
+            return Construction.with(this) { def.factory(this) }.also { instances[def] = it }
+        }
+    }
+
+    @Suppress("UNCHECKED_CAST")
+    override fun <T : Any> getOrNull(type: KClass<T>): T? = resolve(type) as T?
+    @Suppress("UNCHECKED_CAST")
+    override fun <T : Any> getOrNull(token: Token<T>): T? = resolve(token) as T?
+    override fun <T : Any> get(type: KClass<T>): T = getOrNull(type) ?: throw ProviderNotFoundException(type)
+
+    override fun close() { synchronized(instances) { instances.values.forEach { (it as? AutoCloseable)?.let { c -> runCatching { c.close() } } }; instances.clear() } }
+}
+
+/** NestJS `LazyModuleLoader`: inject it and load modules when first needed, e.g. a rarely used reporting feature. `lazy.load(ReportsModule::class)`. */
+@Provided
+class LazyModuleLoader(private val container: Container) {
+    fun load(vararg modules: KClass<*>) = container.load(*modules)
+    fun load(vararg modules: DynamicModule) = container.load(*modules)
+}

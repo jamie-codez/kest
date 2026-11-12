@@ -1,0 +1,235 @@
+package io.kest.orm
+
+/** What every `@Repository` interface inherits. All methods are atomic; see [Datastore]. */
+interface CrudRepository<T : Any, ID : Any> {
+    /** Insert when new, otherwise one-statement upsert (or a version-checked update when the entity has a @Version). */
+    fun save(entity: T): T
+    fun insert(entity: T): T
+    fun update(entity: T): T
+
+    /** All or nothing: if one entity fails, none are stored. */
+    fun saveAll(entities: List<T>): List<T>
+
+    fun findById(id: ID): T?
+
+    /** Java-friendly [findById]. */
+    fun findOptional(id: ID): java.util.Optional<T> = java.util.Optional.ofNullable(findById(id))
+    fun findAll(): List<T>
+    /** All rows in [sort] order. */
+    fun findAll(sort: io.kest.core.Sort): List<T>
+    /**
+     * One page of all rows, with the total: `repo.findAll(PageRequest.of(1, 20, Sort.by("name")))`. Pages count from 1. The order is always stable (the id is the last sort key), so no row
+     * is repeated or skipped between pages. A sort naming something that is not a stored property throws `InvalidPagingException`.
+     */
+    fun findAll(pageable: io.kest.core.Pageable): io.kest.core.Page<T>
+    /** One page of the rows matching [query] (see [findWhere]), with the total. */
+    fun findPage(query: Query, pageable: io.kest.core.Pageable, vararg args: Any?): io.kest.core.Page<T>
+    /** How many rows match [query]. */
+    fun countWhere(query: Query, vararg args: Any?): Long
+    /** The id of an entity as this repository sees it (null for a new, unsaved entity). */
+    fun idOf(entity: T): Any?
+    /**
+     * Cursor (keyset) paging: the [size] rows after [after] when ordered by [sort] (then the id), for lists that people scroll or that sync to other systems. Pass the `nextCursor` of one page as `after` of the next.
+     * Unlike offset paging it stays fast on a huge table and never repeats or skips a row when rows are added or removed between requests. [sort] must be a stored property that is never null.
+     */
+    fun findCursor(query: Query, sort: String, descending: Boolean, after: String?, size: Int, vararg args: Any?): io.kest.core.CursorPage<T>
+    /** Like [findPage] without the COUNT: knows only whether another page exists. */
+    fun findSlice(query: Query, pageable: io.kest.core.Pageable, vararg args: Any?): io.kest.core.Slice<T>
+    fun existsById(id: ID): Boolean
+    fun count(): Long
+    fun deleteById(id: ID): Boolean
+    fun delete(entity: T): Boolean
+    fun deleteAll(): Long
+
+    /** Loads declared relations for [entities] ("pets", or "pets.toys" for nested), one batched query per level. Returns copies with the relations filled in. */
+    fun fetch(entities: List<T>, vararg relations: String): List<T>
+    fun fetch(entity: T, vararg relations: String): T
+    /** [findById] plus the named relations. */
+    fun findWith(id: ID, vararg relations: String): T?
+    fun findAllWith(vararg relations: String): List<T>
+
+    /** Like [findAllWith] for ONE relation, but fetched with a single SQL `LEFT JOIN` instead of a second query. Falls back to batched loading where a join is not possible (MongoDB, many-to-many, a relation on another database, a limit). */
+    fun findAllJoined(relation: String): List<T>
+    fun findJoined(id: ID, relation: String): T?
+    fun findWhereJoined(relation: String, query: Query, vararg args: Any?): List<T>
+
+    /** Adds links from [id] to [targetIds] in the junction table of a `@JoinTable` relation. Links that exist are left as they are; for a to-one relation the new link replaces the old. */
+    fun link(id: ID, relation: String, vararg targetIds: Any)
+    /** Removes the links from [id] to [targetIds] (all its links when none are given); returns how many were removed. */
+    fun unlink(id: ID, relation: String, vararg targetIds: Any): Long
+
+    /** Soft delete (needs a `@DeleteDate` property): clears the stamp. Returns false when the row does not exist. */
+    fun restore(id: ID): Boolean
+    /** Really removes the row, soft-deleted or not (with the cascades of `deleteById`). */
+    fun hardDelete(id: ID): Boolean
+    /** Reads that include soft-deleted rows. */
+    fun findByIdIncludingDeleted(id: ID): T?
+    fun findAllIncludingDeleted(): List<T>
+
+    /** Escape hatch for dynamic queries: [Query] built by hand, values passed by position. */
+    fun findWhere(query: Query, vararg args: Any?): List<T>
+}
+
+/** Base of every generated `<Repository>_Impl`. Derived-query methods call the protected helpers. */
+abstract class BaseRepository<T : Any, ID : Any>(
+    protected val store: Datastore,
+    protected val meta: EntityMeta<T>,
+    private val orm: Orm? = null,
+) : CrudRepository<T, ID> {
+
+    private fun storeFor(connection: String): Datastore =
+        if (connection.isEmpty()) store else (orm ?: throw OrmException("Relation to connection '$connection' needs the Orm this repository was created with")).connection(connection)
+
+    override fun fetch(entities: List<T>, vararg relations: String): List<T> = RelationLoader.load(meta, entities, relations.toList(), ::storeFor)
+    override fun fetch(entity: T, vararg relations: String): T = fetch(listOf(entity), *relations).first()
+    override fun findWith(id: ID, vararg relations: String): T? = findById(id)?.let { fetch(it, *relations) }
+    override fun findAllWith(vararg relations: String): List<T> = fetch(findAll(), *relations)
+
+    private fun relation(name: String) = meta.relations[name] ?: throw OrmException("${meta.type.simpleName} has no relation '$name'. Declared: ${meta.relations.keys.ifEmpty { setOf("none") }.joinToString()}")
+    override fun link(id: ID, relation: String, vararg targetIds: Any) = Cascades.link(::storeFor, meta, relation(relation), id, targetIds.toList())
+    override fun unlink(id: ID, relation: String, vararg targetIds: Any): Long = Cascades.unlink(::storeFor, meta, relation(relation), id, targetIds.toList())
+
+
+    init {
+        store.register(meta)
+        registerTargets(meta, HashSet())
+    }
+
+    /** Makes the datastores aware of every entity reachable through relations NOW, so tables are never created in the middle of a cascading save. */
+    private fun registerTargets(m: EntityMeta<*>, seen: MutableSet<String>) {
+        if (!seen.add(m.name)) return
+        @Suppress("UNCHECKED_CAST")
+        for (rel in (m as EntityMeta<Any>).relations.values) {
+            runCatching { storeFor(rel.connection).register(rel.target) }          // a relation to a connection that is not configured fails when used, not here
+            rel.through?.let { runCatching { storeFor(rel.throughConnection).register(it) } }
+            rel.junction?.let { j -> runCatching { storeFor(j.connection).register(j.meta(m, rel.target)) } }
+            registerTargets(rel.target, seen)
+        }
+    }
+
+    private val persists = meta.relations.values.any { Cascade.PERSIST in it.cascade }
+    private val removes = meta.relations.values.any { Cascade.REMOVE in it.cascade || it.junction != null }
+    private val lazyRelations = meta.relations.values.filter { it.lazy }
+
+    /** Gives every lazy relation of a freshly read entity a loader that runs its query on first access. */
+    private fun attach(e: T, skip: String? = null): T {
+        var out = e
+        for (rel in lazyRelations) if (rel.name != skip) out = rel.setLazy!!(out) { RelationLoader.load(meta, listOf(e), listOf(rel.name), ::storeFor).first().let(rel.get) }
+        return out
+    }
+    private fun attach(list: List<T>, skip: String? = null): List<T> = if (lazyRelations.isEmpty()) list else list.map { attach(it, skip) }
+
+    override fun save(entity: T): T =
+        if (persists) store.transaction { Cascades.save(store, meta, entity, ::storeFor) } else Cascades.saveOne(store, meta, entity)
+
+    override fun insert(entity: T): T = store.insert(meta, Soft.stamp(meta, entity, true))
+    override fun update(entity: T): T = store.update(meta, Soft.stamp(meta, entity, false))
+
+    override fun saveAll(entities: List<T>): List<T> = when {
+        entities.isEmpty() -> emptyList()
+        !persists && entities.all { meta.isNew(it) } -> store.insertAll(meta, entities.map { Soft.stamp(meta, it, true) })
+        else -> store.transaction { entities.map { save(it) } }
+    }
+
+    private val soft = meta.deleteColumn != null
+    private val aliveById = Soft.scope(meta, Query(Cmp(meta.idColumn.property, Op.EQ, 0)))
+
+    override fun findById(id: ID): T? = (if (soft) store.find(meta, aliveById, arrayOf(id)).firstOrNull() else store.findById(meta, id))?.let { attach(it) }
+    override fun findAll(): List<T> = attach(store.find(meta, Soft.scope(meta, Query.ALL), NO_ARGS))
+    override fun existsById(id: ID): Boolean = findById(id) != null
+    override fun count(): Long = store.count(meta, Soft.scope(meta, Query.ALL), NO_ARGS)
+
+    // ---- pagination ----
+    /** The sort asked for, checked against the stored properties, with the id as the final key so that pages never overlap. */
+    private fun orderFor(base: List<Order>, sort: io.kest.core.Sort): List<Order> {
+        val wanted = if (sort.isSorted) sort.orders.map { o ->
+            if (meta.columns.none { it.property == o.property }) throw io.kest.core.InvalidPagingException("Cannot sort by '${o.property}'. Sortable: ${meta.columns.joinToString { it.property }}")
+            Order(o.property, o.descending)
+        } else base
+        return if (wanted.any { it.property == meta.idColumn.property }) wanted else wanted + Order(meta.idColumn.property)
+    }
+    private fun windowed(q: Query, p: io.kest.core.Pageable, extra: Int = 0): Query {
+        val off = p.offset
+        if (off > Int.MAX_VALUE) throw io.kest.core.InvalidPagingException("page ${p.page} is too far into the result")
+        return Query(q.where, orderFor(q.order, p.sort), p.size + extra, off.toInt())
+    }
+    override fun findAll(sort: io.kest.core.Sort): List<T> = findWhere(Query(null, orderFor(emptyList(), sort)))
+    override fun findAll(pageable: io.kest.core.Pageable): io.kest.core.Page<T> = findPage(Query.ALL, pageable)
+    override fun findPage(query: Query, pageable: io.kest.core.Pageable, vararg args: Any?): io.kest.core.Page<T> = pageOf(query, arrayOf(*args), pageable)
+    override fun findSlice(query: Query, pageable: io.kest.core.Pageable, vararg args: Any?): io.kest.core.Slice<T> = sliceOf(query, arrayOf(*args), pageable)
+    override fun countWhere(query: Query, vararg args: Any?): Long = queryCount(query, arrayOf(*args))
+    override fun idOf(entity: T): Any? = if (meta.isNew(entity)) null else meta.idOf(entity)
+
+    override fun findCursor(query: Query, sort: String, descending: Boolean, after: String?, size: Int, vararg args: Any?): io.kest.core.CursorPage<T> {
+        if (size < 1) throw io.kest.core.InvalidPagingException("size must be 1 or more, was $size")
+        val col = meta.columns.firstOrNull { it.property == sort } ?: throw io.kest.core.InvalidPagingException("Cannot page by '$sort'. Sortable: ${meta.columns.joinToString { it.property }}")
+        val idCol = meta.idColumn
+        val a = ArrayList<Any?>(args.toList()); var where = query.where
+        if (after != null) {
+            val (v, id) = Cursors.decode(after, col.type, idCol.type)
+            val cmp = if (descending) Op.LT else Op.GT
+            a += v; a += id
+            val keyset = Or(listOf(Cmp(sort, cmp, a.size - 2), And(listOf(Cmp(sort, Op.EQ, a.size - 2), Cmp(idCol.property, cmp, a.size - 1)))))
+            where = if (where == null) keyset else And(listOf(where, keyset))
+        }
+        val order = listOf(Order(sort, descending)) + if (sort == idCol.property) emptyList() else listOf(Order(idCol.property, descending))
+        val rows = queryList(Query(where, order, size + 1), a.toTypedArray())
+        val items = rows.take(size)
+        val next = if (rows.size > size) items.last().let { last -> meta.get(last, sort)?.let { Cursors.encode(it, meta.idOf(last)!!) } ?: throw io.kest.core.InvalidPagingException("'$sort' is null on a row: cursor paging needs a column that is never null") } else null
+        return io.kest.core.CursorPage(items, size, next)
+    }
+
+    protected fun pageOf(q: Query, args: Array<Any?>, p: io.kest.core.Pageable): io.kest.core.Page<T> {
+        val items = queryList(windowed(q, p), args)
+        // a short, non-empty page is the last one, so the total is known without counting
+        val total = if (items.isNotEmpty() && items.size < p.size) p.offset + items.size else if (items.isEmpty() && p.page == 1) 0L else queryCount(Query(q.where), args)
+        return io.kest.core.Page(items, p.page, p.size, total, p.sort)
+    }
+    protected fun sliceOf(q: Query, args: Array<Any?>, p: io.kest.core.Pageable): io.kest.core.Slice<T> {
+        val rows = queryList(windowed(q, p, extra = 1), args)
+        return io.kest.core.Slice(rows.take(p.size), p.page, p.size, rows.size > p.size, p.sort)
+    }
+    protected fun pagedList(q: Query, args: Array<Any?>, p: io.kest.core.Pageable): List<T> = queryList(windowed(q, p), args)
+    protected fun sortedList(q: Query, args: Array<Any?>, sort: io.kest.core.Sort): List<T> = queryList(Query(q.where, orderFor(q.order, sort), q.limit, q.offset), args)
+    override fun findByIdIncludingDeleted(id: ID): T? = store.findById(meta, id)?.let { attach(it) }
+    override fun findAllIncludingDeleted(): List<T> = attach(store.find(meta, Query.ALL, NO_ARGS))
+    override fun restore(id: ID): Boolean { val e = store.findById(meta, id) ?: return false; store.update(meta, Soft.stamp(meta, Soft.deleted(meta, e, restore = true), false)); return true }
+    override fun hardDelete(id: ID): Boolean =
+        if (removes) store.transaction { Cascades.delete(store, meta, id, ::storeFor) } else store.delete(meta, byId, arrayOf(id)) > 0
+    @Suppress("UNCHECKED_CAST")
+    override fun deleteById(id: ID): Boolean =
+        if (soft) { val e = findById(id); if (e == null) false else { store.update(meta, Soft.stamp(meta, Soft.deleted(meta, e, restore = false), false)); true } }
+        else if (removes) store.transaction { Cascades.delete(store, meta, id, ::storeFor) } else store.delete(meta, byId, arrayOf(id)) > 0
+    @Suppress("UNCHECKED_CAST")
+    override fun delete(entity: T): Boolean = deleteById(meta.idOf(entity) as ID)
+    override fun deleteAll(): Long =
+        if (soft) findAll().onEach { store.update(meta, Soft.stamp(meta, Soft.deleted(meta, it, restore = false), false)) }.size.toLong() else store.delete(meta, Query.ALL, NO_ARGS)
+    /** Resolves conditions on related entities the datastore cannot join itself, see [RelationFilters]. */
+    private fun prepared(q: Query, args: Array<Any?>): Pair<Query, Array<Any?>> = RelationFilters.resolve(meta, store, Soft.scope(meta, q), args, ::storeFor)
+
+    override fun findWhere(query: Query, vararg args: Any?): List<T> = prepared(query, arrayOf(*args)).let { (q, a) -> attach(store.find(meta, q, a)) }
+
+    override fun findAllJoined(relation: String): List<T> = findWhereJoined(relation, Query.ALL)
+    override fun findJoined(id: ID, relation: String): T? = findWhereJoined(relation, byId, id).firstOrNull()
+    override fun findWhereJoined(relation: String, query: Query, vararg args: Any?): List<T> {
+        val rel = meta.relations[relation] ?: throw OrmException("${meta.type.simpleName} has no relation '$relation'. Declared: ${meta.relations.keys.ifEmpty { setOf("none") }.joinToString()}")
+        val (q, a) = prepared(query, arrayOf(*args))
+        val joined = store.findJoined(meta, q, a, rel)
+        return if (joined != null) attach(joined, skip = relation) else fetch(attach(store.find(meta, q, a)), relation)
+    }
+
+    private val byId = Query(Cmp(meta.idColumn.property, Op.EQ, 0))
+
+    // ---- helpers called by generated derived-query methods ----
+    protected fun queryList(q: Query, args: Array<Any?>): List<T> = prepared(q, args).let { (pq, pa) -> attach(store.find(meta, pq, pa)) }
+    protected fun queryOne(q: Query, args: Array<Any?>): T? = prepared(q, args).let { (pq, pa) -> store.find(meta, if (pq.limit == null) Query(pq.where, pq.order, 1, pq.offset) else pq, pa).firstOrNull()?.let { attach(it) } }
+    protected fun queryCount(q: Query, args: Array<Any?>): Long = prepared(q, args).let { (pq, pa) -> store.count(meta, pq, pa) }
+    protected fun queryExists(q: Query, args: Array<Any?>): Boolean = prepared(q, args).let { (pq, pa) -> store.count(meta, Query(pq.where, emptyList(), 1), pa) > 0 }
+    protected fun queryDelete(q: Query, args: Array<Any?>): Long = prepared(q, args).let { (pq, pa) ->
+        if (soft) store.find(meta, pq, pa).onEach { store.update(meta, Soft.stamp(meta, Soft.deleted(meta, it, restore = false), false)) }.size.toLong() else store.delete(meta, pq, pa) }
+    protected fun nativeList(sql: String, args: Array<Any?>): List<T> = attach(store.nativeQuery(meta, sql, args))
+    protected fun nativeOne(sql: String, args: Array<Any?>): T? = store.nativeQuery(meta, sql, args).firstOrNull()?.let { attach(it) }
+    protected fun nativeUpdate(sql: String, args: Array<Any?>): Long = store.nativeUpdate(sql, args)
+
+    private companion object { val NO_ARGS = emptyArray<Any?>() }
+}

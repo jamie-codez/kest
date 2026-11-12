@@ -1,0 +1,38 @@
+---
+title: "Choosing an APM"
+description: "Where to send your data."
+---
+{/* gen-pages */}
+
+An **APM** (application performance monitoring) tool stores and shows your traces, metrics, logs and errors. Kest emits **open formats**, so you can choose any backend, and change your mind later without touching application code.
+
+| You have | Traces to | Metrics | Logs | Errors |
+|---|---|---|---|---|
+| **Grafana stack** (self-hosted or Grafana Cloud) | Tempo (OTLP) | Prometheus / Mimir | Loki | Sentry or GlitchTip |
+| **Datadog** | the Datadog Agent's OTLP port | OTLP or Prometheus scrape | OTLP | Datadog or Sentry |
+| **New Relic, Honeycomb, Elastic, Dynatrace** | their OTLP endpoint | OTLP | OTLP | their own, or Sentry |
+| **Nothing yet** | Jaeger (one free container) | Prometheus | the console + `docker logs` | Sentry's hosted free tier |
+
+| Kest side | Protocol | Page |
+|---|---|---|
+| traces | OTLP (gRPC) | [OpenTelemetry](/docs/platform/opentelemetry) |
+| metrics | Prometheus text at `/metrics`, **or** OTLP push | [Metrics](/docs/platform/metrics) |
+| logs | Loki push, **or** OTLP | [LGTM stack](/docs/observability/lgtm-stack) |
+| errors | Sentry protocol | [Error monitoring](/docs/observability/error-monitoring) |
+
+## How to decide
+
+- **Start with what your team already runs.** The best tool is the one people open.
+- **Open source and self-hosted** (the Grafana stack) costs servers and attention, not licence fees; **hosted** services cost per volume but need no operating. Grafana Cloud offers both with the same protocols.
+- **Watch the bill, not just the features:** log volume and metric cardinality are what hosted tools charge for. Ship `WARN` and above if logs are expensive; keep labels low-cardinality; sample traces.
+- **Use a Collector** (OpenTelemetry Collector or Grafana Alloy) once you have many services: applications send to it, and it forwards, filters and samples. Changing backends then means changing one config file.
+
+## Honest status
+
+Verified in this repository: a real Grafana Loki, Prometheus, Tempo and Grafana (the [LGTM stack](/docs/observability/lgtm-stack)). Not tested: any vendor's **hosted** backend (Datadog, New Relic, Honeycomb...). The protocols are standard, so it should work with their OTLP endpoints and API-key headers, but check with a small test first.
+
+
+## Read more
+
+- [OpenTelemetry](/docs/platform/opentelemetry)
+- [LGTM stack](/docs/observability/lgtm-stack)

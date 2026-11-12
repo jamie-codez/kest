@@ -1,0 +1,54 @@
+---
+title: "Overview"
+description: "Serve your application to AI assistants with the Model Context Protocol."
+---
+{/* gen-pages */}
+
+The **Model Context Protocol (MCP)** is an open standard that lets AI assistants (Claude, IDE agents, your own agents) use tools and data that *you* provide, in one common way. Instead of each assistant needing custom code for your app, your app serves MCP once and every compatible assistant can use it.
+
+```mermaid
+flowchart LR
+  subgraph clients[AI assistants]
+    C1[Claude] ; C2[IDE agent] ; C3[Your agent]
+  end
+  clients -- "MCP over HTTP" --> K["Your Kest app<br/>tools, resources, prompts"]
+  K --> DB[(Your data and services)]
+```
+
+| MCP offers | Meaning | Kest |
+|---|---|---|
+| **Tools** | actions the assistant can call | `@McpTool` |
+| **Resources** | data it can read | `@McpResource` |
+| **Prompts** | ready-made questions | `@McpPrompt` |
+
+```kotlin
+@Injectable class Inventory {
+    @McpTool("find_product", "Looks a product up by SKU", readOnly = true) fun find(sku: String): Product? = ...
+    @McpResource("inventory://low-stock", "Low stock") fun lowStock() = ...
+    @McpPrompt("restock_plan", "Drafts a plan") fun plan(category: String) = "Plan a restock for $category."
+}
+Kest.run<AppModule> { import(McpModule.forRoot { name = "inventory"; bearerToken = System.getenv("MCP_TOKEN") }) }
+startHttp(NettyHttpAdapter(8080)) { useMiddleware(mcp.middleware("/mcp")) }
+```
+
+Parameter names and types become the tool's input schema. A tool that throws is reported to the model as `isError`, not as a protocol error, so it can recover.
+
+## MCP or the `ai` package?
+
+| You want | Use |
+|---|---|
+| **other** assistants (Claude, an IDE) to use your app | an **MCP server** (this section) |
+| **your** application to call a model and let it use your methods | [AI](/docs/ai/overview) and `@AiTool` |
+
+The same method can be both `@McpTool` and `@AiTool`.
+
+Read [MCP server](/docs/observability/mcp-server) for a full walk-through, [Primitives](/docs/mcp/primitives), [Transports](/docs/mcp/transports) and [Testing](/docs/mcp/testing).
+
+Tools without annotations: `tool("echo", "Repeats text", mapOf("text" to "string")) { args -> args["text"] }`. Supported: initialize, ping, tools, resources (fixed URIs), prompts, batches. Not supported: stdio transport, server-sent streaming, resource templates and subscriptions, OAuth.
+
+
+## Read more
+
+- [MCP server](/docs/observability/mcp-server)
+- [Primitives](/docs/mcp/primitives)
+- [AI](/docs/ai/overview)

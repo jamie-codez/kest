@@ -1,0 +1,49 @@
+---
+title: "Engines and performance"
+description: "Netty and the JDK server, dispatch modes and @NonBlocking."
+---
+
+An engine implements the `HttpAdapter` SPI. Kest ships two:
+
+| Package | Use |
+|---|---|
+| `http-server-netty` | Netty 4.2: epoll, kqueue or NIO, pooled direct buffers, TLS, body limit, idle timeout, graceful stop |
+| `http-server-jdk` | the JDK's built-in server, one virtual thread per request, zero dependencies; for tests and small services |
+
+Both run the same pipeline and pass the same test suite. HTTP/2 is not supported.
+
+## Dispatch on Netty
+
+```mermaid
+flowchart LR
+  R[Request on the<br/>I/O thread] --> D{Route marked<br/>NonBlocking?}
+  D -- yes --> L[Run on the I/O thread]
+  D -- no --> V[Hand off to a<br/>virtual thread]
+  V --> B[Blocking handlers<br/>are safe]
+```
+
+- Default: a virtual thread per request. Safe for JDBC and remote calls, at about twice the CPU per request.
+- `@NonBlocking` on a route or controller: runs on the I/O thread, roughly half the CPU. Middleware on the route must also be declared non-blocking.
+
+<Callout type="warning" title="It is a promise, and Kest checks it">
+Marking a blocking handler `@NonBlocking` stalls the I/O threads: in the benchmark a 2 ms blocking handler dropped from 19,077 to 3,539 requests per second. So the Netty engine runs a **watchdog**. A `@NonBlocking` route that holds an I/O thread for more than `blockingThresholdMillis` (10 ms by default) is logged with the route and the stack the thread was stuck in, and **runs on virtual threads from then on**:
+
+```
+[kest] @NonBlocking route GET /nb/slow (WatchedController.slow) held an I/O thread for over 10 ms, so it is no longer run inline.
+    Remove @NonBlocking from it, or stop it blocking. The I/O thread was here: ...
+```
+
+The request that tripped it finishes where it is (a thread cannot be taken off a blocking call), so one request pays and the rest do not. The check costs a `nanoTime` and two volatile writes per inline request. `NettyHttpAdapter(blockingThresholdMillis = 0)` turns it off. A CPU-heavy handler is demoted the same way, since it stalls the loop just as much.
+</Callout>
+
+Numbers and caveats are on the [benchmarks](/docs/reference/benchmarks) page.
+
+## HTTP/2
+
+```kotlin
+startHttp(NettyHttpAdapter(8080, http2 = true))                                                // cleartext: h2c upgrade or prior knowledge
+startHttp(NettyHttpAdapter(8443, sslContext = http2TlsContext(certChain, privateKey), http2 = true))   // TLS: ALPN picks h2 or http/1.1
+```
+
+Each HTTP/2 stream is handled like an HTTP/1.1 request, so routes, guards, pipes and filters are unchanged, and HTTP/1.1 clients keep working on the same port. Many requests multiplex over one connection. Tested with the JDK client over cleartext and TLS.
+Not covered: WebSocket and Server-Sent Events over HTTP/2 (WebSocket stays on HTTP/1.1), server push, and the JDK engine (Netty only).

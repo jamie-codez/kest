@@ -1,0 +1,62 @@
+---
+title: "Circular dependency"
+description: "Two classes that need each other."
+---
+{/* gen-pages */}
+
+**Constructor injection builds a class by first building what it needs.** If `A` needs `B` and `B` needs `A`, neither can be built first. This is a **circular dependency**.
+
+```mermaid
+flowchart LR
+  A[OrderService] -- needs --> B[InvoiceService]
+  B -- needs --> A
+```
+
+Kest finds it for you: the **processor reports it at build time**, naming the path:
+
+```
+Circular constructor dependency: OrderService -> InvoiceService -> OrderService. Break it with `by inject()` on one side.
+```
+
+(If it is hidden behind a dynamic provider it is reported at start-up, with the same path.)
+
+## First: is the design wrong?
+
+Most cycles are a sign that **a third class is hiding**. If orders and invoices both need to "calculate the total", move that logic into its own provider that both depend on:
+
+```mermaid
+flowchart LR
+  A[OrderService] --> C[PricingService]
+  B[InvoiceService] --> C
+```
+
+No cycle, and each class does one thing. Try this first.
+
+## When the cycle is real: take one side lazily
+
+Sometimes two classes really do call each other. Break the cycle on **one** side with a **lazy** property, resolved the first time it is read instead of when the class is built:
+
+```kotlin
+@Injectable
+class OrderService(private val invoices: InvoiceService) { ... }
+
+@Injectable
+class InvoiceService {
+    private val orders: OrderService by inject()          // resolved when first read, not when constructed
+    fun forOrder(id: String) = ... orders.find(id) ...
+}
+```
+
+`by inject()` is the equivalent of NestJS `forwardRef()` and `@Inject(forwardRef(...))`. The processor still checks that `OrderService` exists and is visible, so you keep the build-time safety.
+
+**One rule:** do not read the lazy property while constructing (in `init` or a property initializer): the other side may not exist yet. Read it inside a method.
+
+## Cycles between modules
+
+Two modules that import each other are also refused at build time (`Circular module import: A -> B -> A`). Extract what they share into a third module that both import.
+
+
+## Read more
+
+- [Providers and injection](/docs/core/providers)
+- [Modules](/docs/core/modules)

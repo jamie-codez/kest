@@ -1,0 +1,55 @@
+---
+title: "Request lifecycle"
+description: "What happens to a request, in order."
+---
+{/* gen-pages */}
+
+```mermaid
+flowchart TD
+  A[Request arrives] --> B[Middleware]
+  B --> C[Routing]
+  C --> D[Guards]
+  D --> E[Interceptors, before]
+  E --> F[Pipes and parameter binding]
+  F --> G[Handler]
+  G --> H[Interceptors, after]
+  H --> I[Response]
+  D -. exception .-> X[Exception filters]
+  F -. exception .-> X
+  G -. exception .-> X
+  X --> J[Controller advice, then the default error]
+  J --> I
+```
+
+1. **Middleware** (global, then for the matching routes) sees every request, even a 404.
+2. **Guards** (global, controller, handler) allow or refuse.
+3. **Interceptors** (global, controller, handler) run before the handler.
+4. **Pipes** transform and validate each bound parameter.
+5. The **handler** runs on a virtual thread (or the I/O thread when `@NonBlocking`).
+6. **Interceptors** see the result on the way out.
+7. An **exception** anywhere goes to the exception filters (handler, controller, global), then controller advice, then the default JSON error.
+
+```mermaid
+sequenceDiagram
+  participant E as Engine
+  participant M as Middleware
+  participant G as Guards
+  participant I as Interceptors
+  participant P as Pipes
+  participant H as Handler
+  participant F as Filters
+  E->>M: request
+  M->>G: continue
+  G->>I: allowed
+  I->>P: before
+  P->>H: bound, validated arguments
+  H-->>I: result
+  I-->>E: after, serialised response
+  Note over F: an exception anywhere is handled by the filters
+```
+
+The same pipeline pieces (guards, interceptors, pipes, filters) also wrap microservice, WebSocket and gRPC handlers.
+
+## Read more
+
+- [The request pipeline](/docs/faq/request-lifecycle)

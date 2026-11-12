@@ -1,0 +1,127 @@
+---
+title: "GraphQL"
+description: "Schema-first GraphQL with annotated resolvers, field resolvers and per-request data loaders."
+---
+
+`graphql` is `@nestjs/graphql` in schema-first style, over graphql-java.
+
+```kotlin
+app.http(NettyHttpAdapter(8080)) { useGraphQL { schema = SCHEMA; path = "/graphql" } }
+
+val SCHEMA = """
+  type Author { id: ID! name: String! }
+  type Post   { id: ID! title: String! author: Author }
+  type Query    { posts: [Post!]!  post(id: ID!): Post }
+  type Mutation { addPost(title: String!, authorId: ID!): Post }
+"""
+```
+
+```kotlin
+@Resolver
+class BlogResolvers(private val posts: PostService) {
+    @Query fun posts(): List<Post> = posts.all()
+    @Query fun post(id: String): Post? = posts.find(id)                       // parameters bind by NAME to the field's arguments
+    @Mutation fun addPost(title: String, authorId: String) = posts.add(title, authorId)
+    @ResolveField("Post") fun author(post: Post, authors: DataLoader<String, Author?>) = authors.load(post.authorId)
+}
+```
+
+POST `{"query": "...", "variables": {...}, "operationName": "..."}`, or GET with `?query=`; a browser GET shows a small explorer. Arguments are decoded with the application's codec, so they can be your own classes. A handler may take the `DataFetchingEnvironment` too. The endpoint skips the global guards unless `applyGlobalGuards = true`.
+
+## Data loaders: no N+1
+
+Resolving `author` for 50 posts would call the database 50 times. A batch loader collects the keys asked for during one request and answers them in one call:
+
+```kotlin
+@BatchLoader("authors")
+fun authors(ids: List<String>): List<Author?> = repo.findByIdIn(ids).let { found -> ids.map { id -> found.firstOrNull { it.id == id } } }
+```
+
+It receives the keys (duplicates folded) and returns one value per key **in the same order**, or a `Map<key, value>`. A resolver asks for it with a parameter **named after the loader** and typed `DataLoader<K, V>`, and returns `loader.load(key)`. Each request gets its own loaders, so values are never shared between users, and the batch runs on a virtual thread.
+
+<Callout type="note" title="Tested">
+Six posts with three distinct authors made one call to the loader with three keys, and a second request batched again independently.
+</Callout>
+
+## Subscriptions
+
+```kotlin
+val SCHEMA = "type Order { id: ID! item: String } type Query { ping: String } type Subscription { orderCreated: Order counter(upTo: Int!): Int! }"
+
+@Resolver
+class LiveResolvers(private val topics: Topics) {
+    @Subscription fun orderCreated(): Publisher<OrderEvent> = topics.publisher("orders")          // a live stream
+    @Subscription fun counter(upTo: Int): Publisher<Int> = ...                                     // any reactive-streams Publisher, here a finite one
+}
+
+topics.publish("orders", OrderEvent("o1", "boots"))                                                // from anywhere in the app
+```
+
+Clients connect to the same path as a **WebSocket** speaking `graphql-transport-ws` (the sub-protocol is negotiated): `connection_init`, `subscribe` with `{query, variables, operationName}`, then one `next` per event shaped by the selection set, and `complete`. `complete` from the client cancels the subscription, closing the socket cancels them all, `ping` is answered with `pong`, and a bad query is one `error` message. A plain query sent as a subscription is one `next` and a `complete`. Import `GraphQLModule` to get `Topics`, and keep `subscriptions = true` (the default).
+
+`Topics` is in-process: publishers and subscribers must be in the same instance. To fan out across instances, publish to a broker and call `topics.publish` from its consumer. The older `graphql-ws` sub-protocol is not implemented.
+
+<Callout type="gap" title="Not built">
+**Code-first schemas** (writing the schema from annotated classes) The schema is written in SDL. Directives, custom scalars and Relay helpers are whatever graphql-java gives you, with no Kest wrappers.
+</Callout>
+
+## Resolvers are declared like controllers
+
+A resolver is a class marked `@Resolver`, exactly as an HTTP controller is marked `@Controller`: no `@Injectable`, and it is listed in the module's **`controllers`**, next to your HTTP controllers:
+
+```kotlin
+@Resolver
+class OrderResolver(private val orders: OrderService) {
+    @Query fun order(id: String): Order? = orders.find(id)
+    @Authenticated @Mutation fun cancel(id: String): Order = orders.cancel(id)
+}
+
+@Resolver @Authenticated                                    // every field of this resolver needs a login
+class AdminResolver {
+    @Query fun users(): List<User> = ...
+    @Public @Query fun teaser(): String = "..."              // except this one
+    @Roles("admin") @Mutation fun purge(): Boolean = ...     // and this one also needs a role
+}
+```
+
+`@Authenticated`, `@Roles`, `@Role`, `@Public` and guards behave exactly as on controllers (see [Security](/http/security)); they run before the resolver method, for queries, mutations, fields and subscriptions.
+Errors reach the client as GraphQL errors with a clean message and `extensions.code`: `UNAUTHENTICATED` (401), `FORBIDDEN` (403), `BAD_USER_INPUT` (400/422), `NOT_FOUND`, `CONFLICT`, `INTERNAL_SERVER_ERROR` (details of unexpected errors are logged, not sent).
+
+```kotlin
+@Module(controllers = [OrderController::class, OrderResolver::class, AdminResolver::class])      // REST and GraphQL entry points together
+class OrdersModule
+```
+
+## Types: interfaces, unions, enums and scalars
+
+Declare them in the SDL; Kest wires them.
+
+```graphql
+scalar DateTime
+enum Mood { CALM ANGRY }
+interface Animal { name: String! }
+type Dog implements Animal { name: String! barks: Boolean! }
+type Cat implements Animal { name: String! lives: Int! }
+union Pet = Dog | Cat
+type Query { animals: [Animal!]!  flip(mood: Mood!): Mood!  now: DateTime }
+```
+
+```kotlin
+@Query fun animals(): List<Animal> = listOf(Dog("Rex", true), Cat("Tom", 9))     // queried with  ... on Dog { barks }
+@Query fun flip(mood: Mood): Mood = ...                                           // a Kotlin enum is the enum's name
+@Query fun now(): Instant = ...
+```
+
+- **Interfaces and unions:** the concrete type is found from the object's **class name** (`Dog` is the type `Dog`), or from a `__typename` entry when you return a map. Anything else fails the query with a message saying so.
+- **Enums:** Kotlin and Java enums travel by name. An unknown value is an error.
+- **Scalars:** ready-made and wired by name when declared in the SDL: `DateTime` (Instant), `Date` (LocalDate), `Long`, `BigDecimal`, `UUID` and `JSON` (any object or list). Your own: `scalar(GraphQLScalarType...)` in the options. A scalar declared in the SDL with no implementation stops start-up with a message naming it.
+
+## Query limits
+
+A public GraphQL endpoint must refuse queries designed to exhaust it:
+
+```kotlin
+useGraphQL { schema = SCHEMA; maxDepth = 12; maxComplexity = 1000 }     // these are the defaults; 0 switches one off
+```
+
+`maxDepth` is the longest chain of nested fields (`{ a { b { a { b ... } } } }`); `maxComplexity` is the total number of fields selected (each counts 1). A query over either limit is answered with a GraphQL error and does not run. Combine with `@Authenticated` on resolvers and your normal rate limiting.

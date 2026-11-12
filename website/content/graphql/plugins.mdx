@@ -1,0 +1,26 @@
+---
+title: "Plugins"
+description: "Hook into query execution with a graphql-java Instrumentation."
+---
+{/* gen-pages */}
+
+A plugin is a graphql-java `Instrumentation`: it is told when a query starts, when each field is fetched and when the query ends. Use it for tracing, metrics, persisted queries or caching.
+
+```kotlin
+useGraphQL {
+    schema = SDL
+    plugin(TracingInstrumentation())           // from graphql-java
+    plugin(object : SimplePerformantInstrumentation() {
+        override fun beginExecution(p: InstrumentationExecutionParameters, s: InstrumentationState?) =
+            metrics.counter("graphql.queries").also { it.increment() }.let { super.beginExecution(p, s) }
+    })
+}
+```
+
+The built-in depth and complexity limits ([Complexity](/docs/graphql/complexity)) are themselves instrumentations and run alongside yours.
+
+
+## Read more
+
+- [Complexity](/docs/graphql/complexity)
+- [Field middleware](/docs/graphql/field-middleware)

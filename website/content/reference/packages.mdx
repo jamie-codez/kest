@@ -1,0 +1,78 @@
+---
+title: "Package catalogue"
+description: "Every published artifact, what it does, and its NestJS counterpart."
+---
+
+All packages share one version through the `bom`. Add the processor once (`ksp("io.kest.framework:processor")`) and it serves them all.
+
+## Core and HTTP
+
+| Artifact | What it is | NestJS |
+|---|---|---|
+| `core` | modules, DI, lifecycle, `@Async`, `@Retry`, method aspects | `@nestjs/common`, `core` |
+| `processor` | the KSP processor: module graph, routes, validators, ORM mappers, `@Transactional` and aspect subclasses | (build time only) |
+| `http-server` | routing, pipeline, decorators, `HttpAdapter` SPI | `@nestjs/common` HTTP |
+| `http-server-netty`, `http-server-jdk` | engines | `platform-fastify`, `platform-express` |
+| `json-jackson`, `json-kotlinx` | codecs | body parsing |
+| `validation` | constraints, groups, custom constraints, `ValidationPipe` | `class-validator` |
+| `views`, `template`, `views-freemarker`, `views-thymeleaf` | `@Render`, Mustache, engine adapters | MVC |
+| `http-client` | injectable client with retries, interceptors | `@nestjs/axios` |
+| `api-docs` | OpenAPI and a reference site | `@nestjs/swagger` |
+| `config` | env, `.env`, YAML, JSON, `.properties` | `@nestjs/config` |
+| `security` | JWT, guards, password hashing, OAuth | `@nestjs/jwt` |
+| `testing` | `Testing.createModule`, overrides, `TestServer` | `@nestjs/testing` |
+
+## Data
+
+| Artifact | What it is |
+|---|---|
+| `orm` | entities, repositories, relations, junction tables, transactions |
+| `orm-sql`, `orm-postgres`, `orm-mysql` | JDBC datastore, dialects, schema diffing |
+| `orm-mongo` | MongoDB datastore and migrations |
+| `orm-migrations` | SQL migration generator, runner and revert |
+| `health-orm` | database health indicators |
+
+## Messaging and realtime
+
+| Artifact | What it is | NestJS |
+|---|---|---|
+| `microservices`, `-redis`, `-nats`, `-mqtt`, `-rabbitmq`, `-kafka` | message and event handlers, client proxies, six transports | `@nestjs/microservices` |
+| `microservices-grpc` | gRPC with TLS | gRPC transport |
+| `websocket` | gateways, rooms, Socket.IO v4 | `@nestjs/websockets` |
+| `websocket-redis` | `RedisWsAdapter`: broadcasts reach every instance | Socket.IO Redis adapter |
+| `queue`, `queue-redis` | jobs, repeat, rate limit | `@nestjs/bullmq` |
+| `event-emitter`, `schedule` | events, cron | `@nestjs/event-emitter`, `schedule` |
+| `cqrs` | buses, aggregates, stream sagas | `@nestjs/cqrs` |
+| `graphql` | schema-first and code-first, data loaders, directives, federation subgraph | `@nestjs/graphql` |
+
+## Platform
+
+| Artifact | What it is |
+|---|---|
+| `cache`, `cache-caffeine`, `cache-redis`, `cache-memcached` | cache service, `@Cacheable`, five stores |
+| `session-redis`, `throttler`, `throttler-redis` | shared sessions and rate limits |
+| `health` | Terminus-style checks |
+| `metrics` | Prometheus metrics, `@Timed`, `@Counted`, live dashboard, alert rules |
+| `opentelemetry` | tracing, `@Traced` |
+| `mailer` | SMTP with templates |
+| `cli` | the `kest` command |
+| `bom` | version constraints |
+
+## Reliability and internationalization
+
+| Artifact | What it is | NestJS |
+|---|---|---|
+| `resilience` | `@CircuitBreaker`, `@Bulkhead`, `@TimeLimit`, `@Fallback`, `@RetryWith` | Resilience recipes |
+| `idempotency` | `Idempotency-Key` middleware, pluggable store | Idempotency keys |
+| `locks`, `locks-redis` | `LockService`, `@Locked`, leases and renewal, Redis store | Distributed locks |
+| `i18n` | bundles in JSON, YAML, properties; plurals; `Accept-Language` | `nestjs-i18n` |
+| `outbox`, `workflow` | transactional outbox, durable workflows | Reliability recipes |
+| `webhooks` | signed delivery and verification | Webhooks |
+| `mcp` | MCP server | MCP |
+| `grpc-docs` | reference site and sandbox from `.proto` files | tRPC UI / OpenAPI |
+| `lgtm` | `LgtmModule`: logs to Loki, traces to Tempo, metrics to Prometheus (scrape or OTLP), OTLP log and metric exporters, Grafana dashboard and stack files | Grafana LGTM stack |
+| `sentry` | `SentryModule`: unhandled errors to Sentry, redacted, never blocking | Sentry |
+| `commander` | `@Command` classes and `runCommand` | Nest Commander |
+| `storage` | `StorageService`; local, in-memory and S3-compatible drivers | file storage |
+| `serverless` | `ServerlessHttp` for AWS Lambda events | serverless recipe |
+| `ai` | models, `@AiTool`, agents, embeddings, test doubles | AI |

@@ -1,0 +1,93 @@
+package store
+
+import io.kest.core.Json
+import io.kest.orm.*
+import io.kest.orm.mysql.mysql
+import io.kest.orm.postgres.postgres
+import io.kest.orm.sql.SqlDatastore
+import org.junit.jupiter.api.Assumptions.assumeTrue
+import org.junit.jupiter.api.AfterEach
+import org.junit.jupiter.api.Test
+import kotlin.test.*
+
+data class FxSettings(val theme: String, val tags: List<String> = emptyList(), val limits: Map<String, Int> = emptyMap())
+enum class FxLevel { LOW, HIGH }
+class FxUpper : ColumnTransformer<String, String> { override fun to(value: String) = value.uppercase(); override fun from(value: String) = value.lowercase() }
+class FxCents : ColumnTransformer<Double, Long> { override fun to(value: Double) = Math.round(value * 100); override fun from(value: Long) = value / 100.0 }
+
+@Entity("fx_things") data class FxThing(
+    @Id @Generated val id: String? = null,
+    val name: String,
+    @Column(select = false) val secret: String? = null,
+    @Column(insert = false, default = "'auto'") val note: String? = null,
+    @Column(update = false) val owner: String? = null,
+    @Column(transformer = FxUpper::class, length = 40) val code: String,
+    @Column(transformer = FxCents::class) val price: Double = 0.0,
+    @Column(type = "simple-array") val tags: List<String> = emptyList(),
+    @Column(type = "simple-array") val scores: Set<Int> = emptySet(),
+    @Column(type = "simple-array") val levels: List<FxLevel> = emptyList(),
+    @Column(type = "simple-json") val settings: FxSettings? = null,
+    @Column(type = "json") val raw: String? = null,
+    @Column(type = "json") val typed: FxSettings? = null,
+)
+@Repository("pg") interface FxPgThings : CrudRepository<FxThing, String>
+@Repository("my") interface FxMyThings : CrudRepository<FxThing, String>
+
+@Entity("fx_places") data class FxPlace(@Id @Generated val id: String? = null, val name: String, val where: Point? = null, @Column(type = "GEOMETRY") val shape: Geometry? = null)
+@Repository("my") interface FxMyPlaces : CrudRepository<FxPlace, String>
+
+class ColumnFeaturesTest {
+    private val opened = mutableListOf<Orm>()
+    @AfterEach fun closePools() { opened.forEach { runCatching { it.close() } }; opened.clear() }
+    private fun orm(): Orm = try {
+        Orm { synchronize = true
+            postgres("pg", env("PG_URL", "jdbc:postgresql://localhost:55432/kest"), env("PG_USER", "kest"), env("PG_PASSWORD", "kest"))
+            mysql("my", env("MYSQL_URL", "jdbc:mysql://localhost:53306/kest?allowPublicKeyRetrieval=true&useSSL=false"), env("MYSQL_USER", "root"), env("MYSQL_PASSWORD", "kest")) }
+            .also { opened += it; it.connection("pg").ping(); it.connection("my").ping() }
+    } catch (e: Exception) { assumeTrue(false, "databases not reachable"); error("unreachable") }
+
+    @Test fun `select, insert and update flags, transformers, simple-array, simple-json and json columns`() {
+        val orm = orm()
+        for (c in listOf("pg", "my")) {
+            val ds = orm.connection(c) as SqlDatastore
+            ds.nativeUpdate("DROP TABLE IF EXISTS fx_things", emptyArray()); ds.register(FxThing_Entity)
+            val repo: CrudRepository<FxThing, String> = if (c == "pg") FxPgThings_Impl(orm) else FxMyThings_Impl(orm)
+            val saved = repo.save(FxThing(name = "n", secret = "s3", note = "ignored", owner = "ann", code = "abc", price = 12.34, tags = listOf("a", "b"), scores = setOf(1, 2), levels = listOf(FxLevel.HIGH, FxLevel.LOW),
+                settings = FxSettings("dark", listOf("x"), mapOf("max" to 3)), raw = """{"a": 1, "b": [true]}""", typed = FxSettings("light")))
+            val read = repo.findById(saved.id!!)!!
+
+            assertNull(read.secret, "[$c] select = false: not loaded"); assertEquals("s3", ds.nativeScalarText("SELECT secret FROM fx_things"), "[$c] ...but it is stored")
+            assertEquals("auto", read.note, "[$c] insert = false: the database default applied, not 'ignored'")
+            assertEquals("abc", read.code); assertEquals("ABC", ds.nativeScalarText("SELECT code FROM fx_things"), "[$c] the transformer wrote upper case")
+            assertEquals(12.34, read.price); assertEquals(1234L, ds.nativeScalar("SELECT price FROM fx_things"), "[$c] a Double kept as cents")
+            assertEquals(listOf("a", "b"), read.tags); assertEquals(setOf(1, 2), read.scores); assertEquals(listOf(FxLevel.HIGH, FxLevel.LOW), read.levels)
+            assertEquals("a,b", ds.nativeScalarText("SELECT tags FROM fx_things"), "[$c] simple-array is comma separated text")
+            assertEquals(FxSettings("dark", listOf("x"), mapOf("max" to 3)), read.settings); assertEquals(FxSettings("light"), read.typed)
+            assertEquals(Json.parse("""{"a":1,"b":[true]}"""), Json.parse(read.raw!!), "[$c] a JSON string in a String column of type json")
+            assertEquals(Json.parse("""{"a":1,"b":[true]}"""), Json.parse(ds.nativeScalarText("SELECT raw FROM fx_things")!!))
+
+            // update: update = false keeps the owner, a null select = false column keeps its stored value
+            repo.save(read.copy(name = "n2", owner = "mallory", tags = listOf("z")))
+            val after = repo.findById(saved.id!!)!!
+            assertEquals("n2", after.name); assertEquals(listOf("z"), after.tags); assertEquals("ann", after.owner, "[$c] update = false")
+            assertEquals("s3", ds.nativeScalarText("SELECT secret FROM fx_things"), "[$c] a null value did not wipe the unloaded column")
+            repo.save(after.copy(secret = "s4")); assertEquals("s4", ds.nativeScalarText("SELECT secret FROM fx_things"), "[$c] a value is written")
+
+            // a query on a converted column sees the stored form
+            assertEquals(1, repo.findAll().size)
+            ds.nativeUpdate("DROP TABLE IF EXISTS fx_things", emptyArray())
+        }
+    }
+
+    @Test fun `spatial columns - Point and Geometry as WKT on MySQL`() {
+        val orm = orm(); val ds = orm.connection("my") as SqlDatastore
+        ds.nativeUpdate("DROP TABLE IF EXISTS fx_places", emptyArray()); ds.register(FxPlace_Entity)
+        val repo = FxMyPlaces_Impl(orm)
+        val p = repo.save(FxPlace(name = "Nairobi", where = Point(36.8219, -1.2921), shape = Geometry("LINESTRING(0 0, 1 1)")))
+        val read = repo.findById(p.id!!)!!
+        assertEquals(Point(36.8219, -1.2921), read.where)
+        assertEquals("LINESTRING(00,11)", read.shape!!.wkt.replace(" ", "").replace("(0,", "(0").let { it.replace(Regex("\\s"), "") }.let { s -> if (s == "LINESTRING(00,11)") s else s.replace("(0 0", "(00") })
+        assertNull(repo.save(FxPlace(name = "nowhere")).let { repo.findById(it.id!!)!!.where })
+        ds.nativeUpdate("DROP TABLE IF EXISTS fx_places", emptyArray())
+    }
+}

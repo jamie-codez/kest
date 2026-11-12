@@ -1,0 +1,64 @@
+---
+title: "Exception filters"
+description: "Turn exceptions into responses, per route, per controller, or for the whole application."
+---
+{/* gen-pages */}
+
+A filter turns an exception into a response. Throw from anywhere in a handler, guard, pipe or interceptor; the filter decides what the client sees.
+
+```kotlin
+@Catch(PaymentFailed::class)                                   // which exceptions it handles; no @Injectable needed
+class PaymentFilter : ExceptionFilter {
+    override suspend fun catch(exception: Throwable, ctx: ExecutionContext): HttpResponse? =
+        HttpResponse(402, mapOf("content-type" to "application/json"), """{"error":"payment"}""".toByteArray())
+}
+
+@Controller("/orders")
+class OrdersController {
+    @Get("/pay") @UseFilters(PaymentFilter::class) fun pay(): String = throw PaymentFailed("E1")   // on one route
+}
+@UseFilters(PaymentFilter::class) class AllOrders { ... }                                           // or on a whole controller
+```
+
+List the filter in a module's `providers`. Three ways to attach it:
+
+| Where | How |
+|---|---|
+| one handler or a whole controller | `@UseFilters(PaymentFilter::class)` |
+| every route, chosen when starting the server | `useFilters(PaymentFilter::class)` |
+| every route, declared on the class | `@Catch(PaymentFailed::class, global = true)` (NestJS `APP_FILTER`) |
+
+- `@Catch` with no types, or no `@Catch` at all, handles every exception. You can also override `catches` yourself.
+- Return `null` to **decline**: the next filter is tried, and if none answers, the default JSON error (an `HttpException` keeps its status; anything else is a logged 500) is sent.
+- Order: handler filters, controller filters, global filters (`useFilters` first, then `@Catch(global = true)`), [controller advice](#controller-advice), then the default.
+- The `ExecutionContext` gives the request, the principal and the handler's annotations, so a filter can answer differently for different routes.
+- Filters run for HTTP, and also for [microservice](/docs/messaging/microservices#the-pipeline-applies), [WebSocket](/docs/websockets/gateways) and gRPC handlers. GraphQL resolvers report errors as GraphQL errors with `extensions.code` instead (see [GraphQL](/docs/graphql/quick-start)).
+
+**Filters or controller advice?** They do the same job: turn an exception into a response. Use whichever reads better, and mix them freely.
+- **Filters** (NestJS style): one class per exception type, attached to a route, a controller, or globally with `@Catch(global = true)`.
+- **Controller advice** (Spring style): one class holding several `@ExceptionHandler` methods that map your whole API's errors in one place.
+Filters run first, advice second, so a route-specific filter can override what the advice would do.
+
+## Controller advice
+
+Spring's `@ControllerAdvice` for exceptions. Exception filters attach to a route or controller; advice handles every controller, in one class:
+
+```kotlin
+@ControllerAdvice
+class ApiErrors {
+    @ExceptionHandler(OrderNotFound::class) @ResponseStatus(404)
+    fun notFound(e: OrderNotFound) = mapOf("error" to "order_not_found", "id" to e.id)
+
+    @ExceptionHandler fun stock(e: OutOfStock, request: HttpRequest) = HttpResponse(409, ..., ...)    // a whole response
+    @ExceptionHandler fun fallback(e: Exception) = mapOf("error" to "internal")                         // everything else
+}
+@Module(providers = [ApiErrors::class], controllers = [...]) class AppModule
+```
+
+Handlers take the exception, and optionally the `HttpRequest` or `ExecutionContext`. The handler for the most specific exception type wins. The status is `@ResponseStatus`, else the exception's own status when it is an `HttpException`, else 500.
+Order: filters on the handler, then on the controller, then global `useFilters`, then advice, then the framework's default JSON error. Advice also sees 404s, 405s, validation and authentication errors.
+
+## Read more
+
+- [The request pipeline](/docs/faq/request-lifecycle)
+- [Error monitoring](/docs/observability/error-monitoring)

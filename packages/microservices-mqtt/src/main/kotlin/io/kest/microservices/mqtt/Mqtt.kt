@@ -1,0 +1,78 @@
+package io.kest.microservices.mqtt
+
+import io.kest.microservices.*
+import org.eclipse.paho.client.mqttv3.MqttClient
+import org.eclipse.paho.client.mqttv3.MqttConnectOptions
+import org.eclipse.paho.client.mqttv3.MqttMessage
+import org.eclipse.paho.client.mqttv3.persist.MemoryPersistence
+import java.time.Duration
+import java.util.UUID
+
+/**
+ * A client that reconnects by itself and, because the session is clean, subscribes again each time the connection comes back (the broker forgot the subscriptions).
+ * [subscribe] remembers each topic and listener for that.
+ */
+private class ResilientMqtt(url: String, user: String?, password: String?, prefix: String) {
+    private val subs = java.util.concurrent.CopyOnWriteArrayList<Pair<String, org.eclipse.paho.client.mqttv3.IMqttMessageListener>>()
+    val client = MqttClient(url, "$prefix-${UUID.randomUUID()}", MemoryPersistence()).also { c ->
+        c.setCallback(object : org.eclipse.paho.client.mqttv3.MqttCallbackExtended {
+            override fun connectComplete(reconnect: Boolean, serverURI: String?) {
+                if (reconnect) for ((t, l) in subs) runCatching { c.subscribe(t, 1, l) }
+            }
+            override fun connectionLost(cause: Throwable?) {}
+            override fun messageArrived(topic: String?, message: MqttMessage?) {}
+            override fun deliveryComplete(token: org.eclipse.paho.client.mqttv3.IMqttDeliveryToken?) {}
+        })
+        c.connect(MqttConnectOptions().apply { isCleanSession = true; isAutomaticReconnect = true; connectionTimeout = 10; maxReconnectDelay = 4000; user?.let { userName = it }; password?.let { this.password = it.toCharArray() } })
+    }
+    fun subscribe(topic: String, l: org.eclipse.paho.client.mqttv3.IMqttMessageListener) { subs += topic to l; client.subscribe(topic, 1, l) }
+}
+
+private fun connect(url: String, user: String?, password: String?, prefix: String): ResilientMqtt = ResilientMqtt(url, user, password, prefix)
+
+private fun message(text: String) = MqttMessage(text.toByteArray(Charsets.UTF_8)).apply { qos = 1 }
+
+class MqttServer @JvmOverloads constructor(private val url: String = "tcp://localhost:1883", private val user: String? = null, private val password: String? = null) : MicroserviceTransport {
+    override val name = "mqtt"
+    private var mqtt: ResilientMqtt? = null
+    private val client get() = mqtt?.client
+
+    override fun listen(patterns: Set<String>, handler: (String) -> String?) {
+        val m = connect(url, user, password, "kest-srv"); mqtt = m; val c = m.client
+        for (p in patterns) m.subscribe(p) { _, msg ->
+            Thread.ofVirtual().start {
+                try {
+                    val text = String(msg.payload, Charsets.UTF_8)
+                    val resp = handler(text) ?: return@start
+                    val replyTo = Envelope.parse(text).replyTo ?: return@start
+                    c.publish(replyTo, message(resp))
+                } catch (e: Exception) { io.kest.core.Logger("MqttServer").error("Handler error: $e") }
+            }
+        }
+    }
+
+    override fun close() { runCatching { client?.disconnect() }; runCatching { client?.close() } }
+}
+
+class MqttClientTransport @JvmOverloads constructor(private val url: String = "tcp://localhost:1883", private val user: String? = null, private val password: String? = null) : ClientTransport {
+    override val name = "mqtt"
+    private val pending = PendingRequests()
+    private val replyTopic = "kest/reply/" + UUID.randomUUID()
+    private var mqtt: ResilientMqtt? = null
+    private val client get() = mqtt?.client
+
+    @Synchronized override fun connect() {
+        if (mqtt != null) return
+        val m = connect(url, user, password, "kest-cli"); mqtt = m
+        m.subscribe(replyTopic) { _, msg -> String(msg.payload, Charsets.UTF_8).let { t -> pending.complete(Envelope.parse(t).id, t) } }
+    }
+
+    override fun request(pattern: String, id: String, dataJson: String, timeout: Duration, headers: Map<String, String>): String {
+        val f = pending.expect(id)
+        client!!.publish(pattern, message(Envelope.request(pattern, id, dataJson, replyTopic, headers)))
+        return pending.await(id, f, timeout)
+    }
+
+    override fun publish(pattern: String, dataJson: String, headers: Map<String, String>) { client!!.publish(pattern, message(Envelope.request(pattern, null, dataJson, null, headers))) }
+    override fun close() { runCatching { client?.disconnect() }; runCatching { client?.close() } }
+}

@@ -1,0 +1,69 @@
+---
+title: "Introduction"
+description: "A documentation site, a Try-it sandbox and an OpenAPI export, built from your code."
+---
+{/* gen-pages */}
+
+Good APIs are **documented**, and documentation that is written by hand goes out of date. `api-docs` (`@nestjs/swagger`'s counterpart) builds the reference **from your code**: the processor already knows your routes, parameters and types at build time, so the reference needs almost no annotations and cannot drift from the real API.
+
+```kotlin
+app.http(NettyHttpAdapter(8080)) {
+    useDocs {
+        title = "Shop API"; version = "1.0.0"; description = "Orders and products"
+        page("Getting started", "# Getting started\n\nGet a token from `POST /auth/login`...")      // extra markdown pages in the sidebar
+    }
+}
+```
+
+| Address | What it is |
+|---|---|
+| `/docs` | the site: a GitBook-style layout, with a **Try it** panel on every endpoint and **Authorize** for bearer tokens |
+| `/docs/spec.json` | the raw model |
+| `/docs/openapi.json` | **OpenAPI 3**, which Postman, Insomnia, Swagger UI and code generators read |
+
+```mermaid
+flowchart LR
+  C["Your controllers and DTOs"] -->|"processor reads them at build time"| M[API model]
+  M --> S["/docs site + Try it"]
+  M --> O["/docs/openapi.json"]
+  O --> P[Postman / Insomnia]
+  O --> G["Generated clients (TypeScript, Java...)"]
+```
+
+The docs routes skip your global guards, so they open without a token; turn them off outside development with `useDocs { enabled = System.getenv("ENV") != "production" }` if the API is private.
+
+## What you get with no annotations
+
+- every route with its method, path and parameters (path, query, header);
+- request and response models from the handler's types, including nested objects, lists, enums and the **validation constraints** (`@Size(min = 2)` appears as `minLength`, `@Pattern` as `pattern`);
+- which endpoints need a token (`@Authenticated`, `@Roles`);
+- the error shape (one shared `ErrorResponse` model) and a `401` response for secured endpoints.
+
+## Make it friendlier with annotations
+
+| Annotation | On | Adds |
+|---|---|---|
+| `@ApiTag(name, description)` | controller | the section of the sidebar |
+| `@ApiOperation(summary, description, deprecated)` | handler | a title and text; a KDoc comment on the handler is used when there is none |
+| `@ApiResponse(status, description, type)` | handler | another documented response (repeatable) |
+| `@ApiProperty(description, example)` | a DTO property | text and an example in the model |
+| `@ApiParam`, `@ApiBody` | parameter | text and examples |
+| `@ApiBearerAuth` | controller or handler | marks it as needing a token |
+| `@ApiHidden` | controller or handler | leaves it out |
+
+Details: [Types and parameters](/docs/openapi/types-and-parameters), [Operations](/docs/openapi/operations), [Decorators](/docs/openapi/decorators), [Security](/docs/openapi/security).
+
+## Use the OpenAPI file
+
+- **Postman / Insomnia:** import `/docs/openapi.json` to get a ready collection.
+- **Typed clients:** `npx openapi-typescript http://localhost:8080/docs/openapi.json -o api.ts` (TypeScript), or `openapi-generator` for Java, Swift and more.
+- **Contract checks in CI:** fetch the file in a test and compare it to a saved copy, so an accidental breaking change is visible in review ([Devtools: CI/CD](/docs/devtools/ci-cd) shows the same idea for routes).
+
+<Callout type="note" title="Tested">The docs routes, the spec, the OpenAPI export and the annotations are exercised in `examples/store-api` and the Java example.</Callout>
+
+
+## Read more
+
+- [Types and parameters](/docs/openapi/types-and-parameters)
+- [Operations](/docs/openapi/operations)
+- [Security](/docs/openapi/security)

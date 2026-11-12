@@ -1,0 +1,29 @@
+---
+title: "Pre-request hooks"
+description: "Run something before every message."
+---
+{/* gen-pages */}
+
+Anything that must happen **before the handler** is a [guard](/docs/microservices/guards), [pipe](/docs/microservices/pipes) or [interceptor](/docs/microservices/interceptors): they all run on message handlers. For work around **every** message, register an interceptor (or guard or pipe) for the whole service instead of repeating it on each handler:
+
+```kotlin
+app.microservice(TcpServer(4000)) { useInterceptors(AuditInterceptor::class) }
+```
+
+Typical hooks: authenticate (a guard reading the `authorization` message header), validate (`ValidationPipe`), measure, or put a request id from a message header into a [`RequestContext`](/docs/recipes/async-local-storage) so logs line up.
+
+```kotlin
+@Injectable
+class CorrelationInterceptor : Interceptor {
+    override suspend fun intercept(ctx: ExecutionContext, next: CallHandler): Any? =
+        RequestContext.runSuspending(mapOf("requestId" to (ctx.request.header("x-request-id") ?: UUID.randomUUID().toString()))) { next.handle() }
+}
+```
+
+The handler's headers are the message's headers (or gRPC metadata), so a token or a correlation id can ride in a header and be read by the hook exactly as for HTTP.
+
+
+## Read more
+
+- [Overview](/docs/messaging/microservices)
+- [Interceptors](/docs/microservices/interceptors)

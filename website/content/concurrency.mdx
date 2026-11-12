@@ -1,0 +1,72 @@
+---
+title: "Concurrency model"
+description: "How Kest uses threads, virtual threads and several processes, and what that means for your code."
+---
+
+A Node.js application runs your JavaScript on one thread and scales by starting more processes. On the JVM one process can run thousands of requests truly in parallel, and processes can still be added. Kest is written for that.
+
+## Threads in one process
+
+| Where | What runs | Thread |
+|---|---|---|
+| HTTP on Netty (default) | each request | a **virtual thread**, so it may block (JDBC, HTTP calls) without costing an operating-system thread |
+| `@NonBlocking` routes | the handler | the Netty I/O thread, for the cheapest possible dispatch |
+| Queue workers | `@Process` methods | one virtual thread per worker, `concurrency` of them per queue per instance |
+| `@Async` methods | the method | a new virtual thread per call |
+| Messaging, WebSocket, gRPC handlers | each message or call | virtual threads |
+| Scheduled jobs | `@Cron`, `@Interval` | the scheduler, overlap off by default |
+
+Because handlers run in parallel, **providers are shared between threads**. A singleton must not keep per-request state in fields.
+
+<Callout type="warning" title="The one rule">
+A singleton is used by many threads at once. Keep it stateless, or protect what it holds: `AtomicInteger`, `ConcurrentHashMap`, immutable data classes. Use `Scope.REQUEST` for state that belongs to one request.
+</Callout>
+
+```kotlin
+@Injectable
+class Counter {
+    private val hits = java.util.concurrent.atomic.AtomicLong()      // fine: atomic
+    fun hit() = hits.incrementAndGet()
+}
+```
+
+What the framework itself does to stay safe: the metrics registry uses lock-free adders, the cache stores and Redis pools are thread-safe, the router is immutable after start, and event streams in CQRS synchronise their stateful operators. These are covered by tests that hammer them from 8 to 16 threads and check that nothing is lost or doubled.
+
+## Blocking is fine, until it is not
+
+On a virtual thread, blocking costs almost nothing, so write straightforward code. Two cases are different:
+
+- **`@NonBlocking`** puts a handler on the I/O thread. If it blocks, every connection on that thread stalls. Kest watches for this: a route that holds the thread longer than 10 ms is logged with the stack it was stuck in and moved to virtual threads from then on. See [Engines and performance](/docs/http/http-adapters).
+- **CPU-heavy work** occupies a core whatever the thread type. Run it with a bounded pool, or on a worker process.
+
+## Several processes
+
+For more capacity or isolation, run more instances. Anything that must be shared between them has a Redis (or database) backed implementation, so instances behave as one:
+
+```mermaid
+flowchart LR
+  LB[Load balancer] --> A[Instance A]
+  LB --> B[Instance B]
+  A & B --> R[(Redis)]
+  A & B --> DB[(PostgreSQL)]
+  W[Worker process<br/>no HTTP] --> R
+  W --> DB
+```
+
+- Sessions, cache, rate limits and queues in Redis.
+- Repeatable jobs and the queue rate limit are claimed in the shared store, so two instances never run the same occurrence twice.
+- Migrations take a database lock, so instances can start together.
+- The `worker` template (`kest new jobs --template worker`) starts the container without an HTTP server, for queue processors and schedules. Start as many as you need.
+
+## Parallel work inside a request
+
+Use ordinary JVM tools; they all work with Kest's virtual threads:
+
+```kotlin
+@Async open fun sendReceipt(order: Order): CompletableFuture<Unit> = ...      // open class, open method
+
+val (a, b) = coroutineScope { awaitAll(async { users.find(id) }, async { orders.forUser(id) }) }   // coroutines
+val results = listOf(::one, ::two).map { f -> java.util.concurrent.CompletableFuture.supplyAsync(f) }.map { it.join() }
+```
+
+Transactions are bound to the **thread** that opened them: work you start on another thread does not join the transaction.

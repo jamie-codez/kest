@@ -1,0 +1,104 @@
+package io.kest.ksp
+
+import com.google.devtools.ksp.symbol.KSAnnotated
+import com.google.devtools.ksp.symbol.KSAnnotation
+import com.google.devtools.ksp.symbol.KSClassDeclaration
+import com.google.devtools.ksp.symbol.KSType
+
+private const val USE_GUARDS = "io.kest.http.UseGuards"
+private const val GUARDED = "io.kest.http.Guarded"
+private const val METADATA = "io.kest.http.Metadata"
+
+/** What a controller or handler declares through decorators: guards, interceptors, filters and pipes to run, versions, and annotation instances they can read. */
+class DecoratorInfo(
+    val guards: List<String>, val metadata: List<String>,
+    val interceptors: List<String> = emptyList(), val filters: List<String> = emptyList(), val pipes: List<String> = emptyList(),
+    val versions: List<String> = emptyList(),
+)
+
+/**
+ * Decorators on [target]: `@UseGuards(A, B)`, plus any annotation whose own declaration carries `@Guarded(G)`
+ * (adds G and keeps the annotation readable) or `@Metadata` (readable only). This is how custom decorators work.
+ */
+fun decoratorsOf(target: KSAnnotated, report: (String) -> Unit): DecoratorInfo = decoratorsOf(target, report, HashSet())
+
+private fun decoratorsOf(target: KSAnnotated, report: (String) -> Unit, visiting: MutableSet<String>): DecoratorInfo {
+    val guards = LinkedHashSet<String>()
+    val interceptors = LinkedHashSet<String>()
+    val filters = LinkedHashSet<String>()
+    val pipes = LinkedHashSet<String>()
+    val versions = ArrayList<String>()
+    val metadata = ArrayList<String>()
+    for (a in target.annotations) {
+        val decl = a.annotationType.resolve().declaration as? KSClassDeclaration ?: continue
+        when (decl.qualifiedName?.asString()) {
+            USE_GUARDS -> { a.classList("value").forEach { guards += "${it.fqn}::class" }; continue }
+            "io.kest.http.UseInterceptors" -> { a.classList("value").forEach { interceptors += "${it.fqn}::class" }; continue }
+            "io.kest.http.UseFilters" -> { a.classList("value").forEach { filters += "${it.fqn}::class" }; continue }
+            "io.kest.http.UsePipes" -> { a.classList("value").forEach { pipes += "${it.fqn}::class" }; continue }
+            "io.kest.http.Version" -> { versions += a.strings("value"); continue }
+        }
+        val guarded = decl.annotation(GUARDED)
+        val intercepted = decl.annotation("io.kest.http.Intercepted")
+        val readable = decl.annotation(METADATA) != null
+        // A composite decorator: your own annotation that carries other decorators (NestJS `applyDecorators`). Everything written on it applies.
+        val qn = decl.qualifiedName?.asString() ?: ""
+        if (!qn.startsWith("kotlin.") && !qn.startsWith("java.") && visiting.add(qn)) {
+            val inner = decoratorsOf(decl, report, visiting)
+            guards += inner.guards; interceptors += inner.interceptors; filters += inner.filters; pipes += inner.pipes; versions += inner.versions; metadata += inner.metadata
+            visiting.remove(qn)
+        }
+        if (guarded == null && intercepted == null && !readable) continue
+        ((guarded?.arg("guard") as? KSType)?.declaration as? KSClassDeclaration)?.let { guards += "${it.fqn}::class" }
+        ((intercepted?.arg("interceptor") as? KSType)?.declaration as? KSClassDeclaration)?.let { interceptors += "${it.fqn}::class" }
+        renderAnnotation(a, decl, report)?.let { metadata += it }
+    }
+    return DecoratorInfo(guards.toList(), metadata, interceptors.toList(), filters.toList(), pipes.toList(), versions)
+}
+
+/** Like [renderAnnotation], for callers that have no error channel: unsupported arguments yield null. */
+fun renderAnnotationOrNull(a: KSAnnotation): String? {
+    val decl = a.annotationType.resolve().declaration as? KSClassDeclaration ?: return null
+    return renderAnnotation(a, decl) { }
+}
+
+/** Kotlin source that constructs [a] (annotation classes can be instantiated), or null if an argument cannot be rendered. */
+private fun renderAnnotation(a: KSAnnotation, decl: KSClassDeclaration, report: (String) -> Unit): String? {
+    val params = decl.primaryConstructor?.parameters?.associateBy { it.name?.asString() } ?: emptyMap()
+    val args = a.arguments.mapNotNull { arg ->
+        val name = arg.name?.asString() ?: return@mapNotNull null
+        val vararg = params[name]?.isVararg == true
+        val value = renderValue(arg.value, vararg) ?: run {
+            report("${decl.fqn}: argument '$name' has a value the Kest processor cannot copy into generated code"); return null
+        }
+        "$name = $value"
+    }
+    return "${decl.fqn}(${args.joinToString(", ")})"
+}
+
+private fun renderValue(v: Any?, vararg: Boolean): String? = when (v) {
+    null -> null
+    is String -> kstr(v)
+    is Boolean, is Int -> v.toString()
+    is Long -> "${v}L"
+    is Double -> v.toString()
+    is Float -> "${v}f"
+    is Char -> "'$v'"
+    is Short -> "${v}.toShort()"
+    is Byte -> "${v}.toByte()"
+    is KSType -> classOrEnum(v)
+    is KSClassDeclaration -> "${v.fqn}"    // enum entry (KSP2)
+    is List<*> -> {
+        val items = v.map { renderValue(it, false) ?: return null }
+        val array = if (items.isEmpty()) "emptyArray()" else items.joinToString(", ", "arrayOf(", ")")
+        if (vararg) "*$array" else array
+    }
+    else -> null
+}
+
+private fun classOrEnum(t: KSType): String {
+    val d = t.declaration
+    val fqn = d.qualifiedName?.asString() ?: d.simpleName.asString()
+    // KSP1 hands enum constants back as the entry's type; a class literal is also a KSType. Entries are enum-entry declarations.
+    return if (d is KSClassDeclaration && d.classKind == com.google.devtools.ksp.symbol.ClassKind.ENUM_ENTRY) fqn else "$fqn::class"
+}

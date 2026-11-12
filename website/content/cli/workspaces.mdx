@@ -1,0 +1,30 @@
+---
+title: "Workspaces"
+description: "Several apps and libraries in one repository."
+---
+{/* gen-pages */}
+
+A Kest workspace is a **Gradle multi-project build**: one `settings.gradle.kts`, one folder per application or library.
+
+```
+shop/
+  settings.gradle.kts          include(":api", ":worker", ":libs:billing")
+  api/        build.gradle.kts   an HTTP application
+  worker/     build.gradle.kts   queue workers and schedules, no HTTP
+  libs/billing/                  a library used by both
+```
+
+```
+kest build                     # everything
+kest dev --project api         # one app
+kest test --project libs:billing
+kest g library billing         # a new library project ([Libraries](/docs/cli/libraries))
+```
+
+A library is a normal Gradle project with its own `@Module`; an app imports it. The same dependency graph that Gradle builds is the one Kest's modules follow.
+
+
+## Read more
+
+- [Libraries](/docs/cli/libraries)
+- [Scripts](/docs/cli/scripts)

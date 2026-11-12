@@ -1,0 +1,45 @@
+---
+title: "Hybrid application"
+description: "HTTP and message transports in one process."
+---
+{/* gen-pages */}
+
+**The question:** *Can one application answer HTTP requests and also consume messages from a broker?*
+
+Yes. One container serves HTTP **and** one or more microservice transports at once, sharing the same providers (services, repositories, caches):
+
+```kotlin
+val app = Kest.run<AppModule>(args)
+app.http(NettyHttpAdapter(8080))                                   // REST for browsers
+app.microservice(NatsServer("nats://nats:4222", queue = "orders")) // messages from other services
+```
+
+```mermaid
+flowchart LR
+  B[Browser] -->|HTTP| H[Controllers]
+  S[Other services] -->|NATS| M["@MessagePattern handlers"]
+  H --> SV[OrderService]
+  M --> SV
+  SV --> DB[(Database)]
+```
+
+Both entry points call the **same** `OrderService`, with the same guards and validation applying to each. You can add `app.grpc(...)`, a WebSocket gateway and GraphQL on the same container too.
+
+## When it is a good idea
+
+- A service that has a public API **and** reacts to events from the rest of the system.
+- You want one deployable unit and one set of business logic.
+
+## When to split it
+
+If the HTTP part and the message part need **different scaling** (many HTTP replicas, few consumers) or different release cycles, run them as two applications that share a library ([Libraries](/docs/cli/libraries)), using the same `AppModule` or a smaller module each. `kest new --template worker` creates a worker with no HTTP.
+
+## Shutdown
+
+Closing the container (SIGTERM) stops every server and transport, in reverse order, running [lifecycle hooks](/docs/core/lifecycle).
+
+
+## Read more
+
+- [Microservices overview](/docs/messaging/microservices)
+- [Standalone applications](/docs/fundamentals/standalone-applications)

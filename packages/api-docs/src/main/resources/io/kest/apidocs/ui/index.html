@@ -1,0 +1,23 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{{title}}</title>
+  <script>
+    (function () {
+      try {
+        var t = localStorage.getItem('kest.docs.theme');
+        if (!t) t = matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
+        document.documentElement.dataset.theme = t;
+      } catch (e) { document.documentElement.dataset.theme = 'light'; }
+    })();
+  </script>
+  <link rel="stylesheet" href="{{base}}/assets/app.css">
+</head>
+<body data-base="{{base}}">
+  <div id="app"></div>
+  <noscript>This page needs JavaScript. The raw OpenAPI document is at <a href="{{base}}/openapi.json">{{base}}/openapi.json</a>.</noscript>
+  <script src="{{base}}/assets/app.js"></script>
+</body>
+</html>

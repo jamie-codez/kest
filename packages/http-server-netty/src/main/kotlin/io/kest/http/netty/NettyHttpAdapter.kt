@@ -1,0 +1,383 @@
+package io.kest.http.netty
+
+import io.kest.http.HttpAdapter
+import io.kest.http.HttpApplication
+import io.kest.http.HttpMethod
+import io.kest.http.HttpRequest
+import io.kest.http.HttpResponse
+import io.kest.http.RunningServer
+import io.kest.core.runSuspend
+import io.netty.bootstrap.ServerBootstrap
+import io.netty.buffer.ByteBuf
+import io.netty.channel.*
+import io.netty.channel.nio.NioIoHandler
+import io.netty.channel.socket.SocketChannel
+import io.netty.channel.socket.nio.NioServerSocketChannel
+import io.netty.handler.codec.http.*
+import io.netty.handler.flush.FlushConsolidationHandler
+import io.netty.handler.ssl.SslContext
+import io.netty.handler.timeout.IdleStateEvent
+import io.netty.handler.timeout.IdleStateHandler
+import io.netty.buffer.PooledByteBufAllocator
+import java.net.InetSocketAddress
+import java.time.ZoneOffset
+import java.time.format.DateTimeFormatter
+import java.util.Locale
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
+
+/** Where handler code runs. */
+enum class Dispatch {
+    /** One virtual thread per request. Handlers may block (JDBC, HTTP calls). Default; the safe choice. */
+    VIRTUAL_THREADS,
+    /** Run on the Netty event loop. Fastest for trivial handlers, but a blocking handler stalls every connection on that loop. */
+    EVENT_LOOP,
+}
+
+/**
+ * Netty engine. Design goals: no per-request allocation we can avoid, no blocking on I/O threads,
+ * bounded memory per connection, and graceful shutdown.
+ *
+ * Transport is chosen at startup: epoll (Linux) > kqueue (macOS/BSD) > NIO, only if the native jar is on the classpath.
+ * One request is in flight per connection (auto-read is paused until the response is written) so HTTP/1.1 pipelining
+ * cannot reorder responses even when handlers run on different threads.
+ *
+ * Nothing here has been benchmarked yet; see docs/performance.md for how it will be measured.
+ */
+class NettyHttpAdapter @JvmOverloads constructor(
+    private val port: Int = 8080,
+    private val host: String = "0.0.0.0",
+    private val ioThreads: Int = Runtime.getRuntime().availableProcessors(),
+    private val maxBodyBytes: Int = 10 shl 20,
+    private val idleTimeoutSeconds: Int = 60,
+    private val sslContext: SslContext? = null,
+    private val dispatch: Dispatch = Dispatch.VIRTUAL_THREADS,
+    private val backlog: Int = 4096,
+    private val shutdownQuietMillis: Long = 100,
+    private val shutdownTimeoutMillis: Long = 5_000,
+    private val maxWebSocketFrameBytes: Int = 1 shl 16,
+    /**
+     * A `@NonBlocking` handler that holds an I/O thread longer than this is demoted: a warning with the stack it was stuck in is logged,
+     * and the route runs on virtual threads from then on. 0 turns the watchdog off (and the promise is then unchecked).
+     */
+    private val blockingThresholdMillis: Long = 10,
+    /**
+     * Speak HTTP/2 as well as HTTP/1.1. Over TLS the protocol is negotiated with ALPN (build the [sslContext] with [http2TlsContext] or
+     * `ApplicationProtocolConfig`); without TLS, clients may start HTTP/2 directly ("prior knowledge") or upgrade from HTTP/1.1 with `Upgrade: h2c`.
+     * Every HTTP/2 stream is handled exactly like an HTTP/1.1 request, so routes, guards and filters do not change. WebSocket stays on HTTP/1.1.
+     */
+    private val http2: Boolean = false,
+) : HttpAdapter {
+
+    private class Transport(val factory: IoHandlerFactory, val channel: Class<out io.netty.channel.ServerChannel>, val name: String)
+
+    private fun pickTransport(): Transport {
+        try {
+            if (io.netty.channel.epoll.Epoll.isAvailable())
+                return Transport(io.netty.channel.epoll.EpollIoHandler.newFactory(), io.netty.channel.epoll.EpollServerSocketChannel::class.java, "epoll")
+        } catch (_: Throwable) { /* native jar absent or failed to load */ }
+        try {
+            if (io.netty.channel.kqueue.KQueue.isAvailable())
+                return Transport(io.netty.channel.kqueue.KQueueIoHandler.newFactory(), io.netty.channel.kqueue.KQueueServerSocketChannel::class.java, "kqueue")
+        } catch (_: Throwable) { }
+        return Transport(NioIoHandler.newFactory(), NioServerSocketChannel::class.java, "nio")
+    }
+
+    override fun start(app: HttpApplication): RunningServer {
+        val t = pickTransport()
+        val boss = MultiThreadIoEventLoopGroup(1, t.factory)
+        val workers = MultiThreadIoEventLoopGroup(ioThreads, t.factory)
+        val virtual = if (dispatch == Dispatch.VIRTUAL_THREADS) Executors.newVirtualThreadPerTaskExecutor() else null
+        val watchdog = if (virtual != null && blockingThresholdMillis > 0) BlockingWatchdog(blockingThresholdMillis) else null
+        val handler = KestHandler(app, virtual, maxWebSocketFrameBytes, watchdog)
+
+        val server = ServerBootstrap()
+            .group(boss, workers)
+            .channel(t.channel)
+            .option(ChannelOption.SO_BACKLOG, backlog)
+            .option(ChannelOption.SO_REUSEADDR, true)
+            .childOption(ChannelOption.TCP_NODELAY, true)
+            .childOption(ChannelOption.SO_KEEPALIVE, true)
+            .childOption(ChannelOption.ALLOCATOR, PooledByteBufAllocator.DEFAULT)
+            .childHandler(object : ChannelInitializer<SocketChannel>() {
+                private fun http1(p: io.netty.channel.ChannelPipeline, codec: Boolean = true) {
+                    if (codec) p.addLast(HttpServerCodec())
+                    p.addLast(HttpObjectAggregator(maxBodyBytes))
+                    if (idleTimeoutSeconds > 0) p.addLast(IdleStateHandler(0, 0, idleTimeoutSeconds))
+                    p.addLast(FlushConsolidationHandler(256, true))
+                    p.addLast(handler)
+                }
+
+                /** The handlers of one HTTP/2 stream: frames become the same HTTP objects HTTP/1.1 produces. */
+                private fun streamInit() = object : ChannelInitializer<io.netty.channel.Channel>() {
+                    override fun initChannel(ch: io.netty.channel.Channel) {
+                        ch.pipeline().addLast(io.netty.handler.codec.http2.Http2StreamFrameToHttpObjectCodec(true), HttpObjectAggregator(maxBodyBytes), handler)
+                    }
+                }
+                private fun frameCodec() = io.netty.handler.codec.http2.Http2FrameCodecBuilder.forServer().build()
+
+                override fun initChannel(ch: SocketChannel) {
+                    val p = ch.pipeline()
+                    if (!http2) { sslContext?.let { p.addLast(it.newHandler(ch.alloc())) }; http1(p); return }
+                    if (sslContext != null) {
+                        // TLS: ALPN picks h2 or http/1.1
+                        p.addLast(sslContext.newHandler(ch.alloc()))
+                        p.addLast(object : io.netty.handler.ssl.ApplicationProtocolNegotiationHandler("http/1.1") {
+                            override fun configurePipeline(ctx: io.netty.channel.ChannelHandlerContext, protocol: String) {
+                                if (io.netty.handler.ssl.ApplicationProtocolNames.HTTP_2 == protocol) {
+                                    ctx.pipeline().addLast(frameCodec(), io.netty.handler.codec.http2.Http2MultiplexHandler(streamInit()))
+                                } else http1(ctx.pipeline())
+                            }
+                        })
+                    } else {
+                        // cleartext: HTTP/2 with prior knowledge, or an HTTP/1.1 request asking to upgrade to h2c
+                        val h1 = HttpServerCodec()
+                        val upgrade = io.netty.handler.codec.http.HttpServerUpgradeHandler(h1, io.netty.handler.codec.http.HttpServerUpgradeHandler.UpgradeCodecFactory { name ->
+                            if (io.netty.util.AsciiString.contentEquals(io.netty.handler.codec.http2.Http2CodecUtil.HTTP_UPGRADE_PROTOCOL_NAME, name))
+                                io.netty.handler.codec.http2.Http2ServerUpgradeCodec(frameCodec(), io.netty.handler.codec.http2.Http2MultiplexHandler(streamInit())) else null
+                        }, maxBodyBytes)
+                        p.addLast(io.netty.handler.codec.http2.CleartextHttp2ServerUpgradeHandler(h1, upgrade,
+                            object : ChannelInitializer<io.netty.channel.Channel>() { override fun initChannel(c: io.netty.channel.Channel) { c.pipeline().addLast(frameCodec(), io.netty.handler.codec.http2.Http2MultiplexHandler(streamInit())) } }))
+                        // anything that is not an upgrade request continues as plain HTTP/1.1
+                        p.addLast(object : io.netty.channel.SimpleChannelInboundHandler<io.netty.handler.codec.http.HttpMessage>() {
+                            override fun channelRead0(ctx: io.netty.channel.ChannelHandlerContext, msg: io.netty.handler.codec.http.HttpMessage) {
+                                http1(ctx.pipeline(), codec = false); ctx.pipeline().remove(this)       // the cleartext handler already installed the HTTP/1.1 codec
+                                ctx.fireChannelRead(io.netty.util.ReferenceCountUtil.retain(msg))
+                            }
+                        })
+                    }
+                }
+            })
+
+        val bound = server.bind(InetSocketAddress(host, port)).syncUninterruptibly().channel()
+        io.kest.core.Logger("NettyHttpAdapter").log("Transport ${t.name} ioThreads=$ioThreads dispatch=$dispatch maxBody=${maxBodyBytes}B")
+        return object : RunningServer {
+            override val port: Int get() = (bound.localAddress() as InetSocketAddress).port
+            override fun stop() {
+                bound.close().syncUninterruptibly()                       // stop accepting first
+                workers.shutdownGracefully(shutdownQuietMillis, shutdownTimeoutMillis, TimeUnit.MILLISECONDS).syncUninterruptibly()
+                boss.shutdownGracefully(0, shutdownTimeoutMillis, TimeUnit.MILLISECONDS).syncUninterruptibly()
+                virtual?.close()
+                watchdog?.close()
+            }
+        }
+    }
+}
+
+/** Request view that copies header strings out of Netty so it stays valid after the buffer is released. */
+internal class NettyRequest(
+    method: HttpMethod, path: String, query: Map<String, List<String>>,
+    private val names: Array<String>, private val values: Array<String>, body: ByteArray, remote: String?,
+) : HttpRequest(method, path, query, emptyMap(), body, remote) {
+    override fun header(name: String): String? {
+        val n = name.lowercase()
+        for (i in names.indices) if (names[i] == n) return values[i]
+        return null
+    }
+    override val headers: Map<String, List<String>> by lazy {
+        val m = LinkedHashMap<String, MutableList<String>>()
+        for (i in names.indices) m.getOrPut(names[i]) { ArrayList(1) } += values[i]
+        m
+    }
+}
+
+@ChannelHandler.Sharable
+internal class KestHandler(
+    private val app: HttpApplication,
+    private val virtual: java.util.concurrent.ExecutorService?,
+    private val maxWsFrame: Int = 1 shl 16,
+    private val watchdog: BlockingWatchdog? = null,
+) : SimpleChannelInboundHandler<FullHttpRequest>() {
+
+    override fun channelRead0(ctx: ChannelHandlerContext, req: FullHttpRequest) {
+        if (!req.decoderResult().isSuccess) { respond(ctx, HttpResponse(400), false); return }
+        if (app.hasWebSockets && req.headers().contains(HttpHeaderNames.UPGRADE, HttpHeaderValues.WEBSOCKET, true)) {
+            val path = QueryStringDecoder(req.uri()).path()
+            val ws = app.webSocketHandler(path)
+            if (ws != null) { upgrade(ctx, req, ws); return }
+        }
+        val keepAlive = HttpUtil.isKeepAlive(req)
+        val method = HttpMethod.parse(req.method().name())
+        if (method == null) { respond(ctx, HttpResponse(501), keepAlive); return }
+
+        // Copy everything we need now: the aggregated request is released when this method returns.
+        val decoder = QueryStringDecoder(req.uri())
+        val h = req.headers()
+        val names = Array(h.size()) { "" }; val values = Array(h.size()) { "" }
+        var i = 0
+        for (e in h) { names[i] = e.key.lowercase(); values[i] = e.value; i++ }
+        val bodyBuf: ByteBuf = req.content()
+        val body = if (bodyBuf.readableBytes() == 0) EMPTY else ByteArray(bodyBuf.readableBytes()).also { bodyBuf.readBytes(it) }
+        val request = NettyRequest(method, decoder.path(), decoder.parameters(), names, values, body, (ctx.channel().remoteAddress() as? InetSocketAddress)?.address?.hostAddress)
+
+        ctx.channel().config().isAutoRead = false   // one in-flight request per connection keeps pipelined responses ordered
+        val inline = if (virtual == null) null else app.inlineRoute(request)
+        if (virtual == null) {
+            run(ctx, request, keepAlive)
+        } else if (inline != null) {          // an @NonBlocking route skips the hand-off to a virtual thread, under a watchdog
+            if (watchdog == null) run(ctx, request, keepAlive)
+            else { val slot = watchdog.enter(inline); try { run(ctx, request, keepAlive) } finally { slot.leave() } }
+        } else {
+            virtual.execute { run(ctx, request, keepAlive) }
+        }
+    }
+
+    private fun run(ctx: ChannelHandlerContext, request: HttpRequest, keepAlive: Boolean) {
+        val response = try {
+            runSuspend { app.handle(request) }
+        } catch (e: Throwable) {
+            io.kest.core.Logger("NettyHttpAdapter").error("adapter error: $e")
+            HttpResponse(500)
+        }
+        respond(ctx, response, keepAlive)
+    }
+
+    /** Completes the WebSocket handshake and hands the connection to [handler]. Messages of one connection run in order on a virtual thread. */
+    private fun upgrade(ctx: ChannelHandlerContext, req: FullHttpRequest, handler: io.kest.http.WebSocketHandler) {
+        val host = req.headers().get(HttpHeaderNames.HOST) ?: "localhost"
+        val factory = io.netty.handler.codec.http.websocketx.WebSocketServerHandshakerFactory("ws://$host${QueryStringDecoder(req.uri()).path()}", req.headers().get("sec-websocket-protocol"), true, maxWsFrame)   // accept whatever sub-protocol the client asks for (graphql-transport-ws...), as the handler decides
+        val handshaker = factory.newHandshaker(req)
+        if (handshaker == null) { io.netty.handler.codec.http.websocketx.WebSocketServerHandshakerFactory.sendUnsupportedVersionResponse(ctx.channel()); return }
+        val decoder = QueryStringDecoder(req.uri())
+        val h = req.headers(); val names = Array(h.size()) { "" }; val values = Array(h.size()) { "" }
+        var i = 0; for (e in h) { names[i] = e.key.lowercase(); values[i] = e.value; i++ }
+        val handshake = NettyRequest(HttpMethod.GET, decoder.path(), decoder.parameters(), names, values, EMPTY, (ctx.channel().remoteAddress() as? InetSocketAddress)?.address?.hostAddress)
+        val frames = WsFrames(handler, handshaker, handshake, virtual)
+        handshaker.handshake(ctx.channel(), req).addListener { f ->
+            if (f.isSuccess) {
+                ctx.pipeline().remove(IdleStateHandler::class.java)          // sockets sit idle by design
+                ctx.pipeline().replace(this, "kest-ws", frames)
+                frames.opened(ctx)
+            }
+        }
+    }
+
+    /** Writes a streamed body chunk by chunk. Needs a thread that may block, so it is only used with virtual-thread dispatch. */
+    private fun respondStream(ctx: ChannelHandlerContext, r: HttpResponse, keepAlive: Boolean) {
+        val stream = r.stream!!
+        val length = r.headers["x-kest-content-length"]?.toLongOrNull()
+        val head = DefaultHttpResponse(HttpVersion.HTTP_1_1, HttpResponseStatus.valueOf(r.status))
+        val hs = head.headers()
+        r.headers.forEach { (k, v) -> if (k != "x-kest-content-length") hs.add(k, v) }
+        r.setCookies.forEach { hs.add(HttpHeaderNames.SET_COOKIE, it) }
+        if (length != null) hs.set(HttpHeaderNames.CONTENT_LENGTH, length) else HttpUtil.setTransferEncodingChunked(head, true)
+        hs.set(HttpHeaderNames.DATE, Dates.now())
+        if (!keepAlive) hs.set(HttpHeaderNames.CONNECTION, HttpHeaderValues.CLOSE)
+        ctx.writeAndFlush(head)
+        var ok = true
+        try {
+            stream.writeTo(object : io.kest.http.StreamSink {
+                override fun write(bytes: ByteArray) {
+                    if (!ctx.channel().isActive) throw java.io.IOException("client disconnected")
+                    val f = ctx.writeAndFlush(DefaultHttpContent(io.netty.buffer.Unpooled.wrappedBuffer(bytes)))
+                    f.awaitUninterruptibly()
+                    if (!f.isSuccess) throw java.io.IOException("client disconnected", f.cause())
+                }
+                override fun flush() { ctx.flush() }
+            })
+        } catch (e: java.io.IOException) { ok = false }
+        catch (e: Throwable) { ok = false; io.kest.core.Logger("NettyHttpAdapter").error("streaming handler failed: $e") }
+        val last = ctx.writeAndFlush(LastHttpContent.EMPTY_LAST_CONTENT)
+        if (!keepAlive || !ok) last.addListener(ChannelFutureListener.CLOSE)
+        else last.addListener { ctx.channel().config().isAutoRead = true; ctx.read() }
+    }
+
+    private fun respond(ctx: ChannelHandlerContext, r: HttpResponse, keepAlive: Boolean) {
+        if (r.stream != null) {
+            if (virtual != null && !ctx.executor().inEventLoop()) { respondStream(ctx, r, keepAlive); return }
+            // On the event loop we must not block: buffer the whole stream instead.
+            val buf = java.io.ByteArrayOutputStream()
+            r.stream!!.writeTo(object : io.kest.http.StreamSink { override fun write(bytes: ByteArray) { buf.write(bytes) }; override fun flush() {} })
+            respond(ctx, HttpResponse(r.status, r.headers.filterKeys { it != "x-kest-content-length" }, buf.toByteArray(), r.setCookies), keepAlive); return
+        }
+        val bodyAllowed = r.status != 204 && r.status != 304 && r.status >= 200
+        val content = if (r.body.isNotEmpty() && bodyAllowed) ctx.alloc().directBuffer(r.body.size).writeBytes(r.body)
+                      else io.netty.buffer.Unpooled.EMPTY_BUFFER
+        val res = DefaultFullHttpResponse(HttpVersion.HTTP_1_1, HttpResponseStatus.valueOf(r.status), content, false)
+        val hs = res.headers()
+        r.headers.forEach { (k, v) -> hs.add(k, v) }
+        r.setCookies.forEach { hs.add(HttpHeaderNames.SET_COOKIE, it) }
+        if (bodyAllowed) hs.set(HttpHeaderNames.CONTENT_LENGTH, r.body.size)
+        hs.set(HttpHeaderNames.DATE, Dates.now())
+        if (!keepAlive) hs.set(HttpHeaderNames.CONNECTION, HttpHeaderValues.CLOSE)
+        val f = ctx.writeAndFlush(res)
+        if (!keepAlive) f.addListener(ChannelFutureListener.CLOSE)
+        else f.addListener { ctx.channel().config().isAutoRead = true; ctx.read() }
+    }
+
+    override fun userEventTriggered(ctx: ChannelHandlerContext, evt: Any) {
+        if (evt is IdleStateEvent) ctx.close() else super.userEventTriggered(ctx, evt)
+    }
+
+    override fun exceptionCaught(ctx: ChannelHandlerContext, cause: Throwable) {
+        // Resets and aborted connections are normal under load; don't spam the log.
+        if (cause !is java.io.IOException) io.kest.core.Logger("NettyHttpAdapter").error("netty error: $cause")
+        ctx.close()
+    }
+
+    private companion object { val EMPTY = ByteArray(0) }
+}
+
+/** One WebSocket connection: frames in, [io.kest.http.WebSocketHandler] calls out (in order, on a virtual thread). */
+internal class WsFrames(
+    private val handler: io.kest.http.WebSocketHandler,
+    private val handshaker: io.netty.handler.codec.http.websocketx.WebSocketServerHandshaker,
+    private val handshake: HttpRequest,
+    private val virtual: java.util.concurrent.ExecutorService?,
+) : SimpleChannelInboundHandler<io.netty.handler.codec.http.websocketx.WebSocketFrame>() {
+    private val queue = java.util.concurrent.LinkedBlockingQueue<Any>()
+    private val END = Any()
+    @Volatile private var channel: Channel? = null
+
+    private val session = object : io.kest.http.WebSocketSession {
+        override val id: String = java.util.UUID.randomUUID().toString()
+        override val handshake: HttpRequest get() = this@WsFrames.handshake
+        override val isOpen: Boolean get() = channel?.isActive == true
+        override fun send(text: String) { channel?.takeIf { it.isActive }?.writeAndFlush(io.netty.handler.codec.http.websocketx.TextWebSocketFrame(text)) }
+        override fun close(code: Int, reason: String) { channel?.let { handshaker.close(it, io.netty.handler.codec.http.websocketx.CloseWebSocketFrame(code, reason)) } }
+    }
+
+    fun opened(ctx: ChannelHandlerContext) {
+        channel = ctx.channel()
+        val worker = Runnable {
+            try {
+                handler.onOpen(session)
+                while (true) { val m = queue.take(); if (m === END) break; try { handler.onMessage(session, m as String) } catch (e: Throwable) { System.err.println("[kest] websocket handler failed: $e") } }
+            } catch (e: Throwable) { io.kest.core.Logger("NettyHttpAdapter").error("websocket error: $e") }
+            finally { try { handler.onClose(session) } catch (e: Throwable) { } }
+        }
+        if (virtual != null) virtual.execute(worker) else Thread.ofVirtual().start(worker)
+    }
+
+    override fun channelRead0(ctx: ChannelHandlerContext, frame: io.netty.handler.codec.http.websocketx.WebSocketFrame) {
+        when (frame) {
+            is io.netty.handler.codec.http.websocketx.TextWebSocketFrame -> queue.add(frame.text())
+            is io.netty.handler.codec.http.websocketx.PingWebSocketFrame -> ctx.writeAndFlush(io.netty.handler.codec.http.websocketx.PongWebSocketFrame(frame.content().retain()))
+            is io.netty.handler.codec.http.websocketx.CloseWebSocketFrame -> { handshaker.close(ctx.channel(), frame.retain()) }
+            else -> {}
+        }
+    }
+
+    override fun channelInactive(ctx: ChannelHandlerContext) { queue.add(END); super.channelInactive(ctx) }
+    override fun exceptionCaught(ctx: ChannelHandlerContext, cause: Throwable) { ctx.close() }
+}
+
+/** The Date header changes once a second; format it once, not per response. */
+internal object Dates {
+    private val fmt = DateTimeFormatter.ofPattern("EEE, dd MMM yyyy HH:mm:ss 'GMT'", Locale.US).withZone(ZoneOffset.UTC)
+    @Volatile private var sec = 0L
+    @Volatile private var text = ""
+    fun now(): String {
+        val s = System.currentTimeMillis() / 1000
+        if (s != sec) { text = fmt.format(java.time.Instant.ofEpochSecond(s)); sec = s }
+        return text
+    }
+}
+
+/** A TLS context for [NettyHttpAdapter] that offers HTTP/2 and HTTP/1.1 through ALPN. */
+fun http2TlsContext(certChain: java.io.File, privateKey: java.io.File): SslContext = io.netty.handler.ssl.SslContextBuilder.forServer(certChain, privateKey)
+    .sslProvider(io.netty.handler.ssl.SslProvider.JDK)
+    .applicationProtocolConfig(io.netty.handler.ssl.ApplicationProtocolConfig(io.netty.handler.ssl.ApplicationProtocolConfig.Protocol.ALPN,
+        io.netty.handler.ssl.ApplicationProtocolConfig.SelectorFailureBehavior.NO_ADVERTISE, io.netty.handler.ssl.ApplicationProtocolConfig.SelectedListenerFailureBehavior.ACCEPT,
+        io.netty.handler.ssl.ApplicationProtocolNames.HTTP_2, io.netty.handler.ssl.ApplicationProtocolNames.HTTP_1_1))
+    .build()

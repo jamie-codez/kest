@@ -1,0 +1,49 @@
+# Contributing to Kest
+
+## Commit messages drive releases
+
+Every push to `main` is built, tested and passed to [semantic-release](https://semantic-release.gitbook.io), which reads the commit messages and decides the next version by itself. So commit messages must follow **Conventional Commits**:
+
+```
+<type>(<optional scope>): <short summary>
+
+<optional body: what and why>
+
+<optional footer: BREAKING CHANGE: ... , Closes #123>
+```
+
+| Type | Use for | Release |
+|---|---|---|
+| `feat` | a new feature | **minor** (0.1.0 to 0.2.0) |
+| `fix` | a bug fix | **patch** (0.1.0 to 0.1.1) |
+| `perf`, `refactor` | faster or cleaner, same behaviour | patch |
+| `docs`, `test`, `chore`, `ci`, `build`, `style` | everything else | no release |
+| any type with `!` (`feat!: ...`) or a `BREAKING CHANGE:` footer | an incompatible change | **major** |
+
+Examples:
+
+```
+feat(graphql): generate interfaces and unions from @GqlInterface
+fix(http): answer 413 for an upload above the body limit
+docs: explain cursor pagination
+feat(orm)!: drop the deprecated findAll(Sort) overload
+
+BREAKING CHANGE: use findAll(Pageable) instead
+```
+
+Use the **scope** for the package (`core`, `http`, `orm`, `graphql`, `cli`, `docs`...). Pull request titles are checked against the same rules, and the title becomes the commit message when you squash-merge.
+
+## Building and testing
+
+```bash
+./gradlew build                      # compile, run the processor, run the tests
+tools/test-infra.sh up all           # start PostgreSQL, MySQL, MongoDB, Redis, brokers, Loki, Prometheus, Tempo, Grafana in Docker
+./gradlew build --rerun-tasks        # tests that need those servers skip themselves when they are not running
+tools/test-infra.sh down
+```
+
+JDK 21 is required (`JAVA_HOME`). The docs site is in `website/` (`pnpm install && pnpm dev`). Pages are generated from `tools/pages/*.py`: edit those, then run `bash tools/gen-pages.sh`.
+
+## Releasing
+
+There is nothing to do by hand: merge to `main` with the right commit messages. The `release` workflow publishes every package and the BOM to GitHub Packages, builds the `kest` CLI, updates `CHANGELOG.md`, tags `vX.Y.Z` and creates the GitHub release with the CLI attached.

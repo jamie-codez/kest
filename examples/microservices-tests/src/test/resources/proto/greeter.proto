@@ -1,0 +1,21 @@
+syntax = "proto3";
+package demo;
+
+service Greeter {
+  // Greets someone by name.
+  rpc SayHello (HelloRequest) returns (HelloReply);
+  rpc Count (CountRequest) returns (stream Num);
+  rpc Sum (stream Num) returns (Num);
+  rpc Chat (stream ChatMsg) returns (stream ChatMsg);
+  rpc Secret (HelloRequest) returns (HelloReply);
+  rpc Missing (HelloRequest) returns (HelloReply);
+}
+
+enum Level { LOW = 0; HIGH = 1; }
+
+// Who to greet.
+message HelloRequest { string name = 1; int32 times = 2; repeated string tags = 3; Level level = 4; }
+message HelloReply   { string message = 1; int64 total = 2; bytes blob = 3; Level level = 4; }
+message CountRequest { int32 upTo = 1; }
+message Num          { int32 value = 1; }
+message ChatMsg      { string from = 1; string text = 2; }

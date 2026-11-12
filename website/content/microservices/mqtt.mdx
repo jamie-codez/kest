@@ -1,0 +1,29 @@
+---
+title: "MQTT"
+description: "Use MQTT, the lightweight protocol of devices."
+---
+{/* gen-pages */}
+
+**MQTT** is a very light publish/subscribe protocol designed for **devices** (sensors, vehicles, phones) and unreliable or low-bandwidth networks. Brokers include Mosquitto and EMQX.
+
+```kotlin
+app.microservice(MqttServer("tcp://broker:1883", user = "svc", password = System.getenv("MQTT_PASSWORD")))
+val client = ClientProxy(MqttClientTransport("tcp://broker:1883")) { app.get(Codec::class) }
+```
+
+- Requests use a **reply topic**.
+- The connection reconnects automatically and **subscriptions are made again on every reconnect** (the session is clean, so the broker forgets them).
+- Messages are handled **at least once** at the quality levels used; make handlers idempotent.
+- Use authentication (`user`, `password`) and TLS (`ssl://`) on any broker reachable from outside.
+
+## When to choose it
+
+IoT, devices, mobile, links with poor connectivity. For service-to-service traffic inside a data centre, NATS, RabbitMQ or Kafka are usually better.
+
+Your handlers are the same on every transport: see [Overview](/docs/messaging/microservices). Compare all of them in [Transports compared](/docs/messaging/transports).
+
+
+## Read more
+
+- [Overview](/docs/messaging/microservices)
+- [Transports compared](/docs/messaging/transports)
