@@ -336,7 +336,7 @@ private class EntityModel(val decl: KSClassDeclaration, val table: String, val c
                     membersOf(d).any { it.name == prop }.also { if (!it) { fail("@Entity ${decl.fqn}: relation '${m.name}' uses $what '$prop', which is not a stored property of ${d.fqn}"); ok = false } }
                 if (shape == Shape.JAVA_RECORD) { fail("@Entity ${decl.fqn}: relations are not supported on Java records (a record cannot be copied with a loaded relation). Use a Java class with setters or a Kotlin data class"); ok = false; continue }
                 if (shape == Shape.KOTLIN && !m.hasDefault) { fail("@Entity ${decl.fqn}: relation property '${m.name}' needs a default value (emptyList() or null): it is not stored, so rows are read without it"); ok = false }
-                val isLazy = m.type.isLazyType()
+                val isLazy = m.lazyWritten || m.type.isLazyType() || (decl.isJava && JavaSource.declaresLazy(decl, m.name))
                 val innerType = if (isLazy) m.type.arguments.firstOrNull()?.type?.resolve() ?: m.type else m.type
                 val typeName = innerType.declaration.qualifiedName?.asString()
                 val cap = m.name.replaceFirstChar { it.uppercase() }

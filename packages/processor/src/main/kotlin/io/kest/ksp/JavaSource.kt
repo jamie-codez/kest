@@ -27,6 +27,19 @@ object JavaSource {
         return out
     }
 
+    /**
+     * Whether the Java field [field] of [decl] is declared as `kotlin.Lazy<...>`, read from the source text. KSP's resolved type for a Java field is what normally
+     * answers this, but resolution of a Kotlin type named in Java source has been seen to come back wrong on a busy build machine, and a wrong answer here
+     * generates code that does not compile: the written type is the one thing that cannot change from run to run.
+     */
+    fun declaresLazy(decl: KSClassDeclaration, field: String): Boolean {
+        val path = decl.containingFile?.filePath ?: return false
+        val text = runCatching { File(path).readText() }.getOrNull() ?: return false
+        val importsLazy = Regex("(?m)^\\s*import\\s+kotlin\\.Lazy\\s*;").containsMatchIn(text)
+        val type = if (importsLazy) "(?:kotlin\\.)?Lazy" else "kotlin\\.Lazy"
+        return Regex("\\b$type\\s*<[^;={}]*>\\s+${Regex.escape(field)}\\s*[;=,]").containsMatchIn(text)
+    }
+
     /** Whether a record's header uses any annotation from [packagePrefix]. */
     fun usesPackage(decl: KSClassDeclaration, packagePrefix: String) =
         recordAnnotations(decl).values.any { list -> list.any { it.fqn?.startsWith(packagePrefix) == true } }

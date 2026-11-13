@@ -28,6 +28,8 @@ class Member(
     val nullable: Boolean,
     val hasDefault: Boolean,
     val annotations: List<Ann>,
+    /** The type is written `Lazy<...>` (or `kotlin.Lazy<...>`) in the source. Read from the syntax, not from the resolved type, which can come back wrong. */
+    val lazyWritten: Boolean = false,
 ) {
     fun annotation(fqn: String): Ann? = annotations.firstOrNull { it.fqn == fqn }
 }
@@ -36,6 +38,10 @@ class Member(
  * The members of a class in declaration order: primary-constructor properties for Kotlin, instance fields for Java
  * (a record's fields are its components, in order). Java reference types count as nullable.
  */
+private fun com.google.devtools.ksp.symbol.KSTypeReference.writtenLazy(): Boolean = runCatching {
+    (element as? com.google.devtools.ksp.symbol.KSClassifierReference)?.referencedName()?.let { it == "Lazy" || it == "kotlin.Lazy" } == true
+}.getOrDefault(false)
+
 fun membersOf(decl: KSClassDeclaration): List<Member> {
     val props = decl.getDeclaredProperties().toList()
     if (!decl.isJava) {
@@ -43,7 +49,7 @@ fun membersOf(decl: KSClassDeclaration): List<Member> {
         return decl.primaryConstructor?.parameters?.map { p ->
             val n = p.name!!.asString()
             val t = p.type.resolve()
-            Member(n, t, t.isMarkedNullable, p.hasDefault, (p.annotations + (byName[n]?.annotations ?: emptySequence())).map { it.ann() }.toList())
+            Member(n, t, t.isMarkedNullable, p.hasDefault, (p.annotations + (byName[n]?.annotations ?: emptySequence())).map { it.ann() }.toList(), p.type.writtenLazy())
         } ?: emptyList()
     }
     val canonical = decl.getConstructors().maxByOrNull { it.parameters.size }
@@ -61,7 +67,7 @@ fun membersOf(decl: KSClassDeclaration): List<Member> {
     return props.filter { Modifier.JAVA_STATIC !in it.modifiers }.map { f ->
         val n = f.simpleName.asString()
         val t = f.type.resolve()
-        Member(n, t, t.isMarkedNullable || t.nullability == Nullability.PLATFORM, false, (f.annotations + (ctorParams[n]?.annotations ?: emptySequence())).map { it.ann() }.toList())
+        Member(n, t, t.isMarkedNullable || t.nullability == Nullability.PLATFORM, false, (f.annotations + (ctorParams[n]?.annotations ?: emptySequence())).map { it.ann() }.toList(), f.type.writtenLazy())
     }
 }
 
