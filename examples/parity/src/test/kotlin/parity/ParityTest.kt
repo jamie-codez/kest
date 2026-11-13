@@ -123,16 +123,21 @@ class ParityTest {
     // ---------------- schedule ----------------
     @Test fun `@Interval, @Timeout and @Cron methods run and the registry manages jobs`() {
         val c = module.get<Counters>()
-        val cronBefore = c.cron.get()          // count only this test's window: the module has been running since the first test
-        Thread.sleep(2300)
+        val cronBefore = c.cron.get(); val started = System.currentTimeMillis()
+        // wait for the schedule instead of guessing a delay: a loaded machine runs it late, never early
+        val deadline = started + 20_000
+        while ((c.interval.get() < 5 || c.timeout.get() < 1 || c.cron.get() - cronBefore < 1) && System.currentTimeMillis() < deadline) Thread.sleep(50)
+        val elapsedSeconds = (System.currentTimeMillis() - started) / 1000
         assertTrue(c.interval.get() >= 5, "interval ran ${c.interval.get()} times")
         assertEquals(1, c.timeout.get(), "timeout runs once")
-        assertTrue(c.cron.get() - cronBefore in 1..12, "per-second cron ran ${c.cron.get() - cronBefore} times")
+        assertTrue(c.cron.get() - cronBefore in 1..(elapsedSeconds + 3), "per-second cron ran ${c.cron.get() - cronBefore} times in $elapsedSeconds s")
         val reg = module.get<SchedulerRegistry>()
         assertTrue(reg.jobNames("cron").any { it.endsWith("everySecond") })
         val n = java.util.concurrent.atomic.AtomicInteger()
-        reg.addInterval("dyn", 20) { n.incrementAndGet() }; Thread.sleep(150); assertTrue(reg.delete("dyn")); val after = n.get(); Thread.sleep(80)
-        assertTrue(after >= 3 && n.get() == after, "a deleted job stops")
+        reg.addInterval("dyn", 20) { n.incrementAndGet() }
+        val until = System.currentTimeMillis() + 10_000; while (n.get() < 3 && System.currentTimeMillis() < until) Thread.sleep(10)
+        assertTrue(reg.delete("dyn")); Thread.sleep(60); val after = n.get(); Thread.sleep(150)
+        assertTrue(after >= 3 && n.get() == after, "a deleted job stops (ran $after times, then ${n.get()})")
     }
 
     @Test fun `cron expressions compute the next fire time`() {
