@@ -28,3 +28,7 @@ node_modules/
 *.p12
 *.jks
 uploads/
+
+# python bytecode (the docs generator scripts)
+__pycache__/
+*.pyc
