@@ -83,6 +83,12 @@ fun generateDescriptor(m: ModuleInfo, graph: ModuleGraph): String {
         appendLine("    controllers = ${listOfExpressions(m.controllers.map(::provider), "    ")},")
         appendLine("    exports = ${listOfExpressions(m.exports.filter { graph.modules[it.fqn] == null }.map(::cls), "    ")},")
         appendLine("    global = ${m.global},")
-        appendLine(")")
+        if (m.forwardImports.isEmpty()) appendLine(")")
+        else {
+            appendLine(") {")
+            appendLine("    // read lazily: this module and the ones it imports forward refer to each other")
+            appendLine("    override val forwardImports: List<ModuleDescriptor> get() = ${listOfExpressions(m.forwardImports.map(::descriptorRef), "    ")}")
+            appendLine("}")
+        }
     }
 }

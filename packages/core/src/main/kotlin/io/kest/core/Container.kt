@@ -134,7 +134,10 @@ abstract class ModuleDescriptor(
     val controllers: List<ProviderDef> = emptyList(),
     val exports: List<KClass<*>> = emptyList(),
     val global: Boolean = false,
-)
+) {
+    /** Imports that may be circular, read lazily so two generated descriptors can refer to each other (see `@Module(forwardImports)`). */
+    open val forwardImports: List<ModuleDescriptor> get() = emptyList()
+}
 
 open class KestException(message: String) : RuntimeException(message)
 class ProviderNotFoundException(type: KClass<*>) :
@@ -176,7 +179,7 @@ class Container internal constructor(
 
     init {
         val seen = LinkedHashSet<ModuleDescriptor>()
-        fun visit(m: ModuleDescriptor) { if (seen.add(m)) m.imports.forEach(::visit) }
+        fun visit(m: ModuleDescriptor) { if (seen.add(m)) { m.imports.forEach(::visit); m.forwardImports.forEach(::visit) } }
         visit(root)
         modules = seen.toList()
 
@@ -317,7 +320,7 @@ class Container internal constructor(
     @Synchronized
     fun load(vararg roots: ModuleDescriptor): List<ModuleDescriptor> {
         val known = modules.toHashSet(); val fresh = LinkedHashSet<ModuleDescriptor>()
-        fun visit(m: ModuleDescriptor) { if (m !in known && fresh.add(m)) m.imports.forEach(::visit) }
+        fun visit(m: ModuleDescriptor) { if (m !in known && fresh.add(m)) { m.imports.forEach(::visit); m.forwardImports.forEach(::visit) } }
         roots.forEach(::visit)
         if (fresh.isEmpty()) return emptyList()
         val newDefs = fresh.flatMap { it.providers + it.controllers }

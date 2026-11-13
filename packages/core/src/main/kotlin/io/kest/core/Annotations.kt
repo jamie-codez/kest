@@ -21,6 +21,11 @@ annotation class Module(
     val exports: Array<KClass<*>> = [],
     /** If true, this module's exports are visible everywhere without importing it. */
     val global: Boolean = false,
+    /**
+     * Imports that may form a cycle (NestJS `forwardRef(() => OtherModule)` in `imports`): `A` imports `B` normally and `B` lists `A` here.
+     * They behave like `imports` (their exports are visible), but are not counted when the build checks for circular module imports.
+     */
+    val forwardImports: Array<KClass<*>> = [],
 )
 
 /** Marks a class the container may construct. Constructor parameters are injected. Can also mark your own annotation, which then makes any class it is put on injectable (a stereotype, like `@Resolver`). */

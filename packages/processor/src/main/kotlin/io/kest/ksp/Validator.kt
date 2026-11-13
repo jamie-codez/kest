@@ -27,7 +27,7 @@ class ModuleGraph(val modules: Map<String, ModuleInfo>) {
     fun visibleTo(m: ModuleInfo): Set<String> {
         val v = LinkedHashSet<String>()
         v += ownKeys(m)
-        m.imports.forEach { i -> modules[i.fqn]?.let { v += exportedKeys(it) } }
+        (m.imports + m.forwardImports).forEach { i -> modules[i.fqn]?.let { v += exportedKeys(it) } }
         v += globalKeys()
         return v
     }
@@ -42,7 +42,7 @@ class ModuleGraph(val modules: Map<String, ModuleInfo>) {
                 val info = loadModule(decl) { report(it, decl) }
                 if (info == null) { report("'${decl.fqn}' is imported as a module but is not annotated with @Module", null); continue }
                 loaded[info.fqn] = info
-                queue += info.imports
+                queue += info.imports; queue += info.forwardImports
             }
             return ModuleGraph(loaded)
         }
@@ -83,7 +83,7 @@ fun validate(graph: ModuleGraph, sourceModules: Set<String>, report: (String, KS
     // 3) exports must be something the module owns or an imported module (re-export)
     for (m in graph.modules.values) {
         val own = graph.ownKeys(m)
-        val imported = m.imports.map { it.fqn }.toSet()
+        val imported = (m.imports + m.forwardImports).map { it.fqn }.toSet()
         for (e in m.exports) {
             if (e.fqn !in own && e.fqn !in imported) {
                 fail("${m.decl.simpleName.asString()} exports ${e.simpleName.asString()}, but does not provide it and does not import it as a module.", m.decl)
@@ -110,7 +110,7 @@ fun validate(graph: ModuleGraph, sourceModules: Set<String>, report: (String, KS
             1 -> { fail("Circular constructor dependency: ${(path + p.decl.simpleName.asString()).joinToString(" -> ")}. Break it with `by inject()` on one side.", p.decl); return }
         }
         vstate[p.fqn] = 1
-        p.deps.filter { !it.lazy }.forEach { d -> byKey[d.type.fqn]?.let { walk(it, path + p.decl.simpleName.asString()) } }
+        p.deps.filter { !it.lazy && !it.forward }.forEach { d -> byKey[d.type.fqn]?.let { walk(it, path + p.decl.simpleName.asString()) } }
         vstate[p.fqn] = 2
     }
     byKey.values.distinct().forEach { walk(it, emptyList()) }
@@ -148,7 +148,7 @@ private fun missingDependencyMessage(graph: ModuleGraph, m: ModuleInfo, p: Provi
     }
     val hints = providers.joinToString("\n") { owner ->
         val oName = owner.decl.simpleName.asString()
-        val imported = m.imports.any { it.fqn == owner.fqn }
+        val imported = (m.imports + m.forwardImports).any { it.fqn == owner.fqn }
         when {
             imported -> "  Provided by $oName, which $mName imports, but $oName does not export it.\n  Fix: add ${d.type.simpleName.asString()} to $oName's `exports`."
             else -> "  Provided by $oName, which $mName does not import.\n  Fix: add $oName to $mName's `imports` (and make sure it exports ${d.type.simpleName.asString()})."

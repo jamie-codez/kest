@@ -26,6 +26,8 @@ class Dep(
     val typeText: String = "",   // the parameter type as source, for the cast on a token lookup
     /** A Kotlin expression that builds the value (`@InjectRepository`), instead of asking the container for a provider. */
     val expr: String? = null,
+    /** A `ForwardRef<T>` parameter: T is checked for visibility but resolved on first use, so it is left out of the cycle check. */
+    val forward: Boolean = false,
 ) {
     /** May be absent from the container without it being a compile error. */
     val optional: Boolean get() = hasDefault || nullable
@@ -65,6 +67,7 @@ class ModuleInfo(
     val controllers: List<ProviderInfo>,
     val exports: List<KSClassDeclaration>,
     val global: Boolean,
+    val forwardImports: List<KSClassDeclaration> = emptyList(),
 ) {
     val fqn: String get() = decl.fqn
     val allProviders: List<ProviderInfo> get() = providers + controllers
@@ -101,6 +104,17 @@ fun kstr(s: String): String = "\"" + s.replace("\\", "\\\\").replace("\"", "\\\"
  * handlers such as `fun f() = mapOf("a" to 1, "b" to "x")` (the value type is an intersection). Generated code then declares no result type, and the value is encoded by what it is at run time.
  */
 fun KSType.isDenotable(): Boolean = !isError && declaration.qualifiedName != null && arguments.all { a -> a.type?.resolve()?.isDenotable() ?: true }
+
+/**
+ * True for `kotlin.Lazy<T>`. KSP sometimes hands back a Java or not-yet-resolved type whose declaration has no qualified name, so the
+ * written name is checked too: a relation declared `Lazy<List<X>>` must never be treated as a plain list.
+ */
+fun KSType.isLazyType(): Boolean {
+    val q = declaration.qualifiedName?.asString()
+    if (q == "kotlin.Lazy") return true
+    if (q != null && q != "kotlin.Lazy" && !isError) return false
+    return declaration.simpleName.asString() == "Lazy" || toString().let { it.startsWith("Lazy<") || it.contains("Lazy<") && isError }
+}
 
 fun KSType.render(): String {
     val d = declaration
@@ -218,7 +232,12 @@ fun buildProvider(decl: KSClassDeclaration, report: (String) -> Unit): ProviderI
             }
             return@forEach
         }
-        if (target == null) {
+        if (target?.fqn == "io.kest.core.ForwardRef") {
+            val inner = t.arguments.firstOrNull()?.type?.resolve()?.declaration as? KSClassDeclaration
+            if (inner == null) report("${decl.fqn}: '${p.name?.asString()}' is a ForwardRef of a type Kest cannot inject")
+            else deps += Dep(p.name!!.asString(), inner, hasDefault = false, nullable = false, lazy = false, forward = true,
+                expr = "io.kest.core.ForwardRef { r.get(${inner.fqn}::class) }")
+        } else if (target == null) {
             report("${decl.fqn}: constructor parameter '${p.name?.asString()}' has a type Kest cannot inject")
         } else {
             deps += Dep(p.name!!.asString(), target, hasDefault = p.hasDefault, nullable = t.isMarkedNullable, lazy = false,
@@ -259,5 +278,6 @@ fun loadModule(decl: KSClassDeclaration, report: (String) -> Unit): ModuleInfo? 
         controllers = providersOf("controllers"),
         exports = a.classList("exports"),
         global = a.bool("global"),
+        forwardImports = a.classList("forwardImports"),
     )
 }
