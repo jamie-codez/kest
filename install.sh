@@ -33,12 +33,15 @@ say "Looking up the Kest release ($VERSION) in $REPO ..."
 auth=()
 [ -n "${GITHUB_TOKEN:-}" ] && auth=(-H "Authorization: Bearer $GITHUB_TOKEN")
 json="$(curl -fsSL "${auth[@]}" -H "Accept: application/vnd.github+json" "$url")" || fail "could not read $url (does the release exist, and is the repository public?)"
-asset="$(printf '%s' "$json" | grep -o '"browser_download_url": *"[^"]*kest-[^"]*\.zip"' | head -1 | sed 's/.*"\(https[^"]*\)"/\1/')"
-[ -n "$asset" ] || fail "no kest-*.zip asset found in that release"
+# The release's assets are fetched through the API URL, which works for public repositories and (with a token) private ones.
+asset="$(printf '%s\n' "$json" | awk '
+  /"url": *"https:\/\/api.github.com\/repos\/[^"]*\/releases\/assets\/[0-9]+"/ { u=$0; sub(/.*"url": *"/,"",u); sub(/".*/,"",u) }
+  /"name": *"kest-[^"]*\.zip"/ && !/SNAPSHOT/ { print u; exit }')"
+[ -n "$asset" ] || fail "no kest-<version>.zip asset found in that release"
 
 tmp="$(mktemp -d)"; trap 'rm -rf "$tmp"' EXIT
 say "Downloading $asset"
-curl -fsSL "${auth[@]}" -L "$asset" -o "$tmp/kest.zip"
+curl -fsSL "${auth[@]}" -H "Accept: application/octet-stream" -L "$asset" -o "$tmp/kest.zip"
 unzip -q "$tmp/kest.zip" -d "$tmp"
 src="$(find "$tmp" -maxdepth 1 -type d -name 'kest-*' | head -1)"
 [ -n "$src" ] || fail "unexpected archive layout"
