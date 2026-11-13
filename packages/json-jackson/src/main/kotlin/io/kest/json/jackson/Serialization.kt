@@ -40,7 +40,7 @@ fun interface ValueTransformer { fun transform(value: Any?): Any? }
 
 /** On a handler or controller: the groups whose `@Expose(groups = ...)` properties to include (class-transformer `@SerializeOptions({ groups })`). */
 @Metadata
-@Target(AnnotationTarget.FUNCTION, AnnotationTarget.CLASS) @Retention(AnnotationRetention.BINARY)
+@Target(AnnotationTarget.FUNCTION, AnnotationTarget.CLASS) @Retention(AnnotationRetention.RUNTIME)
 annotation class SerializeGroups(vararg val value: KClass<*>)
 
 /** The view of a response with no groups asked for: group-restricted properties stay hidden. */

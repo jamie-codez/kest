@@ -124,7 +124,7 @@ class TracingClientInterceptor(private val tracing: Tracing) : ClientInterceptor
 
 /** A span around the method, named [value] (default `Class.method`). Needs an `open` class and method; the method sees the span as the current one, so spans it opens nest under it. */
 @MethodAspect(TracedAspect::class)
-@Target(AnnotationTarget.FUNCTION, AnnotationTarget.CLASS) @Retention(AnnotationRetention.BINARY)
+@Target(AnnotationTarget.FUNCTION, AnnotationTarget.CLASS) @Retention(AnnotationRetention.RUNTIME)
 annotation class Traced(val value: String = "")
 
 class TracedAspect(private val tracing: Tracing) : AspectWrapper {

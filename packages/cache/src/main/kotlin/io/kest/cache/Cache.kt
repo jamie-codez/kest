@@ -106,17 +106,17 @@ class CacheService(private val store: CacheStore, private val defaultTtl: Durati
 
 /** `@CacheTtl(30)` sets the lifetime (seconds) of a cached response. */
 @Metadata
-@Target(AnnotationTarget.CLASS, AnnotationTarget.FUNCTION) @Retention(AnnotationRetention.BINARY)
+@Target(AnnotationTarget.CLASS, AnnotationTarget.FUNCTION) @Retention(AnnotationRetention.RUNTIME)
 annotation class CacheTtl(val seconds: Long)
 
 /** `@CacheKey("all-users")` replaces the default key (method + URL). */
 @Metadata
-@Target(AnnotationTarget.CLASS, AnnotationTarget.FUNCTION) @Retention(AnnotationRetention.BINARY)
+@Target(AnnotationTarget.CLASS, AnnotationTarget.FUNCTION) @Retention(AnnotationRetention.RUNTIME)
 annotation class CacheKey(val value: String)
 
 /** `@NoCache` exempts a handler when the interceptor is registered globally. */
 @Metadata
-@Target(AnnotationTarget.CLASS, AnnotationTarget.FUNCTION) @Retention(AnnotationRetention.BINARY)
+@Target(AnnotationTarget.CLASS, AnnotationTarget.FUNCTION) @Retention(AnnotationRetention.RUNTIME)
 annotation class NoCache
 
 /**
@@ -173,17 +173,17 @@ class CacheModule {
  * A call that hits skips the method entirely; several threads missing at the same moment may each compute the value once.
  */
 @io.kest.core.MethodAspect(CacheableAspect::class)
-@Target(AnnotationTarget.FUNCTION, AnnotationTarget.CLASS) @Retention(AnnotationRetention.BINARY)
+@Target(AnnotationTarget.FUNCTION, AnnotationTarget.CLASS) @Retention(AnnotationRetention.RUNTIME)
 annotation class Cacheable(val key: String = "", val ttlSeconds: Long = -1)
 
 /** Always runs the method and stores its result under [key], so the next `@Cacheable` read of that key sees it. */
 @io.kest.core.MethodAspect(CacheableAspect::class)
-@Target(AnnotationTarget.FUNCTION) @Retention(AnnotationRetention.BINARY)
+@Target(AnnotationTarget.FUNCTION) @Retention(AnnotationRetention.RUNTIME)
 annotation class CachePut(val key: String = "", val ttlSeconds: Long = -1)
 
 /** Removes [key] after the method succeeds; `allEntries = true` clears the whole cache instead. */
 @io.kest.core.MethodAspect(CacheableAspect::class)
-@Target(AnnotationTarget.FUNCTION) @Retention(AnnotationRetention.BINARY)
+@Target(AnnotationTarget.FUNCTION) @Retention(AnnotationRetention.RUNTIME)
 annotation class CacheEvict(val key: String = "", val allEntries: Boolean = false)
 
 class CacheableAspect(private val cache: CacheService) : io.kest.core.AspectWrapper {

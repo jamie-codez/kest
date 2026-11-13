@@ -33,7 +33,7 @@ enum class CircuitState { CLOSED, OPEN, HALF_OPEN }
  * Only [on] exceptions count (all by default); [ignore] exceptions (a 404, a validation error) never do. The state is per [name] (the method when empty).
  */
 @MethodAspect(CircuitBreakerAspect::class)
-@Target(AnnotationTarget.FUNCTION, AnnotationTarget.CLASS) @Retention(AnnotationRetention.BINARY)
+@Target(AnnotationTarget.FUNCTION, AnnotationTarget.CLASS) @Retention(AnnotationRetention.RUNTIME)
 annotation class CircuitBreaker(
     val name: String = "", val failureThreshold: Int = 5, val openMillis: Long = 30_000, val halfOpenCalls: Int = 1,
     val on: Array<KClass<out Throwable>> = [], val ignore: Array<KClass<out Throwable>> = [],
@@ -105,7 +105,7 @@ class CircuitBreakerAspect : AspectWrapper {
 
 /** At most [maxConcurrent] calls run at once; others wait up to [maxWaitMillis] (0 = do not wait) and then fail with [BulkheadFullException]. Keeps one slow dependency from using every thread. */
 @MethodAspect(BulkheadAspect::class)
-@Target(AnnotationTarget.FUNCTION, AnnotationTarget.CLASS) @Retention(AnnotationRetention.BINARY)
+@Target(AnnotationTarget.FUNCTION, AnnotationTarget.CLASS) @Retention(AnnotationRetention.RUNTIME)
 annotation class Bulkhead(val name: String = "", val maxConcurrent: Int = 10, val maxWaitMillis: Long = 0)
 
 class BulkheadAspect : AspectWrapper {
@@ -126,7 +126,7 @@ class BulkheadAspect : AspectWrapper {
 
 /** Fails with [OperationTimeoutException] if the method takes longer than [millis]. The method keeps running on its own (virtual) thread and is interrupted. */
 @MethodAspect(TimeLimitAspect::class)
-@Target(AnnotationTarget.FUNCTION, AnnotationTarget.CLASS) @Retention(AnnotationRetention.BINARY)
+@Target(AnnotationTarget.FUNCTION, AnnotationTarget.CLASS) @Retention(AnnotationRetention.RUNTIME)
 annotation class TimeLimit(val millis: Long)
 
 class TimeLimitAspect : AspectWrapper {
@@ -146,7 +146,7 @@ class TimeLimitAspect : AspectWrapper {
 
 /** When the method throws (an [on] exception, all by default), call the method named [method] on the same object with the same arguments, plus the exception as an optional last argument. */
 @MethodAspect(FallbackAspect::class)
-@Target(AnnotationTarget.FUNCTION, AnnotationTarget.CLASS) @Retention(AnnotationRetention.BINARY)
+@Target(AnnotationTarget.FUNCTION, AnnotationTarget.CLASS) @Retention(AnnotationRetention.RUNTIME)
 annotation class Fallback(val method: String, val on: Array<KClass<out Throwable>> = [])
 
 class FallbackAspect : AspectWrapper {
@@ -171,7 +171,7 @@ class FallbackAspect : AspectWrapper {
  * Exceptions in [stopOn] are never retried.
  */
 @MethodAspect(RetryWithAspect::class)
-@Target(AnnotationTarget.FUNCTION, AnnotationTarget.CLASS) @Retention(AnnotationRetention.BINARY)
+@Target(AnnotationTarget.FUNCTION, AnnotationTarget.CLASS) @Retention(AnnotationRetention.RUNTIME)
 annotation class RetryWith(
     val attempts: Int = 3, val delayMillis: Long = 100, val multiplier: Double = 2.0, val maxDelayMillis: Long = 10_000, val jitter: Double = 0.2,
     val on: Array<KClass<out Throwable>> = [], val stopOn: Array<KClass<out Throwable>> = [],

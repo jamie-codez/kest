@@ -13,7 +13,7 @@ import kotlin.concurrent.withLock
 
 /** Makes a provider the worker for queue [value]: `@Processor("emails")`. [concurrency] jobs run at once on this instance (each on its own virtual thread); several instances add up. */
 @Discoverable
-@Target(AnnotationTarget.CLASS) @Retention(AnnotationRetention.BINARY)
+@Target(AnnotationTarget.CLASS) @Retention(AnnotationRetention.RUNTIME)
 annotation class Processor(
     val value: String, val concurrency: Int = 1,
     /** At most this many jobs start per [limitPerMillis], across every worker of this queue, on every instance when the store is shared (BullMQ `limiter`). 0 = no limit. */
@@ -22,7 +22,7 @@ annotation class Processor(
 
 /** Runs for jobs named [value] (`"*"` = any name not claimed by another method). The first parameter is the job data; a `Job` parameter gets the job itself. */
 @Discoverable
-@Target(AnnotationTarget.FUNCTION) @Retention(AnnotationRetention.BINARY)
+@Target(AnnotationTarget.FUNCTION) @Retention(AnnotationRetention.RUNTIME)
 annotation class Process(val value: String = "*")
 
 class JobOptions @JvmOverloads constructor(

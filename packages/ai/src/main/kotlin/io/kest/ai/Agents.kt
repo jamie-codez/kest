@@ -14,7 +14,7 @@ import kotlin.reflect.KType
  * The same method can also be an `@McpTool` to serve it to outside assistants. A tool that throws is reported to the model as an error, so it can correct itself.
  */
 @Discoverable
-@Target(AnnotationTarget.FUNCTION) @Retention(AnnotationRetention.BINARY)
+@Target(AnnotationTarget.FUNCTION) @Retention(AnnotationRetention.RUNTIME)
 annotation class AiTool(val name: String = "", val description: String)
 
 /** The tools the model may call: `@AiTool` methods found in the container, plus any you add by hand with [add]. */

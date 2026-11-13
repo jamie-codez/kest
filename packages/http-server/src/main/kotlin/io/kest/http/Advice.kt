@@ -21,17 +21,17 @@ import kotlin.reflect.KClass
  */
 @Injectable
 @Discoverable
-@Target(AnnotationTarget.CLASS) @Retention(AnnotationRetention.BINARY)
+@Target(AnnotationTarget.CLASS) @Retention(AnnotationRetention.RUNTIME)
 annotation class ControllerAdvice
 
 /** Marks a method of a [ControllerAdvice] as handling exceptions of the listed types (default: the type of its first parameter). */
 @Discoverable
-@Target(AnnotationTarget.FUNCTION) @Retention(AnnotationRetention.BINARY)
+@Target(AnnotationTarget.FUNCTION) @Retention(AnnotationRetention.RUNTIME)
 annotation class ExceptionHandler(vararg val value: KClass<out Throwable> = [])
 
 /** Status code of the response an [ExceptionHandler] returns a body for. Without it: the exception's own status if it is an [HttpException], else 500. */
 @Discoverable
-@Target(AnnotationTarget.FUNCTION) @Retention(AnnotationRetention.BINARY)
+@Target(AnnotationTarget.FUNCTION) @Retention(AnnotationRetention.RUNTIME)
 annotation class ResponseStatus(val value: Int)
 
 /** The advice as one filter, installed by the server when any `@ExceptionHandler` exists. */

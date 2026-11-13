@@ -259,26 +259,30 @@ A complete, tested Java application (database, validation, guards) is `examples/
 | `'X' is listed in 'controllers' but is not annotated...` | a class is in a module list but has no Kest annotation |
 | KSP or Kotlin errors straight away | `JAVA_HOME` is not JDK 21 |
 
-Maven is not supported yet (planned): the processor runs as a KSP plugin, which only Gradle can host.
+Maven is not supported yet (planned, next). Scala, Groovy and Clojure work now: see [JVM languages](/docs/getting-started/jvm-languages).
 ''' + more(("Install the CLI", "cli/install"), ("Using Kest from Java", "guides/java"), ("JVM languages", "getting-started/jvm-languages")))
 
-page("getting-started/jvm-languages", "JVM languages", "Which languages you can write a Kest application in, today.", '''
-Kest wires your application **at build time**: a processor reads your annotated classes while the compiler runs and generates the connecting code. That design decides which languages work, because the processor is a **KSP** plugin and KSP understands exactly two source languages.
+page("getting-started/jvm-languages", "JVM languages", "Which languages you can write a Kest application in, and how each one is wired.", '''
+Kest wires a Kotlin or Java application **at build time**: a KSP processor reads your annotated classes while the compiler runs and generates the connecting code. KSP only understands Kotlin and Java, so for **Scala, Groovy and Clojure** Kest has a second path that does the same job **at start-up** by reading the annotations through reflection (the `reflect` package) or, for Clojure, a small data-and-functions API.
 
-| Language | Status | How |
-|---|---|---|
-| **Kotlin** | supported, the primary language | [Start with Gradle](/docs/getting-started/gradle), or `kest new` |
-| **Java** | supported and tested (`examples/java-api`, with a real PostgreSQL) | Gradle with the Kotlin plugin hosting KSP: [Start with Gradle](/docs/getting-started/gradle#java), [Using Kest from Java](/docs/guides/java) |
-| **Scala, Groovy, Clojure, others** | **not supported yet** (planned) | see below |
-| Maven build for Kotlin or Java | **not supported yet** (planned) | KSP only runs under Gradle |
+| Language | Status | How it is wired | Build tool |
+|---|---|---|---|
+| **Kotlin** | supported, the primary language | build time (KSP) | Gradle |
+| **Java** | supported and tested (`examples/java-api`, with a real PostgreSQL) | build time (KSP, hosted by the Kotlin Gradle plugin) | Gradle |
+| **Scala** | supported, tested over real HTTP (`examples/scala-api`) | start-up, by `reflect` | Gradle (`scala` plugin) |
+| **Groovy** | supported, tested over real HTTP (`examples/groovy-api`) | start-up, by `reflect` | Gradle (`groovy` plugin) |
+| **Clojure** | supported, tested over real HTTP (`packages/clojure`) | start-up, from `kest.core` data | Gradle |
+| Maven build | **not supported yet** (planned, next) | | |
 
-## Why other languages do not work (yet)
+How to set each one up, with working code: [Scala, Groovy and Clojure](/docs/guides/other-jvm-languages).
 
-A Scala, Groovy or Clojure class with `@Controller` is invisible to KSP, so no routes or wiring would be generated, and the build-time checks would not run. The libraries themselves (`core`, `http-server`, `orm`...) are ordinary JVM jars and can be *called* from any JVM language, but the compile-time wiring is what makes them a framework.
+## What the start-up path gives up
 
-If you want to use another JVM language for part of a system, the approach that fits today is **mixed projects**: keep the Kest application (modules, controllers, services) in a Kotlin or Java Gradle subproject, and call your Scala, Groovy or Clojure code from it as an ordinary library (or the other way round, call the Kest subproject's classes). This relies on normal JVM interoperability; it is not something the repository tests.
+The build-time path checks your wiring while compiling: a missing provider or a circular dependency is a **build error**. The start-up path finds the same problems, but when the application **starts** (still before it serves a request, and with the same messages). It also has a little more work to do at start-up, which for a typical application is a few milliseconds.
 
-There is also a low-level entry point that takes hand-written module descriptors (`Kest.create(descriptor)`), which is what the generated code uses. Writing descriptors by hand in another language is possible in principle but has not been tried and is not documented as supported.
+Everything else behaves the same: the descriptors it builds are the ones the processor would have generated, so guards, interceptors, pipes, filters, validation, versioning and `forwardRef` all work, and a module written in one style can import a module written in the other.
+
+Not covered on the start-up path today: the ORM and other processor-generated parts (entities, repositories, GraphQL schemas, microservice and WebSocket handlers). Use Kotlin or Java for those, or keep them in a Kotlin subproject that the Scala or Groovy application imports.
 
 ## Choosing between Kotlin and Java
 
@@ -291,6 +295,98 @@ There is also a low-level entry point that takes hand-written module descriptors
 | extra build setup | none | the Kotlin Gradle plugin as a host for KSP |
 
 Both languages can live in the same project, and a library written in one can be used from the other.
+''' + more(("Scala, Groovy and Clojure", "guides/other-jvm-languages"), ("Start with Gradle", "getting-started/gradle"), ("Using Kest from Java", "guides/java")))
 
-**Planned:** support for Scala, Groovy and Clojure, and for Maven builds, is on the roadmap. It comes **after the load test**, which is itself the last item of the current plan. It needs a build-time processor per language (or a language-neutral one) and a Maven plugin, so it is a real piece of work; the table above says what works today.
-''' + more(("Start with Gradle", "getting-started/gradle"), ("Using Kest from Java", "guides/java")))
+page("guides/other-jvm-languages", "Scala, Groovy and Clojure", "Write a Kest application in Scala, Groovy or Clojure: setup, a working example for each, and the differences.", '''
+These three languages are wired when the application **starts**, not at build time. There is no processor to add: depend on the `reflect` package (or `clojure`, which includes it) and write the same annotations you would write in Java.
+
+## Shared setup
+
+```kotlin
+// build.gradle.kts
+dependencies {
+    implementation("io.kest.framework:core")
+    implementation("io.kest.framework:http-server")
+    implementation("io.kest.framework:http-server-jdk")      // or -netty
+    implementation("io.kest.framework:json-jackson")
+    implementation("io.kest.framework:validation")
+    implementation("io.kest.framework:reflect")              // reads the annotations at start-up
+}
+```
+
+Start it with `Kest.run(AppModule.class)`: Kest finds the module's descriptor through the `reflect` package (no generated class exists for it), then you start the HTTP server as in any application.
+
+Two rules are different from Kotlin, because Scala and Groovy do not keep parameter names:
+
+- **Name every route parameter**: `@Param("id")`, `@Query("limit")`, `@Header("x-key")`. Kest tells you which method is missing a name.
+- **A parameter is optional** when it is a `java.util.Optional`, or carries any annotation called `Nullable`.
+
+## Scala
+
+```scala
+case class NewBook(@(NotBlank @field) title: String, @(Min @field)(1) pages: Int)
+
+@Injectable class Library { /* ... */ }
+
+@Controller("/books")
+class BookController(library: Library) {
+  @Get("/{id}") def find(@Param("id") id: Int, @Query("verbose") verbose: java.util.Optional[java.lang.Boolean]): String = s"book $id"
+  @Post("") @HttpCode(201) def add(@Validated(groups = Array[Class[_]]()) @Body book: NewBook): java.util.Map[String, Int] = ...
+}
+
+@Module(imports = Array(classOf[JacksonJsonModule], classOf[ValidationModule]), providers = Array(classOf[Library]), controllers = Array(classOf[BookController]))
+class AppModule
+```
+
+Notes: use the `scala` Gradle plugin and add `com.fasterxml.jackson.module:jackson-module-scala_2.13` so JSON can read case classes (Kest registers Jackson modules found on the classpath). Put validation annotations on the field with `@(NotBlank @field)`. A Scala annotation needs its arguments spelled out: `@Validated(groups = Array[Class[_]]())`. Complete example: `examples/scala-api`.
+
+## Groovy
+
+```groovy
+class NewNote { @NotBlank String text; @Min(1L) int priority }
+
+@Controller("/notes")
+class NoteController {
+    private final Notes notes
+    NoteController(Notes notes) { this.notes = notes }
+    @Get("/{id}") String find(@Param("id") int id, @Query("tag") String tag) { "note $id" }
+    @Post("") @HttpCode(201) Map<String, Integer> add(@Validated @Body NewNote note) { [total: notes.add(note)] }
+}
+
+@Module(imports = [JacksonJsonModule, ValidationModule], providers = [Notes], controllers = [NoteController])
+class AppModule {}
+```
+
+Use the `groovy` Gradle plugin and `org.apache.groovy:groovy`. Groovy properties work as DTO fields. Complete example: `examples/groovy-api`.
+
+## Clojure
+
+Clojure has no convenient annotation syntax, so a module is described as **data and functions** with the `kest.core` namespace (add the `clojure` package):
+
+```clojure
+(ns demo.app (:require [kest.core :as kest]) (:import [io.kest.json.jackson JacksonJsonModule]))
+
+(definterface App)
+(deftype Counter [^java.util.concurrent.atomic.AtomicInteger n])
+(deftype CounterCtl [^Counter counter])
+
+(def module
+  (kest/module App
+    {:imports     [JacksonJsonModule]
+     :providers   [{:type Counter :factory (fn [_] (Counter. (java.util.concurrent.atomic.AtomicInteger.)))}]
+     :controllers [{:type CounterCtl :path "/count" :factory (fn [r] (CounterCtl. (kest/get r Counter)))
+                    :routes [{:method :get  :path "/{name}" :handler (fn [self ctx] {:name (kest/path ctx "name") :tag (kest/query ctx "tag")})}
+                             {:method :post :path ""        :status 201 :handler (fn [self ctx] {:got (get (kest/body-as ctx java.util.Map) "x")})}]}]}))
+
+(kest/run module)    ; then start the server with KestHttp.start
+```
+
+The module's name is any class (`definterface` is enough). Handlers receive the controller instance and the request context, and return data; keyword keys become JSON strings. Helpers: `kest/get`, `kest/path`, `kest/query`, `kest/header`, `kest/body-as`. Complete test: `packages/clojure`.
+
+The same builder is available to Java and Kotlin as `ModuleBuilder`, if you want to assemble a module in code.
+
+## What is tested
+
+Each language has a test that starts the real application, serves it on a port, and checks status codes, bodies and validation over HTTP (Scala 1, Groovy 1, Clojure 1, and a Kotlin test of the reader itself). Guards, interceptors and the rest of the decorators are read by the same code that Kotlin and Java use through the processor's rules, but they are covered by the Kotlin and Java suites rather than repeated per language.
+''' + more(("JVM languages", "getting-started/jvm-languages"), ("Modules", "core/modules")))
+

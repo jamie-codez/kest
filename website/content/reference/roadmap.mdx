@@ -24,10 +24,11 @@ Kest aims to be a framework you can build a production backend on, with the voca
 
 ## Next, in order
 
-1. **Load testing.** Run the framework under load, publish honest numbers, and fix what they show. This is the last item of the current plan.
-2. **Other JVM languages.** Scala, Groovy and Clojure applications. Needs a build-time processor for each language.
-3. **Maven builds.** A Maven plugin so Kotlin and Java projects can build without Gradle.
-4. **Maven Central.** Today packages are on GitHub Packages, which needs a token to read. Central needs a verified group id and signed artifacts.
+1. **Maven builds.** Build Kotlin and Java projects without Gradle (Scala, Groovy and Clojure already need no processor).
+2. **Load testing.** Run the framework under load, publish honest numbers, and fix what they show.
+3. **Public repository**, then **publishing under `dev.rokenite.kest.framework`** with the code packages renamed to match. Today packages are on GitHub Packages, which needs a token to read; Maven Central needs a verified group id and signed artifacts.
+
+Done recently: **Scala, Groovy and Clojure** applications (wired at start-up; the ORM and other processor-generated parts stay Kotlin and Java for now). See [JVM languages](/docs/getting-started/jvm-languages).
 
 ## Also on the list
 

@@ -73,7 +73,7 @@ class LocksModule {
  * Callers wait up to [waitMillis]; with [skipIfLocked] they return `null`/`Unit` at once instead (for scheduled jobs that should run on one instance).
  */
 @MethodAspect(LockedAspect::class)
-@Target(AnnotationTarget.FUNCTION, AnnotationTarget.CLASS) @Retention(AnnotationRetention.BINARY)
+@Target(AnnotationTarget.FUNCTION, AnnotationTarget.CLASS) @Retention(AnnotationRetention.RUNTIME)
 annotation class Locked(val key: String, val ttlMillis: Long = 30_000, val waitMillis: Long = 10_000, val skipIfLocked: Boolean = false)
 
 @Injectable

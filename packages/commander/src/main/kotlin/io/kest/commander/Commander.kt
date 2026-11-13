@@ -15,7 +15,7 @@ import java.io.PrintStream
  */
 @Injectable
 @Discoverable
-@Target(AnnotationTarget.CLASS) @Retention(AnnotationRetention.BINARY)
+@Target(AnnotationTarget.CLASS) @Retention(AnnotationRetention.RUNTIME)
 annotation class Command(val name: String, val description: String = "", val aliases: Array<String> = [])
 
 interface CommandRunner {

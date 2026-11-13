@@ -17,7 +17,7 @@ import io.kest.core.Json
  */
 @Injectable
 @Discoverable
-@Target(AnnotationTarget.CLASS) @Retention(AnnotationRetention.BINARY)
+@Target(AnnotationTarget.CLASS) @Retention(AnnotationRetention.RUNTIME)
 annotation class Resolver(val value: String = "")
 
 /**
@@ -25,7 +25,7 @@ annotation class Resolver(val value: String = "")
  * `@Query fun user(id: String): User?` serves `user(id: "1")`.
  */
 @Discoverable
-@Target(AnnotationTarget.FUNCTION) @Retention(AnnotationRetention.BINARY)
+@Target(AnnotationTarget.FUNCTION) @Retention(AnnotationRetention.RUNTIME)
 annotation class Query(val value: String = "")
 
 /**
@@ -33,21 +33,21 @@ annotation class Query(val value: String = "")
  * subscription's selection set and pushed to the client over WebSocket (`graphql-transport-ws`). [Topics] gives a ready-made publisher per topic.
  */
 @Discoverable
-@Target(AnnotationTarget.FUNCTION) @Retention(AnnotationRetention.BINARY)
+@Target(AnnotationTarget.FUNCTION) @Retention(AnnotationRetention.RUNTIME)
 annotation class Subscription(val value: String = "")
 
 @Discoverable
-@Target(AnnotationTarget.FUNCTION) @Retention(AnnotationRetention.BINARY)
+@Target(AnnotationTarget.FUNCTION) @Retention(AnnotationRetention.RUNTIME)
 annotation class Mutation(val value: String = "")
 
 /** Resolves an entity of a federated type from the key fields another subgraph sent: `@ResolveReference("Product") fun product(id: String): Product? = products.find(id)`. Parameters bind by name to the representation's fields. */
 @Discoverable
-@Target(AnnotationTarget.FUNCTION) @Retention(AnnotationRetention.BINARY)
+@Target(AnnotationTarget.FUNCTION) @Retention(AnnotationRetention.RUNTIME)
 annotation class ResolveReference(val value: String)
 
 /** Computes [field] of object type [type] (e.g. `User.orders`). The first parameter is the parent object; others bind to the field's arguments. */
 @Discoverable
-@Target(AnnotationTarget.FUNCTION) @Retention(AnnotationRetention.BINARY)
+@Target(AnnotationTarget.FUNCTION) @Retention(AnnotationRetention.RUNTIME)
 annotation class ResolveField(val type: String, val field: String = "")
 
 /**
@@ -57,7 +57,7 @@ annotation class ResolveField(val type: String, val field: String = "")
  * so a list of 50 posts makes ONE call to `authors`, not 50. Each request has its own loaders, so values are never shared between users.
  */
 @Discoverable
-@Target(AnnotationTarget.FUNCTION) @Retention(AnnotationRetention.BINARY)
+@Target(AnnotationTarget.FUNCTION) @Retention(AnnotationRetention.RUNTIME)
 annotation class BatchLoader(val value: String)
 
 class GraphQLOptions {

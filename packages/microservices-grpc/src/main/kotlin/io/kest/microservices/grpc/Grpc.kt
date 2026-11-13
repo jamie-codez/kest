@@ -56,7 +56,7 @@ import kotlin.reflect.typeOf
  * A [GrpcMetadata] parameter receives the call's headers.
  */
 @Discoverable
-@Target(AnnotationTarget.FUNCTION) @Retention(AnnotationRetention.BINARY)
+@Target(AnnotationTarget.FUNCTION) @Retention(AnnotationRetention.RUNTIME)
 annotation class GrpcMethod(val service: String = "", val method: String = "")
 
 /** The gRPC call metadata (headers), lower-cased names. Guards see the same values as request headers. */

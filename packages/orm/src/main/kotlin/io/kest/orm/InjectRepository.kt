@@ -13,7 +13,7 @@ package io.kest.orm
  * The parameter type says which kind of data source is expected: `Repository<T>` (package `io.kest.orm.sql`) for PostgreSQL and MySQL, `MongoRepository<T>`
  * (package `io.kest.orm.mongo`) for MongoDB. Using the wrong one is an error that names the data source. The same entity may be injected from several data sources.
  */
-@Target(AnnotationTarget.VALUE_PARAMETER, AnnotationTarget.FIELD) @Retention(AnnotationRetention.BINARY)
+@Target(AnnotationTarget.VALUE_PARAMETER, AnnotationTarget.FIELD) @Retention(AnnotationRetention.RUNTIME)
 annotation class InjectRepository(val entity: kotlin.reflect.KClass<*>, val connection: String = "")
 
 /** What every injected repository offers, whatever the data source. It adds property-based finders to [CrudRepository], like TypeORM's `find`, `findOneBy`, `count`, `exists`. */

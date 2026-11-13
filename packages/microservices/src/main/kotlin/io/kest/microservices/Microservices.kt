@@ -15,12 +15,12 @@ import kotlin.reflect.typeOf
 
 /** Request/response handler: `@MessagePattern("sum") fun sum(numbers: List<Int>): Int`. The caller waits for the return value. */
 @Discoverable
-@Target(AnnotationTarget.FUNCTION) @Retention(AnnotationRetention.BINARY)
+@Target(AnnotationTarget.FUNCTION) @Retention(AnnotationRetention.RUNTIME)
 annotation class MessagePattern(vararg val value: String)
 
 /** Fire-and-forget handler: `@EventPattern("user.created") fun onUser(e: UserCreated)`. Nobody waits and nothing is returned. */
 @Discoverable
-@Target(AnnotationTarget.FUNCTION) @Retention(AnnotationRetention.BINARY)
+@Target(AnnotationTarget.FUNCTION) @Retention(AnnotationRetention.RUNTIME)
 annotation class EventPattern(vararg val value: String)
 
 /** Add a parameter of this type to a handler to learn where the message came from. The first other parameter is the payload. */

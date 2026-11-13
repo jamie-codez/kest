@@ -10,7 +10,7 @@ import kotlin.reflect.KClass
  * (`order.**`). The method takes the payload as its only parameter. [async] runs it on its own virtual thread; higher [priority] runs first.
  */
 @Discoverable
-@Target(AnnotationTarget.FUNCTION) @Retention(AnnotationRetention.BINARY)
+@Target(AnnotationTarget.FUNCTION) @Retention(AnnotationRetention.RUNTIME)
 annotation class OnEvent(val value: String, val async: Boolean = false, val priority: Int = 0)
 
 /** NestJS `EventEmitter2`. Inject it and call [emit]; listeners are the `@OnEvent` methods plus anything added with [on]. */

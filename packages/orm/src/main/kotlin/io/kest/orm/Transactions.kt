@@ -94,7 +94,7 @@ class TransactionManagers(private val orm: Orm) {
  *
  * [value] names the connection (empty: the only one). Other settings are those of [TransactionOptions].
  */
-@Target(AnnotationTarget.FUNCTION, AnnotationTarget.CLASS) @Retention(AnnotationRetention.BINARY)
+@Target(AnnotationTarget.FUNCTION, AnnotationTarget.CLASS) @Retention(AnnotationRetention.RUNTIME)
 annotation class Transactional(
     val value: String = "",
     val propagation: Propagation = Propagation.REQUIRED,

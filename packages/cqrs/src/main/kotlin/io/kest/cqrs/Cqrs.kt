@@ -5,17 +5,17 @@ import kotlin.reflect.KClass
 
 /** Handles one command type, taken from the method's parameter: `@CommandHandler fun handle(cmd: CreateOrder): String`. Exactly one handler per command. */
 @Discoverable
-@Target(AnnotationTarget.FUNCTION) @Retention(AnnotationRetention.BINARY)
+@Target(AnnotationTarget.FUNCTION) @Retention(AnnotationRetention.RUNTIME)
 annotation class CommandHandler
 
 /** Answers one query type: `@QueryHandler fun handle(q: FindOrder): Order?`. Exactly one handler per query. */
 @Discoverable
-@Target(AnnotationTarget.FUNCTION) @Retention(AnnotationRetention.BINARY)
+@Target(AnnotationTarget.FUNCTION) @Retention(AnnotationRetention.RUNTIME)
 annotation class QueryHandler
 
 /** Reacts to one event type (and its subtypes). Any number of handlers may listen to the same event. */
 @Discoverable
-@Target(AnnotationTarget.FUNCTION) @Retention(AnnotationRetention.BINARY)
+@Target(AnnotationTarget.FUNCTION) @Retention(AnnotationRetention.RUNTIME)
 annotation class EventsHandler
 
 /**
@@ -25,7 +25,7 @@ annotation class EventsHandler
  *    with `ofType`, `filter`, `map`, `flatMap`, `delay`, `debounce`, `throttleFirst`, `buffer`, `bufferTime`, `merge`, `take` and `distinctUntilChanged`.
  */
 @Discoverable
-@Target(AnnotationTarget.FUNCTION) @Retention(AnnotationRetention.BINARY)
+@Target(AnnotationTarget.FUNCTION) @Retention(AnnotationRetention.RUNTIME)
 annotation class Saga
 
 class CqrsException(message: String) : RuntimeException(message)

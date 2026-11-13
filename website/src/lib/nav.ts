@@ -8,6 +8,7 @@ export const NAV: NavSection[] = [
     { title: "First steps", slug: "getting-started", status: "done" },
     { title: "Start with Gradle", slug: "getting-started/gradle", status: "done" },
     { title: "JVM languages", slug: "getting-started/jvm-languages", status: "done" },
+    { title: "Scala, Groovy, Clojure", slug: "guides/other-jvm-languages", status: "done" },
     { title: "Controllers", slug: "http/controllers", status: "done" },
     { title: "Providers", slug: "core/providers", status: "done" },
     { title: "Modules", slug: "core/modules", status: "done" },

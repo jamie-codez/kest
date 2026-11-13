@@ -39,7 +39,10 @@ object Validation {
         val found: Any = if (c.name.startsWith("java.") || c.name.startsWith("kotlin.")) NONE else try {
             // One class lookup per type, cached. The generated object is named <Outer>_<Inner>_Validator in the same package.
             Class.forName(c.name.replace('$', '_') + "_Validator", true, c.classLoader).getField("INSTANCE").get(null)
-        } catch (e: ClassNotFoundException) { NONE }
+        } catch (e: ClassNotFoundException) {
+            // no generated validator (Scala, Groovy, or a class the processor did not see): read the constraint annotations by reflection
+            ReflectiveValidator.of(c) ?: NONE
+        }
         cache[c] = found
         return found
     }

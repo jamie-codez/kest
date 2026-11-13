@@ -12,7 +12,7 @@ import kotlin.reflect.KType
  * ```
  */
 @Target(AnnotationTarget.ANNOTATION_CLASS)
-@Retention(AnnotationRetention.BINARY)
+@Retention(AnnotationRetention.RUNTIME)
 annotation class Discoverable
 
 class ParamRef(val name: String, val type: KType, val annotations: List<Annotation> = emptyList())

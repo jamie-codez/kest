@@ -23,7 +23,7 @@ import kotlin.reflect.KClass
  * Like `@Transactional`, this is done by a subclass the processor generates (`<Class>_Tx`), not by proxies: the class and the methods must be `open`.
  * Several aspects on one method nest in the order they are written, the first outermost; `@Transactional` is always innermost.
  */
-@Target(AnnotationTarget.ANNOTATION_CLASS) @Retention(AnnotationRetention.BINARY)
+@Target(AnnotationTarget.ANNOTATION_CLASS) @Retention(AnnotationRetention.RUNTIME)
 annotation class MethodAspect(val wrapper: KClass<out AspectWrapper>)
 
 fun interface AspectWrapper {
@@ -45,7 +45,7 @@ class MethodCall(val target: Any?, val className: String, val method: String, va
  * Only calls from OTHER beans go through it; a method calling its own `@Async` method runs it inline.
  */
 @MethodAspect(AsyncAspect::class)
-@Target(AnnotationTarget.FUNCTION, AnnotationTarget.CLASS) @Retention(AnnotationRetention.BINARY)
+@Target(AnnotationTarget.FUNCTION, AnnotationTarget.CLASS) @Retention(AnnotationRetention.RUNTIME)
 annotation class Async
 
 class AsyncAspect : AspectWrapper {
@@ -72,7 +72,7 @@ class AsyncAspect : AspectWrapper {
 
 /** Calls the method again when it throws, up to [attempts] times in all, waiting [delayMillis] (doubling each time when [backoff]) between tries. Only for the exceptions in [on] (all by default). */
 @MethodAspect(RetryAspect::class)
-@Target(AnnotationTarget.FUNCTION, AnnotationTarget.CLASS) @Retention(AnnotationRetention.BINARY)
+@Target(AnnotationTarget.FUNCTION, AnnotationTarget.CLASS) @Retention(AnnotationRetention.RUNTIME)
 annotation class Retry(val attempts: Int = 3, val delayMillis: Long = 100, val backoff: Boolean = true, val on: Array<KClass<out Throwable>> = [])
 
 class RetryAspect : AspectWrapper {

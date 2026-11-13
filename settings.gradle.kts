@@ -15,6 +15,8 @@ packageDirs.forEach { dir ->
 include(":examples:basic")
 include(":examples:store-api")
 include(":examples:java-api")
+include(":examples:scala-api")
+include(":examples:groovy-api")
 include(":examples:parity")
 include(":examples:microservices-tests")
 include(":examples:platform-tests")

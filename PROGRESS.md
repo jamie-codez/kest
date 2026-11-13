@@ -110,7 +110,7 @@ See `docs/nestjs-parity.md` and the docs page "What is not built yet". The impor
 - Docs rewritten at tutorial depth for the Introduction, Fundamentals, Application, Security, HTTP, WebSocket, Microservices, CLI, OpenAPI, AI, MCP and FAQ sections; new pages: Install (CLI), Start with Gradle, JVM languages.
 - Toolchain: Gradle 9.9.1, Kotlin 2.3.21, KSP 2.3.13 (Kotlin 2.0.21 could not generate POMs under Gradle 9). The processor now writes no declared result type for handlers whose inferred type cannot be written in source (new KSP reports them as error types).
 - Publishing: POM metadata and a GitHub Packages repository (only when `GITHUB_TOKEN` is set), BOM included; `release` workflow with semantic-release (Conventional Commits), CLI zip/tar and `install.sh` attached to each GitHub release; `ci` workflow for pull requests.
-- Not done: Maven Central (needs a verified namespace for `io.kest.framework` and signing); packages on GitHub Packages need a token even to read; other JVM languages (Scala, Groovy, Clojure) are not supported.
+- Not done: Maven Central (needs a verified namespace for `io.kest.framework` and signing); packages on GitHub Packages need a token even to read; 
 
 ## Plan (in order)
 
@@ -123,3 +123,19 @@ See `docs/nestjs-parity.md` and the docs page "What is not built yet". The impor
 - Built-in exception handling: open `BaseExceptionFilter` (the default handler; extend it and delegate with `super.catch`), the rest of the NestJS exception set, all exceptions `open`. Test: `plat.BuiltinExceptionsTest` (2).
 - CI robustness: lazy-relation detection hardened against intermittent KSP type resolution; two flaky tests made deterministic (saga log, workflow parking).
 - Website: Roadmap page (linked from the header and the landing page), landing page features refreshed, Exception filters page documents the built-in handler.
+
+## Round: Scala, Groovy and Clojure
+
+- New `reflect` package: `DescriptorResolver` SPI in core (`Kest.descriptorOf` falls back to it); reads `@Module`, `@Injectable`, `@Controller`, route verbs, parameter binders, guards/interceptors/filters/pipes/versions and composite decorators by reflection; `ReflectiveValidator` (constraint annotations without generated validators); `RuntimeBinding` (type-driven param/query/header/cookie/body binding in http-server); `ModuleBuilder` for code-built modules. All Kest annotations are now `RUNTIME` retention.
+- New `clojure` package: `kest.core` namespace (`module`, `run`, `get`, `path`, `query`, `header`, `body-as`).
+- JSON: Jackson codec registers modules found on the classpath (jackson-module-scala).
+- Tests, all over real HTTP: `reflect` ReflectiveAppTest, `examples/scala-api`, `examples/groovy-api`, `packages/clojure`.
+- Not done: ORM, GraphQL, WebSocket and microservice handlers on the reflective path (they need generated code); Scala/Groovy guards, interceptors and filters are covered by the shared reader but not tested per language.
+
+## Plan (set by the user, in this order)
+
+1. ~~Support for Scala, Groovy and Clojure.~~ Done.
+2. Maven builds.
+3. Load testing.
+4. Make the repository public.
+5. Publish under the group `dev.rokenite.kest.framework`, and rename the code packages to match.

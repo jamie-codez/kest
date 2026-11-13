@@ -141,8 +141,9 @@ Test modules: `examples/store-api`, `java-api`, `parity`, `microservices-tests`,
 
 ## Beyond NestJS
 
-- Compile-time module graph and route, validator and ORM generation (KSP): wiring mistakes fail the build; no runtime reflection.
+- Compile-time module graph and route, validator and ORM generation (KSP): wiring mistakes fail the build; no runtime reflection on the Kotlin and Java path.
 - Handlers run on virtual threads in parallel, jobs and messages likewise; one process can use every core, and processes can still be added. See the concurrency page.
 - Java support: records, plain classes and Java annotations as entities, DTOs, controllers and guards (`examples/java-api`).
 - One generated entity mapper serves SQL and MongoDB; several databases in one app; atomic writes, `@Version`, `@Unique`.
 - A watchdog that catches `@NonBlocking` handlers that block.
+- Scala, Groovy and Clojure applications, wired at start-up by the `reflect` and `clojure` packages (HTTP, validation, guards, pipes and the rest of the core; not the ORM or other processor-generated parts).

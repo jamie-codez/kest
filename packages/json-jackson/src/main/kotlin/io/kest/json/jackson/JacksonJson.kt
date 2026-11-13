@@ -19,6 +19,7 @@ class JacksonCodec(mapper: ObjectMapper? = null) : Codec {
     private val mapper: ObjectMapper = mapper
         ?: jacksonObjectMapper()
             .registerModule(com.fasterxml.jackson.datatype.jsr310.JavaTimeModule())
+            .findAndRegisterModules()          // picks up jackson-module-scala, jackson-module-parameter-names... when they are on the classpath
             .configure(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES, false)
             .configure(com.fasterxml.jackson.databind.SerializationFeature.WRITE_DATES_AS_TIMESTAMPS, false)
             .withKestAnnotations()

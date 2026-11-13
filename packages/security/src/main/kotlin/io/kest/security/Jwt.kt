@@ -115,7 +115,7 @@ class JwtService(private val o: JwtOptions) {
 
 /** Skips authentication for a handler or controller: `@Public`. */
 @Metadata
-@Target(AnnotationTarget.CLASS, AnnotationTarget.FUNCTION) @Retention(AnnotationRetention.BINARY)
+@Target(AnnotationTarget.CLASS, AnnotationTarget.FUNCTION) @Retention(AnnotationRetention.RUNTIME)
 annotation class Public
 
 /**

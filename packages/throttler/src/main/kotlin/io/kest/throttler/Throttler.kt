@@ -49,12 +49,12 @@ class ThrottlerOptions {
 
 /** `@Throttle(limit = 3, ttlSeconds = 10)`: overrides the defaults for a handler or controller. */
 @Metadata
-@Target(AnnotationTarget.CLASS, AnnotationTarget.FUNCTION) @Retention(AnnotationRetention.BINARY)
+@Target(AnnotationTarget.CLASS, AnnotationTarget.FUNCTION) @Retention(AnnotationRetention.RUNTIME)
 annotation class Throttle(val limit: Int = 0, val ttlSeconds: Long = 0)
 
 /** `@SkipThrottle` exempts a handler or controller. */
 @Metadata
-@Target(AnnotationTarget.CLASS, AnnotationTarget.FUNCTION) @Retention(AnnotationRetention.BINARY)
+@Target(AnnotationTarget.CLASS, AnnotationTarget.FUNCTION) @Retention(AnnotationRetention.RUNTIME)
 annotation class SkipThrottle
 
 /** NestJS `ThrottlerGuard`. Adds `X-RateLimit-*` headers and answers 429 with `Retry-After` when the limit is passed. */

@@ -200,7 +200,7 @@ fun HttpConfig.useMetrics(registry: MetricsRegistry = MetricsRegistry.default, p
  * The class and method must be `open`, like every method decorator.
  */
 @MethodAspect(TimedAspect::class)
-@Target(AnnotationTarget.FUNCTION, AnnotationTarget.CLASS) @Retention(AnnotationRetention.BINARY)
+@Target(AnnotationTarget.FUNCTION, AnnotationTarget.CLASS) @Retention(AnnotationRetention.RUNTIME)
 annotation class Timed(val name: String = "method_duration_seconds", val help: String = "")
 
 class TimedAspect @JvmOverloads constructor(private val registry: MetricsRegistry = MetricsRegistry.default) : AspectWrapper {
@@ -216,7 +216,7 @@ class TimedAspect @JvmOverloads constructor(private val registry: MetricsRegistr
 
 /** Counts calls into the counter [name] with the labels `class`, `method` and `outcome`. */
 @MethodAspect(CountedAspect::class)
-@Target(AnnotationTarget.FUNCTION, AnnotationTarget.CLASS) @Retention(AnnotationRetention.BINARY)
+@Target(AnnotationTarget.FUNCTION, AnnotationTarget.CLASS) @Retention(AnnotationRetention.RUNTIME)
 annotation class Counted(val name: String = "method_calls_total", val help: String = "")
 
 class CountedAspect @JvmOverloads constructor(private val registry: MetricsRegistry = MetricsRegistry.default) : AspectWrapper {

@@ -2,47 +2,47 @@ package io.kest.http
 
 // Route annotations. BINARY retention: the processor reads them from source and from compiled libs.
 
-@Target(AnnotationTarget.FUNCTION) @Retention(AnnotationRetention.BINARY)
+@Target(AnnotationTarget.FUNCTION) @Retention(AnnotationRetention.RUNTIME)
 annotation class Get(val value: String = "")
 
-@Target(AnnotationTarget.FUNCTION) @Retention(AnnotationRetention.BINARY)
+@Target(AnnotationTarget.FUNCTION) @Retention(AnnotationRetention.RUNTIME)
 annotation class Post(val value: String = "")
 
-@Target(AnnotationTarget.FUNCTION) @Retention(AnnotationRetention.BINARY)
+@Target(AnnotationTarget.FUNCTION) @Retention(AnnotationRetention.RUNTIME)
 annotation class Put(val value: String = "")
 
-@Target(AnnotationTarget.FUNCTION) @Retention(AnnotationRetention.BINARY)
+@Target(AnnotationTarget.FUNCTION) @Retention(AnnotationRetention.RUNTIME)
 annotation class Patch(val value: String = "")
 
-@Target(AnnotationTarget.FUNCTION) @Retention(AnnotationRetention.BINARY)
+@Target(AnnotationTarget.FUNCTION) @Retention(AnnotationRetention.RUNTIME)
 annotation class Delete(val value: String = "")
 
 // Parameter binding. `name` defaults to the parameter's own name (Java users: pass it explicitly).
 
 /** Path variable: `@Get("/{id}") fun get(@Param id: UUID)`. Checked against the route path at compile time. */
-@Target(AnnotationTarget.VALUE_PARAMETER) @Retention(AnnotationRetention.BINARY)
+@Target(AnnotationTarget.VALUE_PARAMETER) @Retention(AnnotationRetention.RUNTIME)
 annotation class Param(val value: String = "")
 
 /** Query string value. A nullable parameter is optional; a non-null one is required (400 if missing). */
-@Target(AnnotationTarget.VALUE_PARAMETER) @Retention(AnnotationRetention.BINARY)
+@Target(AnnotationTarget.VALUE_PARAMETER) @Retention(AnnotationRetention.RUNTIME)
 annotation class Query(val value: String = "", val defaultValue: String = NO_DEFAULT)
 
-@Target(AnnotationTarget.VALUE_PARAMETER) @Retention(AnnotationRetention.BINARY)
+@Target(AnnotationTarget.VALUE_PARAMETER) @Retention(AnnotationRetention.RUNTIME)
 annotation class Header(val value: String = "", val defaultValue: String = NO_DEFAULT)
 
 /** Request body, decoded by the registered [Codec]. `@Body("email") email: String` takes one property of a JSON body, like NestJS `@Body("email")`. */
-@Target(AnnotationTarget.VALUE_PARAMETER) @Retention(AnnotationRetention.BINARY)
+@Target(AnnotationTarget.VALUE_PARAMETER) @Retention(AnnotationRetention.RUNTIME)
 annotation class Body(val value: String = "")
 
 /** Marker for "no default value" (annotation arguments cannot be null). */
 const val NO_DEFAULT = "\u0000"
 
 /** A request cookie: `@Cookie("sid") sid: String?`. */
-@Target(AnnotationTarget.VALUE_PARAMETER) @Retention(AnnotationRetention.BINARY)
+@Target(AnnotationTarget.VALUE_PARAMETER) @Retention(AnnotationRetention.RUNTIME)
 annotation class Cookie(val value: String = "")
 
 /** The caller's IP address: `@Ip ip: String`. */
-@Target(AnnotationTarget.VALUE_PARAMETER) @Retention(AnnotationRetention.BINARY)
+@Target(AnnotationTarget.VALUE_PARAMETER) @Retention(AnnotationRetention.RUNTIME)
 annotation class Ip
 
 /**
@@ -53,11 +53,11 @@ annotation class Ip
  * @Post("/avatar") fun avatar(@FormFile("file", maxSize = 5 * 1024 * 1024) file: UploadedFile) = ...
  * ```
  */
-@Target(AnnotationTarget.VALUE_PARAMETER) @Retention(AnnotationRetention.BINARY)
+@Target(AnnotationTarget.VALUE_PARAMETER) @Retention(AnnotationRetention.RUNTIME)
 annotation class FormFile(val value: String = "", val maxSize: Long = DEFAULT_MAX_FILE_SIZE)
 
 /** Several uploaded files under one field name (type `List<UploadedFile>`). [maxSize] applies to each file (default 2 MB, `-1` for no limit). */
-@Target(AnnotationTarget.VALUE_PARAMETER) @Retention(AnnotationRetention.BINARY)
+@Target(AnnotationTarget.VALUE_PARAMETER) @Retention(AnnotationRetention.RUNTIME)
 annotation class FormFiles(val value: String = "", val maxSize: Long = DEFAULT_MAX_FILE_SIZE)
 
 const val DEFAULT_MAX_FILE_SIZE: Long = 2L * 1024 * 1024
@@ -66,7 +66,7 @@ const val DEFAULT_MAX_FILE_SIZE: Long = 2L * 1024 * 1024
  * NestJS `@Req()`: the raw request. Optional, because a parameter typed [HttpRequest] or [HttpContext] is bound anyway;
  * the annotation just makes the intent explicit (and is required when the parameter has a supertype such as `Any`).
  */
-@Target(AnnotationTarget.VALUE_PARAMETER) @Retention(AnnotationRetention.BINARY)
+@Target(AnnotationTarget.VALUE_PARAMETER) @Retention(AnnotationRetention.RUNTIME)
 annotation class Request
 
 /**
@@ -74,14 +74,14 @@ annotation class Request
  * and whatever it returns is ignored, as in Express. `@Response(passthrough = true)` is NestJS's `@Res({ passthrough: true })`:
  * the handler may set status, headers and cookies on the object while Kest still serialises the return value.
  */
-@Target(AnnotationTarget.VALUE_PARAMETER) @Retention(AnnotationRetention.BINARY)
+@Target(AnnotationTarget.VALUE_PARAMETER) @Retention(AnnotationRetention.RUNTIME)
 annotation class Response(val passthrough: Boolean = false)
 
 /**
  * Validation groups for one `@Body` parameter, like `new ValidationPipe({ groups: [...] })` in NestJS:
  * `fun create(@Validated(Create::class) @Body dto: UserDto)`. Constraints that name other groups are skipped.
  */
-@Target(AnnotationTarget.VALUE_PARAMETER) @Retention(AnnotationRetention.BINARY)
+@Target(AnnotationTarget.VALUE_PARAMETER) @Retention(AnnotationRetention.RUNTIME)
 annotation class Validated(vararg val groups: kotlin.reflect.KClass<*>)
 
 /**
@@ -99,7 +99,7 @@ annotation class Validated(vararg val groups: kotlin.reflect.KClass<*>)
  * ```
  * The resolver is taken from the container when it is a provider (so it may have dependencies), otherwise created with its no-argument constructor.
  */
-@Target(AnnotationTarget.ANNOTATION_CLASS) @Retention(AnnotationRetention.BINARY)
+@Target(AnnotationTarget.ANNOTATION_CLASS) @Retention(AnnotationRetention.RUNTIME)
 annotation class ParamDecorator(val resolver: kotlin.reflect.KClass<out ParamResolver<*>>)
 
 /** Computes the value of a parameter marked with a [ParamDecorator] annotation of type [A]. */
@@ -114,7 +114,7 @@ fun interface ParamResolver<A : Annotation> {
  * @Get("/") @Render("home") fun home() = mapOf("title" to "Shop", "items" to items.all())
  * ```
  */
-@Target(AnnotationTarget.FUNCTION) @Retention(AnnotationRetention.BINARY)
+@Target(AnnotationTarget.FUNCTION) @Retention(AnnotationRetention.RUNTIME)
 annotation class Render(val value: String)
 
 /** A template to render with a model. Return one from a handler to choose the view at run time (and its status). `@Render` wraps the return value in one. */
@@ -139,7 +139,7 @@ fun interface ViewRenderer {
  * [sortable] limits which properties a client may sort by (empty: any stored property; the repository rejects the rest with a `400`); [defaultSort] applies when none is given.
  */
 @ParamDecorator(PagedResolver::class)
-@Target(AnnotationTarget.VALUE_PARAMETER) @Retention(AnnotationRetention.BINARY)
+@Target(AnnotationTarget.VALUE_PARAMETER) @Retention(AnnotationRetention.RUNTIME)
 annotation class Paged(val defaultSize: Int = 20, val maxSize: Int = 100, val sortable: Array<String> = [], val defaultSort: String = "")
 
 class PagedResolver : ParamResolver<Paged> {
@@ -166,7 +166,7 @@ class PagedResolver : ParamResolver<Paged> {
  * ```
  */
 @ParamDecorator(HostParamResolver::class)
-@Target(AnnotationTarget.VALUE_PARAMETER) @Retention(AnnotationRetention.BINARY)
+@Target(AnnotationTarget.VALUE_PARAMETER) @Retention(AnnotationRetention.RUNTIME)
 annotation class HostParam(val value: String)
 
 class HostParamResolver : ParamResolver<HostParam> {

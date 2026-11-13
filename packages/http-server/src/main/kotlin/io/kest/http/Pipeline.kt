@@ -49,11 +49,11 @@ fun interface Interceptor {
 }
 
 /** `@UseInterceptors(LoggingInterceptor::class)` on a controller or handler. */
-@Target(AnnotationTarget.CLASS, AnnotationTarget.FUNCTION, AnnotationTarget.ANNOTATION_CLASS) @Retention(AnnotationRetention.BINARY)
+@Target(AnnotationTarget.CLASS, AnnotationTarget.FUNCTION, AnnotationTarget.ANNOTATION_CLASS) @Retention(AnnotationRetention.RUNTIME)
 annotation class UseInterceptors(vararg val value: KClass<out Interceptor>)
 
 /** Turns your own annotation into a decorator that applies an interceptor: `@Intercepted(CacheInterceptor::class) annotation class Cached(val ttl: Int)`. */
-@Target(AnnotationTarget.ANNOTATION_CLASS) @Retention(AnnotationRetention.BINARY)
+@Target(AnnotationTarget.ANNOTATION_CLASS) @Retention(AnnotationRetention.RUNTIME)
 annotation class Intercepted(val interceptor: KClass<out Interceptor>)
 
 // ---- Exception filters ----
@@ -131,11 +131,11 @@ interface ExceptionFilter {
 @Target(AnnotationTarget.CLASS) @Retention(AnnotationRetention.RUNTIME)
 annotation class Catch(vararg val value: KClass<out Throwable> = [], val global: Boolean = false)
 
-@Target(AnnotationTarget.CLASS, AnnotationTarget.FUNCTION, AnnotationTarget.ANNOTATION_CLASS) @Retention(AnnotationRetention.BINARY)
+@Target(AnnotationTarget.CLASS, AnnotationTarget.FUNCTION, AnnotationTarget.ANNOTATION_CLASS) @Retention(AnnotationRetention.RUNTIME)
 annotation class UseFilters(vararg val value: KClass<out ExceptionFilter>)
 
 /** Pipes for every parameter of a controller or handler (global ones come from `usePipes`). */
-@Target(AnnotationTarget.CLASS, AnnotationTarget.FUNCTION, AnnotationTarget.ANNOTATION_CLASS) @Retention(AnnotationRetention.BINARY)
+@Target(AnnotationTarget.CLASS, AnnotationTarget.FUNCTION, AnnotationTarget.ANNOTATION_CLASS) @Retention(AnnotationRetention.RUNTIME)
 annotation class UsePipes(vararg val value: KClass<out Pipe>)
 
 // ---- Response decorators ----
@@ -146,25 +146,25 @@ annotation class UsePipes(vararg val value: KClass<out Pipe>)
  * cost of a request (docs/benchmarks.md). A handler that blocks anyway stalls every connection on that I/O thread, so only mark what you are sure of.
  * Routes without it keep running on virtual threads, where blocking is fine.
  */
-@Target(AnnotationTarget.CLASS, AnnotationTarget.FUNCTION) @Retention(AnnotationRetention.BINARY)
+@Target(AnnotationTarget.CLASS, AnnotationTarget.FUNCTION) @Retention(AnnotationRetention.RUNTIME)
 annotation class NonBlocking
 
 /** Status code for the success response: `@HttpCode(202)`. */
-@Target(AnnotationTarget.FUNCTION) @Retention(AnnotationRetention.BINARY)
+@Target(AnnotationTarget.FUNCTION) @Retention(AnnotationRetention.RUNTIME)
 annotation class HttpCode(val value: Int)
 
 /** Adds a response header: `@SetHeader("Cache-Control", "no-store")`. Repeat for several. (`@Header` binds a request header.) */
-@Target(AnnotationTarget.FUNCTION) @Retention(AnnotationRetention.BINARY) @Repeatable
+@Target(AnnotationTarget.FUNCTION) @Retention(AnnotationRetention.RUNTIME) @Repeatable
 annotation class SetHeader(val name: String, val value: String)
 
 /** Redirects instead of running a body: `@Redirect("/docs", 301)`. A handler may also return [RedirectTo] to choose at runtime. */
-@Target(AnnotationTarget.FUNCTION) @Retention(AnnotationRetention.BINARY)
+@Target(AnnotationTarget.FUNCTION) @Retention(AnnotationRetention.RUNTIME)
 annotation class Redirect(val url: String, val status: Int = 302)
 
 class RedirectTo(val url: String, val status: Int = 302)
 
 /** API version(s) a controller or handler serves, see `enableVersioning`. No @Version means every version. */
-@Target(AnnotationTarget.CLASS, AnnotationTarget.FUNCTION, AnnotationTarget.ANNOTATION_CLASS) @Retention(AnnotationRetention.BINARY)
+@Target(AnnotationTarget.CLASS, AnnotationTarget.FUNCTION, AnnotationTarget.ANNOTATION_CLASS) @Retention(AnnotationRetention.RUNTIME)
 annotation class Version(vararg val value: String)
 
 enum class VersioningType { URI, HEADER, MEDIA_TYPE }

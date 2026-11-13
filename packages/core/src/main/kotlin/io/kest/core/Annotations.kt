@@ -9,7 +9,7 @@ import kotlin.reflect.KClass
  * from *compiled* library modules (libs in a monorepo), not only from source.
  */
 @Target(AnnotationTarget.CLASS)
-@Retention(AnnotationRetention.BINARY)
+@Retention(AnnotationRetention.RUNTIME)
 annotation class Module(
     /** Modules whose exported providers this module may use. */
     val imports: Array<KClass<*>> = [],
@@ -30,7 +30,7 @@ annotation class Module(
 
 /** Marks a class the container may construct. Constructor parameters are injected. Can also mark your own annotation, which then makes any class it is put on injectable (a stereotype, like `@Resolver`). */
 @Target(AnnotationTarget.CLASS, AnnotationTarget.ANNOTATION_CLASS)
-@Retention(AnnotationRetention.BINARY)
+@Retention(AnnotationRetention.RUNTIME)
 annotation class Injectable(
     /** Extra types (interfaces / supertypes) this class can be requested as. */
     val binds: Array<KClass<*>> = [],
@@ -39,7 +39,7 @@ annotation class Injectable(
 
 /** A controller is a provider that also owns routes (routing arrives in the HTTP slice). */
 @Target(AnnotationTarget.CLASS)
-@Retention(AnnotationRetention.BINARY)
+@Retention(AnnotationRetention.RUNTIME)
 annotation class Controller(
     val value: String = "",
     /** Serve this controller only for requests to this host, like NestJS sub-domain routing: `host = ":tenant.example.com"`. A `:name` label matches any one label and is read with `@HostParam("name")`. */
@@ -51,12 +51,12 @@ annotation class Controller(
  * constructing it. The processor accepts it as a dependency anywhere; a missing instance fails at boot, not at compile time.
  */
 @Target(AnnotationTarget.CLASS)
-@Retention(AnnotationRetention.BINARY)
+@Retention(AnnotationRetention.RUNTIME)
 annotation class Provided
 
 /** Injects the provider registered under a [Token]: `class Db(@Inject("db.url") val url: String)`. */
 @Target(AnnotationTarget.VALUE_PARAMETER)
-@Retention(AnnotationRetention.BINARY)
+@Retention(AnnotationRetention.RUNTIME)
 annotation class Inject(val value: String)
 
 enum class Scope {

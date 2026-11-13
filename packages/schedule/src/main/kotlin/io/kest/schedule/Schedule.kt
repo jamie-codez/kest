@@ -11,17 +11,17 @@ import java.util.concurrent.atomic.AtomicBoolean
 
 /** Runs the method on a cron schedule: `@Cron("0 30 9 * * MON-FRI")` (second minute hour day-of-month month day-of-week; 5 fields = second 0). */
 @Discoverable
-@Target(AnnotationTarget.FUNCTION) @Retention(AnnotationRetention.BINARY)
+@Target(AnnotationTarget.FUNCTION) @Retention(AnnotationRetention.RUNTIME)
 annotation class Cron(val value: String, val name: String = "", val timeZone: String = "", val allowOverlap: Boolean = false)
 
 /** Runs the method every [value] milliseconds, starting one interval after startup. */
 @Discoverable
-@Target(AnnotationTarget.FUNCTION) @Retention(AnnotationRetention.BINARY)
+@Target(AnnotationTarget.FUNCTION) @Retention(AnnotationRetention.RUNTIME)
 annotation class Interval(val value: Long, val name: String = "", val allowOverlap: Boolean = false)
 
 /** Runs the method once, [value] milliseconds after startup. */
 @Discoverable
-@Target(AnnotationTarget.FUNCTION) @Retention(AnnotationRetention.BINARY)
+@Target(AnnotationTarget.FUNCTION) @Retention(AnnotationRetention.RUNTIME)
 annotation class Timeout(val value: Long, val name: String = "")
 
 /** Common cron expressions, like NestJS `CronExpression`. */

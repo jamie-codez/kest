@@ -7,7 +7,7 @@ import java.util.concurrent.ConcurrentHashMap
 /** Marks a class as a gateway served at [value], declared like a controller: `@WebSocketGateway("/chat") class ChatGateway(...)`, no `@Injectable`, listed in the module's `controllers`. */
 @Injectable
 @Discoverable
-@Target(AnnotationTarget.CLASS) @Retention(AnnotationRetention.BINARY)
+@Target(AnnotationTarget.CLASS) @Retention(AnnotationRetention.RUNTIME)
 annotation class WebSocketGateway(val value: String = "/ws")
 
 /**
@@ -16,7 +16,7 @@ annotation class WebSocketGateway(val value: String = "/ws")
  * `{"event":"chat","data":<value>}`.
  */
 @Discoverable
-@Target(AnnotationTarget.FUNCTION) @Retention(AnnotationRetention.BINARY)
+@Target(AnnotationTarget.FUNCTION) @Retention(AnnotationRetention.RUNTIME)
 annotation class SubscribeMessage(val value: String)
 
 /** Implement on a gateway to learn about connections (check `client.request` headers or query here to authenticate, and `client.close()` to refuse). */

@@ -66,7 +66,7 @@ class ExecutionContext(
  * annotation class AdminOnly
  * ```
  */
-@Target(AnnotationTarget.CLASS, AnnotationTarget.FUNCTION, AnnotationTarget.ANNOTATION_CLASS) @Retention(AnnotationRetention.BINARY)
+@Target(AnnotationTarget.CLASS, AnnotationTarget.FUNCTION, AnnotationTarget.ANNOTATION_CLASS) @Retention(AnnotationRetention.RUNTIME)
 annotation class UseGuards(vararg val value: KClass<out Guard>)
 
 /**
@@ -78,21 +78,21 @@ annotation class UseGuards(vararg val value: KClass<out Guard>)
  * ```
  * The guard reads the values with `ctx.annotation<RateLimit>()`. Put the annotation on a controller or handler.
  */
-@Target(AnnotationTarget.ANNOTATION_CLASS) @Retention(AnnotationRetention.BINARY)
+@Target(AnnotationTarget.ANNOTATION_CLASS) @Retention(AnnotationRetention.RUNTIME)
 annotation class Guarded(val guard: KClass<out Guard>)
 
 /** Marks an annotation as readable from [ExecutionContext] without attaching a guard (Nest's `SetMetadata`). */
-@Target(AnnotationTarget.ANNOTATION_CLASS) @Retention(AnnotationRetention.BINARY)
+@Target(AnnotationTarget.ANNOTATION_CLASS) @Retention(AnnotationRetention.RUNTIME)
 annotation class Metadata
 
 /** The caller must have at least one of these roles. Needs an authentication guard that sets the principal. */
 @Guarded(RolesGuard::class)
-@Target(AnnotationTarget.CLASS, AnnotationTarget.FUNCTION, AnnotationTarget.ANNOTATION_CLASS) @Retention(AnnotationRetention.BINARY)
+@Target(AnnotationTarget.CLASS, AnnotationTarget.FUNCTION, AnnotationTarget.ANNOTATION_CLASS) @Retention(AnnotationRetention.RUNTIME)
 annotation class Roles(vararg val value: String)
 
 /** Shorthand for a single required role: `@Role("admin")`. A handler's @Role/@Roles overrides its controller's. */
 @Guarded(RolesGuard::class)
-@Target(AnnotationTarget.CLASS, AnnotationTarget.FUNCTION, AnnotationTarget.ANNOTATION_CLASS) @Retention(AnnotationRetention.BINARY)
+@Target(AnnotationTarget.CLASS, AnnotationTarget.FUNCTION, AnnotationTarget.ANNOTATION_CLASS) @Retention(AnnotationRetention.RUNTIME)
 annotation class Role(val value: String)
 
 /** Built in, no registration needed. 401 if nobody is authenticated, 403 if the caller lacks every listed role. */
@@ -125,7 +125,7 @@ fun interface Authenticator { suspend fun authenticate(request: HttpRequest): Pr
  * unless an earlier global guard already set the principal. With none, the answer is always 401.
  */
 @Guarded(AuthenticatedGuard::class)
-@Target(AnnotationTarget.CLASS, AnnotationTarget.FUNCTION, AnnotationTarget.ANNOTATION_CLASS) @Retention(AnnotationRetention.BINARY)
+@Target(AnnotationTarget.CLASS, AnnotationTarget.FUNCTION, AnnotationTarget.ANNOTATION_CLASS) @Retention(AnnotationRetention.RUNTIME)
 annotation class Authenticated
 
 class AuthenticatedGuard(private val authenticators: () -> List<Authenticator> = { emptyList() }) : Guard {

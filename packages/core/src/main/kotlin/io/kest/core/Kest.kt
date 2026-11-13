@@ -127,6 +127,9 @@ object Kest {
     inline fun <reified T : Any> create(noinline configure: Overrides.() -> Unit = {}): Container =
         create(descriptorOf(T::class), configure)
 
+    /** Java and Clojure: start from a descriptor built by hand (`ModuleBuilder`). */
+    @JvmStatic fun run(root: ModuleDescriptor): Container = run(root, emptyArray(), {})
+
     /** Java: `Kest.run(AppModule.class)`. */
     @JvmStatic fun run(module: Class<*>): Container = run(descriptorOf(module.kotlin))
 
@@ -138,13 +141,25 @@ object Kest {
     @JvmStatic fun create(module: Class<*>, configure: java.util.function.Consumer<Overrides>): Container =
         create(descriptorOf(module.kotlin)) { configure.accept(this) }
 
+    /**
+     * The descriptor of [module]: the one the processor generated at build time (Kotlin and Java with KSP), or, for a module the processor never saw
+     * (Scala, Groovy, or Java built without KSP), one built at start-up by a [DescriptorResolver] such as the `reflect` package.
+     */
     fun descriptorOf(module: KClass<*>): ModuleDescriptor {
         val name = module.java.name + "_Kest"
         val cls = try { Class.forName(name) } catch (e: ClassNotFoundException) {
-            throw KestException("No generated descriptor $name. Is ${module.simpleName} annotated with @Module and is the kest-processor applied (ksp)?")
+            synchronized(cache) {                                       // re-entrant: a module's imports are resolved while it is being resolved
+                cache[module.java]?.let { return it }
+                val built = java.util.ServiceLoader.load(DescriptorResolver::class.java).firstNotNullOfOrNull { it.resolve(module.java) }
+                    ?: throw KestException("No generated descriptor $name. Is ${module.simpleName} annotated with @Module and is the kest-processor applied (ksp)? " +
+                        "For Scala, Groovy and other languages add the `reflect` package, which reads the annotations at start-up instead.")
+                cache[module.java] = built
+                return built
+            }
         }
         return cls.getField("INSTANCE").get(null) as ModuleDescriptor
     }
+    private val cache = HashMap<Class<*>, ModuleDescriptor>()
 }
 
 /** Waits for an async provider; the original failure is rethrown so startup errors read like any other. */

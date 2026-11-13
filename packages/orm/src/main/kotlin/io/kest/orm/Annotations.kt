@@ -8,11 +8,11 @@ import kotlin.reflect.KClass
  * A persisted class (a Kotlin data class, or a Java class). [value] is the table or collection; the default is the snake_case class name.
  * [connection] binds the entity to a datasource: a `@Repository` for it, and relations that point at it, use that connection unless they name another.
  */
-@Target(AnnotationTarget.CLASS) @Retention(AnnotationRetention.BINARY)
+@Target(AnnotationTarget.CLASS) @Retention(AnnotationRetention.RUNTIME)
 annotation class Entity(val value: String = "", val connection: String = "")
 
 /** The primary key. Maps to `_id` in document stores. */
-@Target(AnnotationTarget.VALUE_PARAMETER, AnnotationTarget.PROPERTY, AnnotationTarget.FIELD, AnnotationTarget.FUNCTION) @Retention(AnnotationRetention.BINARY)
+@Target(AnnotationTarget.VALUE_PARAMETER, AnnotationTarget.PROPERTY, AnnotationTarget.FIELD, AnnotationTarget.FUNCTION) @Retention(AnnotationRetention.RUNTIME)
 annotation class Id
 
 /**
@@ -30,7 +30,7 @@ annotation class Id
  *  - [select], [insert], [update]: leave the column out of reads, inserts or updates. [transformer]: your own conversion.
  * SQL datastores only; MongoDB honours [name], [unique] and [index].
  */
-@Target(AnnotationTarget.VALUE_PARAMETER, AnnotationTarget.PROPERTY, AnnotationTarget.FIELD, AnnotationTarget.FUNCTION) @Retention(AnnotationRetention.BINARY)
+@Target(AnnotationTarget.VALUE_PARAMETER, AnnotationTarget.PROPERTY, AnnotationTarget.FIELD, AnnotationTarget.FUNCTION) @Retention(AnnotationRetention.RUNTIME)
 annotation class Column(
     val name: String = "", val nullable: Boolean = true,
     val type: String = "", val length: Int = 0, val precision: Int = 0, val scale: Int = 0,
@@ -49,18 +49,18 @@ annotation class Column(
  * An index over one or more properties of an entity, like TypeORM's `@Index(["a", "b"], { unique: true })`. Repeat it for several indexes.
  * A unique index over several properties is how you declare a composite unique constraint. [name] defaults to `idx_<table>_<columns>` / `uq_<table>_<columns>`.
  */
-@Target(AnnotationTarget.CLASS) @Retention(AnnotationRetention.BINARY) @Repeatable
+@Target(AnnotationTarget.CLASS) @Retention(AnnotationRetention.RUNTIME) @Repeatable
 annotation class Index(vararg val value: String, val unique: Boolean = false, val name: String = "")
 
 /** The database enforces uniqueness. A violating write throws [DuplicateKeyException]; no check-then-insert race. */
-@Target(AnnotationTarget.VALUE_PARAMETER, AnnotationTarget.PROPERTY, AnnotationTarget.FIELD, AnnotationTarget.FUNCTION) @Retention(AnnotationRetention.BINARY)
+@Target(AnnotationTarget.VALUE_PARAMETER, AnnotationTarget.PROPERTY, AnnotationTarget.FIELD, AnnotationTarget.FUNCTION) @Retention(AnnotationRetention.RUNTIME)
 annotation class Unique
 
 /**
  * The key is generated, not supplied. A null id (or 0 for numbers) means "not saved yet".
  * [IdStrategy.AUTO] picks IDENTITY for Int/Long, UUID for UUID, OBJECT_ID for String.
  */
-@Target(AnnotationTarget.VALUE_PARAMETER, AnnotationTarget.PROPERTY, AnnotationTarget.FIELD, AnnotationTarget.FUNCTION) @Retention(AnnotationRetention.BINARY)
+@Target(AnnotationTarget.VALUE_PARAMETER, AnnotationTarget.PROPERTY, AnnotationTarget.FIELD, AnnotationTarget.FUNCTION) @Retention(AnnotationRetention.RUNTIME)
 annotation class Generated(val strategy: IdStrategy = IdStrategy.AUTO)
 
 enum class IdStrategy { AUTO, IDENTITY, UUID, OBJECT_ID }
@@ -69,18 +69,18 @@ enum class IdStrategy { AUTO, IDENTITY, UUID, OBJECT_ID }
  * Optimistic locking on a `Long` property. An update succeeds only if the stored version still equals the
  * entity's, then increments it; otherwise [OptimisticLockException]. This is what makes concurrent updates atomic.
  */
-@Target(AnnotationTarget.VALUE_PARAMETER, AnnotationTarget.PROPERTY, AnnotationTarget.FIELD, AnnotationTarget.FUNCTION) @Retention(AnnotationRetention.BINARY)
+@Target(AnnotationTarget.VALUE_PARAMETER, AnnotationTarget.PROPERTY, AnnotationTarget.FIELD, AnnotationTarget.FUNCTION) @Retention(AnnotationRetention.RUNTIME)
 annotation class Version
 
 /**
  * Marks an interface extending [CrudRepository]. The processor generates `<Name>_Impl`, and listing the interface in a
  * module's `providers` registers it. The datastore (as named in [Orm]) comes from [value], else from `@Entity(connection = ...)`, else `default`.
  */
-@Target(AnnotationTarget.CLASS) @Retention(AnnotationRetention.BINARY)
+@Target(AnnotationTarget.CLASS) @Retention(AnnotationRetention.RUNTIME)
 annotation class Repository(val value: String = "")
 
 /** A hand-written SQL statement for a repository method. `:name` parameters are rewritten to `?` at build time. SQL datastores only. */
-@Target(AnnotationTarget.FUNCTION) @Retention(AnnotationRetention.BINARY)
+@Target(AnnotationTarget.FUNCTION) @Retention(AnnotationRetention.RUNTIME)
 annotation class NativeQuery(val value: String)
 
 // ---- Relations. Declared on a property that is NOT stored (give it a default value); loaded only when you ask: repo.findWith(id, "pets"). ----
@@ -99,13 +99,13 @@ enum class Cascade {
  * With [cascade] the parent's save / delete carries the children along.
  * With [orphanRemoval] (needs `PERSIST` and a nullable property `List<Pet>? = null`, where `null` means "not loaded"), saving the parent deletes the stored children that are no longer in the list.
  * Add [JoinTable] to keep the links in a separate table instead of a column on the child. */
-@Target(AnnotationTarget.VALUE_PARAMETER, AnnotationTarget.PROPERTY, AnnotationTarget.FIELD, AnnotationTarget.FUNCTION) @Retention(AnnotationRetention.BINARY)
+@Target(AnnotationTarget.VALUE_PARAMETER, AnnotationTarget.PROPERTY, AnnotationTarget.FIELD, AnnotationTarget.FUNCTION) @Retention(AnnotationRetention.RUNTIME)
 annotation class OneToMany(val target: KClass<*>, val mappedBy: String = "", val connection: String = "", val cascade: Array<Cascade> = [], val orphanRemoval: Boolean = false)
 
 /**
  * The parent is the target row whose id is held in this entity's [joinColumn] property: `@ManyToOne(Team::class, "teamId") val team: Team? = null`.
  * Add [JoinTable] (and leave [joinColumn] empty) to keep the link in a junction table. [cascade] `PERSIST` saves the parent first and sets the foreign key. */
-@Target(AnnotationTarget.VALUE_PARAMETER, AnnotationTarget.PROPERTY, AnnotationTarget.FIELD, AnnotationTarget.FUNCTION) @Retention(AnnotationRetention.BINARY)
+@Target(AnnotationTarget.VALUE_PARAMETER, AnnotationTarget.PROPERTY, AnnotationTarget.FIELD, AnnotationTarget.FUNCTION) @Retention(AnnotationRetention.RUNTIME)
 annotation class ManyToOne(val target: KClass<*>, val joinColumn: String = "", val connection: String = "", val cascade: Array<Cascade> = [])
 
 /**
@@ -113,7 +113,7 @@ annotation class ManyToOne(val target: KClass<*>, val joinColumn: String = "", v
  * `@ManyToMany(Skill::class, through = PlayerSkill::class, joinParent = "playerId", joinChild = "skillId") val skills: List<Skill> = emptyList()`.
  * Or let Kest keep the links in a junction table of its own, with no join entity to write: `@ManyToMany(Skill::class) @JoinTable val skills: List<Skill>? = null`.
  */
-@Target(AnnotationTarget.VALUE_PARAMETER, AnnotationTarget.PROPERTY, AnnotationTarget.FIELD, AnnotationTarget.FUNCTION) @Retention(AnnotationRetention.BINARY)
+@Target(AnnotationTarget.VALUE_PARAMETER, AnnotationTarget.PROPERTY, AnnotationTarget.FIELD, AnnotationTarget.FUNCTION) @Retention(AnnotationRetention.RUNTIME)
 annotation class ManyToMany(val target: KClass<*>, val through: KClass<*> = Unit::class, val joinParent: String = "", val joinChild: String = "", val connection: String = "", val throughConnection: String = "", val cascade: Array<Cascade> = [])
 
 /**
@@ -125,15 +125,15 @@ annotation class ManyToMany(val target: KClass<*>, val through: KClass<*> = Unit
  * To see the same links from the other entity, declare a relation there with the same [name] and the two columns swapped.
  * [name] defaults to `<table>_<property>`; [joinColumn] holds this entity's id (default `<table>_id`), [inverseJoinColumn] the other's (default `<target table>_id`).
  */
-@Target(AnnotationTarget.VALUE_PARAMETER, AnnotationTarget.PROPERTY, AnnotationTarget.FIELD, AnnotationTarget.FUNCTION) @Retention(AnnotationRetention.BINARY)
+@Target(AnnotationTarget.VALUE_PARAMETER, AnnotationTarget.PROPERTY, AnnotationTarget.FIELD, AnnotationTarget.FUNCTION) @Retention(AnnotationRetention.RUNTIME)
 annotation class JoinTable(val name: String = "", val joinColumn: String = "", val inverseJoinColumn: String = "", val connection: String = "")
 
 /** Set to the current time when the row is first saved (TypeORM `@CreateDateColumn`). An `Instant` or `LocalDateTime` property. */
-@Target(AnnotationTarget.VALUE_PARAMETER, AnnotationTarget.PROPERTY, AnnotationTarget.FIELD, AnnotationTarget.FUNCTION) @Retention(AnnotationRetention.BINARY)
+@Target(AnnotationTarget.VALUE_PARAMETER, AnnotationTarget.PROPERTY, AnnotationTarget.FIELD, AnnotationTarget.FUNCTION) @Retention(AnnotationRetention.RUNTIME)
 annotation class CreateDate
 
 /** Set to the current time on every save (TypeORM `@UpdateDateColumn`). */
-@Target(AnnotationTarget.VALUE_PARAMETER, AnnotationTarget.PROPERTY, AnnotationTarget.FIELD, AnnotationTarget.FUNCTION) @Retention(AnnotationRetention.BINARY)
+@Target(AnnotationTarget.VALUE_PARAMETER, AnnotationTarget.PROPERTY, AnnotationTarget.FIELD, AnnotationTarget.FUNCTION) @Retention(AnnotationRetention.RUNTIME)
 annotation class UpdateDate
 
 /**
@@ -141,5 +141,5 @@ annotation class UpdateDate
  * (`findById`, `findAll`, derived queries, counts, relations) skips stamped rows. `repo.restore(id)` clears it, `repo.hardDelete(id)` really deletes,
  * `repo.findAllIncludingDeleted()` and `repo.findByIdIncludingDeleted(id)` look at everything.
  */
-@Target(AnnotationTarget.VALUE_PARAMETER, AnnotationTarget.PROPERTY, AnnotationTarget.FIELD, AnnotationTarget.FUNCTION) @Retention(AnnotationRetention.BINARY)
+@Target(AnnotationTarget.VALUE_PARAMETER, AnnotationTarget.PROPERTY, AnnotationTarget.FIELD, AnnotationTarget.FUNCTION) @Retention(AnnotationRetention.RUNTIME)
 annotation class DeleteDate

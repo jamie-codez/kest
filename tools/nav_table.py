@@ -1,7 +1,7 @@
 """The sidebar, in the order of docs.nestjs.com. Entry: (title, slug, status). Every entry has its own page; a slug with no page yet becomes a status page (see stubs.json)."""
 D, P, T, N = "done", "partial", "todo", "na"
 SECTIONS = [
- ("Introduction", [("Introduction","introduction",D),("First steps","getting-started",D),("Start with Gradle","getting-started/gradle",D),("JVM languages","getting-started/jvm-languages",D),("Controllers","http/controllers",D),("Providers","core/providers",D),("Modules","core/modules",D),
+ ("Introduction", [("Introduction","introduction",D),("First steps","getting-started",D),("Start with Gradle","getting-started/gradle",D),("JVM languages","getting-started/jvm-languages",D),("Scala, Groovy, Clojure","guides/other-jvm-languages",D),("Controllers","http/controllers",D),("Providers","core/providers",D),("Modules","core/modules",D),
    ("Middleware","concepts/middleware",D),("Exception filters","concepts/exception-filters",D),("Pipes","concepts/pipes",D),("Guards","concepts/guards",D),("Interceptors","concepts/interceptors",D),("Custom decorators","core/decorators",D)]),
  ("Fundamentals", [("Custom providers","fundamentals/custom-providers",D),("Asynchronous providers","fundamentals/async-providers",D),("Dynamic modules","fundamentals/dynamic-modules",D),("Injection scopes","fundamentals/injection-scopes",D),
    ("Circular dependency","fundamentals/circular-dependency",D),("Module reference","fundamentals/module-reference",D),("Lazy-loading modules","fundamentals/lazy-loading-modules",P),("Execution context","fundamentals/execution-context",D),
