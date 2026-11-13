@@ -1,3 +1,9 @@
+## [0.2.0](https://github.com/jamie-codez/kest/compare/v0.1.1...v0.2.0) (2026-11-13)
+
+### Features
+
+* **reflect:** support Scala, Groovy and Clojure applications ([e379aa3](https://github.com/jamie-codez/kest/commit/e379aa3476b88c1b84921389b2787aeb766bb4e8))
+
 ## [0.1.1](https://github.com/jamie-codez/kest/compare/v0.1.0...v0.1.1) (2026-11-13)
 
 ### Bug Fixes
