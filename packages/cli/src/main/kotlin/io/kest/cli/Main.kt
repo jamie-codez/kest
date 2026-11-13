@@ -6,7 +6,7 @@ import kotlin.system.exitProcess
 private val HELP = """
 kest: the Kest command line tool
 
-  kest new <name> [--package com.acme] [--template api|worker|microservice] [--orm postgres|mysql|mongo] [--kest-version 0.1.0-SNAPSHOT] [--local <kest checkout>]
+  kest new <name> [--package com.acme] [--template api|worker|microservice] [--orm postgres|mysql|mongo] [--build gradle|maven] [--kest-version 0.1.0-SNAPSHOT] [--local <kest checkout>]
       Creates a project: Gradle build, an AppModule, a first controller, config and tests' place.
   kest generate <schematic> <name> [--path <dir>] [--no-update-module]    (alias: g)
       Writes a file from a template, and adds it to the nearest @Module like `nest g` does.
@@ -30,7 +30,7 @@ fun main(args: Array<String>) {
                 val o = Options.parse(args.drop(1)); val name = o.positional.firstOrNull() ?: fail("usage: kest new <name>")
                 val dir = File(o.flag("dir") ?: name)
                 Project.create(dir, name, o).forEach { out.println("CREATE ${dir.name}/$it") }
-                out.println("\nNext:\n  cd ${dir.path}\n  gradle wrapper   # once, if there is no ./gradlew yet\n  ./gradlew run\n  ./gradlew kest --args=\"g resource orders\"")
+                out.println(if (File(dir, "pom.xml").exists()) "\nNext:\n  cd ${dir.path}\n  mvn compile exec:java" else "\nNext:\n  cd ${dir.path}\n  gradle wrapper   # once, if there is no ./gradlew yet\n  ./gradlew run\n  ./gradlew kest --args=\"g resource orders\"")
             }
             "generate", "g" -> {
                 val o = Options.parse(args.drop(1))

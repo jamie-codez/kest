@@ -14,6 +14,8 @@ object Project {
         val orm = o.flag("orm")
         if (orm != null && orm !in setOf("postgres", "mysql", "mongo")) fail("--orm must be postgres, mysql or mongo")
         val version = o.flag("kest-version") ?: (Main::class.java.`package`.implementationVersion ?: "0.1.0-SNAPSHOT")      // the CLI's own version: a project starts on the release it was made with
+        val build = o.flag("build") ?: "gradle"
+        if (build !in setOf("gradle", "maven")) fail("--build must be gradle or maven")
         val local = o.flag("local")?.let { File(it).canonicalPath }
         val pkgPath = pkg.replace('.', '/')
         val files = LinkedHashMap<String, String>()
@@ -91,9 +93,65 @@ ${if (orm != null && orm != "mongo") """
         files["src/test/kotlin/$pkgPath/AppTest.kt"] = if (orm == null) "package $pkg\n\nimport io.kest.testing.Testing\nimport kotlin.test.Test\nimport kotlin.test.assertTrue\n\nclass AppTest {\n    @Test fun `the application starts`() {\n        val module = Testing.createModule<AppModule>()\n        try { assertTrue(true) } finally { module.close() }\n    }\n}\n"
         else "package $pkg\n\nimport io.kest.core.Kest\nimport kotlin.test.Test\nimport kotlin.test.assertNotNull\n\nclass AppTest {\n    // The application needs a database to start. Point a test at one (or override the repositories with fakes using Testing.createModule { overrideProvider(...) }); this only checks that the module graph is valid.\n    @Test fun `the module graph is valid`() { assertNotNull(Kest.descriptorOf(AppModule::class)) }\n}\n"
         files["kest.json"] = "{\n  \"name\": \"${n.kebab}\",\n  \"package\": \"$pkg\",\n  \"template\": \"$template\"\n}\n"
+        if (build == "maven") {
+            listOf("settings.gradle.kts", "build.gradle.kts", "gradle.properties").forEach { files.remove(it) }
+            files["pom.xml"] = mavenPom(n.kebab, pkg, version, deps)
+            files[".gitignore"] = "target/\n.idea/\n*.iml\n.env\n"
+            files["README.md"] = "# ${n.pascal}\n\nA Kest application, built with Maven.\n\n```\nmvn test\nmvn compile exec:java        # start it\n```\n\nThe Kest packages are on GitHub Packages (a token with `read:packages` in `~/.m2/settings.xml`, server id `github`), or in `~/.m2` after `./gradlew publishToMavenLocal` in a Kest checkout.\nMigration tasks and `./gradlew kest` are Gradle conveniences; install the `kest` tool to generate code.\n"
+        }
         files.forEach { (f, text) -> File(dir, f).also { it.parentFile.mkdirs() }.writeText(text) }
         return files.keys.toList()
     }
+
+    /** A Maven build: the Kest plugin generates the wiring, the Kotlin plugin compiles it with your code. */
+    private fun mavenPom(artifact: String, pkg: String, version: String, deps: List<String>): String = """
+        <?xml version="1.0" encoding="UTF-8"?>
+        <project xmlns="http://maven.apache.org/POM/4.0.0" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 https://maven.apache.org/xsd/maven-4.0.0.xsd">
+          <modelVersion>4.0.0</modelVersion>
+          <groupId>$pkg</groupId><artifactId>$artifact</artifactId><version>1.0.0</version>
+          <properties>
+            <kest.version>$version</kest.version>
+            <kotlin.version>2.3.21</kotlin.version>
+            <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
+          </properties>
+          <repositories>
+            <repository><id>github</id><url>https://maven.pkg.github.com/jamie-codez/kest</url></repository>
+          </repositories>
+          <pluginRepositories>
+            <pluginRepository><id>github</id><url>https://maven.pkg.github.com/jamie-codez/kest</url></pluginRepository>
+          </pluginRepositories>
+          <dependencyManagement><dependencies>
+            <dependency><groupId>io.kest.framework</groupId><artifactId>bom</artifactId><version>${'$'}{kest.version}</version><type>pom</type><scope>import</scope></dependency>
+          </dependencies></dependencyManagement>
+          <dependencies>
+${deps.joinToString("\n") { "            <dependency><groupId>io.kest.framework</groupId><artifactId>$it</artifactId></dependency>" }}
+            <dependency><groupId>org.jetbrains.kotlin</groupId><artifactId>kotlin-stdlib</artifactId><version>${'$'}{kotlin.version}</version></dependency>
+            <dependency><groupId>io.kest.framework</groupId><artifactId>testing</artifactId><scope>test</scope></dependency>
+            <dependency><groupId>org.jetbrains.kotlin</groupId><artifactId>kotlin-test-junit5</artifactId><version>${'$'}{kotlin.version}</version><scope>test</scope></dependency>
+            <dependency><groupId>org.junit.jupiter</groupId><artifactId>junit-jupiter</artifactId><version>5.11.3</version><scope>test</scope></dependency>
+          </dependencies>
+          <build>
+            <plugins>
+              <plugin>
+                <groupId>io.kest.framework</groupId><artifactId>maven-plugin</artifactId><version>${'$'}{kest.version}</version>
+                <executions><execution><goals><goal>process</goal></goals></execution></executions>
+              </plugin>
+              <plugin>
+                <groupId>org.jetbrains.kotlin</groupId><artifactId>kotlin-maven-plugin</artifactId><version>${'$'}{kotlin.version}</version>
+                <configuration><jvmTarget>21</jvmTarget></configuration>
+                <executions>
+                  <execution><id>compile</id><phase>compile</phase><goals><goal>compile</goal></goals>
+                    <configuration><sourceDirs><sourceDir>${'$'}{project.basedir}/src/main/kotlin</sourceDir><sourceDir>${'$'}{project.build.directory}/generated-sources/kest</sourceDir></sourceDirs></configuration></execution>
+                  <execution><id>test-compile</id><phase>test-compile</phase><goals><goal>test-compile</goal></goals>
+                    <configuration><sourceDirs><sourceDir>${'$'}{project.basedir}/src/test/kotlin</sourceDir></sourceDirs></configuration></execution>
+                </executions>
+              </plugin>
+              <plugin><groupId>org.apache.maven.plugins</groupId><artifactId>maven-surefire-plugin</artifactId><version>3.5.2</version></plugin>
+              <plugin><groupId>org.codehaus.mojo</groupId><artifactId>exec-maven-plugin</artifactId><version>3.5.0</version><configuration><mainClass>$pkg.MainKt</mainClass></configuration></plugin>
+            </plugins>
+          </build>
+        </project>
+    """.trimIndent() + "\n"
 
     private fun ormImports(orm: String?) = when (orm) {
         "postgres" -> "import io.kest.orm.OrmModule\nimport io.kest.orm.postgres.postgres\n"
