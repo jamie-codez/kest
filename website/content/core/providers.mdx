@@ -25,6 +25,10 @@ private val tokens: TokenService by inject()
 
 A nullable parameter (`MailerService?`) is optional: it is `null` when nothing provides it.
 
+## Parentheses are optional
+
+`@Injectable` has defaults for everything it takes, so write it bare: `@Injectable class UserService(...)`. Add arguments only when you need them: `@Injectable(scope = Scope.REQUEST)` or `@Injectable(binds = [Mailer::class])`. To inject **configuration values** into a provider, put [`@Value("key")`](/docs/core/configuration#injecting-a-value-with-value) on its constructor parameters.
+
 ## Scopes
 
 | Scope | Meaning |

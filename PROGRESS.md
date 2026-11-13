@@ -132,6 +132,12 @@ See `docs/nestjs-parity.md` and the docs page "What is not built yet". The impor
 - Tests, all over real HTTP: `reflect` ReflectiveAppTest, `examples/scala-api`, `examples/groovy-api`, `packages/clojure`.
 - Not done: ORM, GraphQL, WebSocket and microservice handlers on the reflective path (they need generated code); Scala/Groovy guards, interceptors and filters are covered by the shared reader but not tested per language.
 
+## Round: landing page and @Value
+
+- Landing page shows the same application in Kotlin, Java, Groovy, Scala and Clojure, highlighted at build time with shiki (light and dark).
+- `@Value("key", default = "...")` on constructor parameters: typed configuration injection (processor-generated for Kotlin and Java, read at start-up for Scala and Groovy). Tests: `parity.ValueInjectionTest` (2), `reflect` ReflectiveValueTest (1). `@Injectable` was already usable without parentheses; documented.
+- Not done: class-level binding such as `@ConfigProperties("prefix")` (use `registerAs` or `config.bind<T>()`).
+
 ## Plan (set by the user, in this order)
 
 1. ~~Support for Scala, Groovy and Clojure.~~ Done.

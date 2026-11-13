@@ -232,7 +232,13 @@ fun buildProvider(decl: KSClassDeclaration, report: (String) -> Unit): ProviderI
             }
             return@forEach
         }
-        if (target?.fqn == "io.kest.core.ForwardRef") {
+        val value = p.annotation("io.kest.config.Value")
+        if (value != null) {
+            val key = value.string("value"); val dflt = value.string("default").takeIf { it != "\u0000" }
+            val text = t.makeNotNullable().render()
+            deps += Dep(p.name!!.asString(), target ?: decl, hasDefault = false, nullable = t.isMarkedNullable, lazy = false,
+                expr = "(r.get(io.kest.config.ConfigService::class).injected(${kstr(key)}, kotlin.reflect.typeOf<$text>(), ${dflt?.let { kstr(it) } ?: "null"}, ${t.isMarkedNullable}) as $text${if (t.isMarkedNullable) "?" else ""})")
+        } else if (target?.fqn == "io.kest.core.ForwardRef") {
             val inner = t.arguments.firstOrNull()?.type?.resolve()?.declaration as? KSClassDeclaration
             if (inner == null) report("${decl.fqn}: '${p.name?.asString()}' is a ForwardRef of a type Kest cannot inject")
             else deps += Dep(p.name!!.asString(), inner, hasDefault = false, nullable = false, lazy = false, forward = true,

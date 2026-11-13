@@ -43,3 +43,15 @@ class ReflectiveAppTest {
         } finally { server.stop(); app.close() }
     }
 }
+
+@Injectable class Settings(@io.kest.config.Value("app.name") val name: String, @io.kest.config.Value("app.port", default = "8080") val port: Int)
+@Module(imports = [io.kest.config.ConfigModule::class], providers = [Settings::class]) class SettingsApp
+
+class ReflectiveValueTest {
+    @Test fun `@Value works without generated code`() {
+        val app = Kest.create<SettingsApp> { import(io.kest.config.ConfigModule.forRoot { ignoreEnvFile = true; ignoreEnvVars = true; load({ mapOf("app" to mapOf("name" to "kest")) }) }) }
+        val s = app.get(Settings::class)
+        assertEquals("kest", s.name); assertEquals(8080, s.port)
+        app.close()
+    }
+}

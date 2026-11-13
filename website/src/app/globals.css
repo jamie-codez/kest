@@ -200,3 +200,8 @@ body { font-feature-settings: "cv11", "ss01"; -webkit-font-smoothing: antialiase
 /* mermaid */
 .mermaid-figure { display: flex; justify-content: center; padding: 1.4rem 1rem; border: 1px solid var(--border); border-radius: 0.8rem; background: var(--code-bg); overflow-x: auto; margin: 1.3rem 0; }
 .mermaid-figure svg { max-width: 100%; height: auto; }
+
+/* landing-page code sample (shiki, light and dark from CSS variables) */
+.hero-code pre { background: transparent !important; margin: 0; font-family: var(--font-mono, ui-monospace, monospace); }
+.hero-code span[style*="--shiki-light"] { color: var(--shiki-light); }
+.dark .hero-code span[style*="--shiki-light"] { color: var(--shiki-dark); }

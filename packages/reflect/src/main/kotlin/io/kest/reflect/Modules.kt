@@ -53,6 +53,13 @@ internal object ProviderReader {
         return ProviderDef(type = cls.kotlin, binds = injectable?.binds?.toList() ?: emptyList(), scope = injectable?.scope ?: Scope.SINGLETON, attachments = attachments, factory = factory(cls))
     }
 
+    /** `@Value("key", default = "...")`: read from the `ConfigService` the application imported. */
+    private fun valueDep(annotation: Annotation, type: kotlin.reflect.KType, optional: Boolean): (Resolver) -> Any? {
+        val a = annotation as io.kest.config.Value
+        val dflt = a.default.takeIf { it != io.kest.config.Value.NONE }
+        return { r -> r.get(io.kest.config.ConfigService::class).injected(a.value, type, dflt, optional) }
+    }
+
     /** The public constructor with the most parameters, each filled from the container (or by `@Inject("name")`, or null for a `@Nullable` one that is missing). */
     private fun factory(cls: Class<*>): (Resolver) -> Any {
         val ctor = cls.constructors.filter { Modifier.isPublic(it.modifiers) }.maxByOrNull { it.parameterCount }
@@ -63,7 +70,9 @@ internal object ProviderReader {
             val wrapped = p.type == Optional::class.java
             val target = if (wrapped) (p.parameterizedType as? java.lang.reflect.ParameterizedType)?.actualTypeArguments?.firstOrNull()?.rawClass ?: Any::class.java else p.type
             @Suppress("UNCHECKED_CAST") val kclass = target.kotlin as KClass<Any>
+            val value = p.annotations.firstOrNull { it.annotationClass.java.name == "io.kest.config.Value" }
             when {
+                value != null -> valueDep(value, p.parameterizedType.toKType(), nullable || wrapped).let { dep -> if (wrapped) { r: Resolver -> Optional.ofNullable(dep(r)) } else dep }
                 token != null -> { r: Resolver -> if (nullable) r.getOrNull(Token<Any>(token)) else r.get(Token<Any>(token)) }
                 p.type == Resolver::class.java -> { r: Resolver -> r }
                 wrapped -> { r: Resolver -> Optional.ofNullable(r.getOrNull(kclass)) }

@@ -8,6 +8,22 @@ import java.util.Properties
 
 class ConfigException(message: String) : RuntimeException(message)
 
+/**
+ * Injects one configuration value into a constructor parameter, converted to the parameter's type (Spring's `@Value`, NestJS `configService.get(...)`):
+ * ```
+ * @Injectable
+ * class Mailer(@Value("mail.host") val host: String, @Value("mail.port", default = "587") val port: Int, @Value("mail.cc") val cc: List<String>?)
+ * ```
+ * A parameter with no default and a non-null type fails start-up with the key's name when the value is missing; a nullable parameter gets null.
+ * Needs `ConfigModule.forRoot { ... }` imported, as any use of [ConfigService] does. Works in Kotlin and Java (the processor generates the lookup)
+ * and in Scala and Groovy (read at start-up).
+ */
+@Target(AnnotationTarget.VALUE_PARAMETER)
+@Retention(AnnotationRetention.RUNTIME)
+annotation class Value(val value: String, val default: String = NONE) {
+    companion object { const val NONE = "\u0000" }
+}
+
 class ConfigOptions {
     /** `.env` files; for a key in more than one, the first file listed wins (NestJS `envFilePath`). */
     var envFiles: List<String> = listOf(".env")
@@ -103,6 +119,13 @@ class ConfigService(private val values: Map<String, String>, private val prefix:
     @kotlin.jvm.JvmName("getOrThrowTyped")
     inline fun <reified T : Any> getOrThrow(key: String): T = convertType(key, kotlin.reflect.typeOf<T>()) ?: throw ConfigException("Missing required configuration '${prefix0(key)}'")
     @PublishedApi internal fun prefix0(key: String) = k(key)
+
+    /** What `@Value` calls: the value of [key] converted to [type], else [default] (converted the same way), else null when [optional], else an error naming the key. */
+    fun injected(key: String, type: kotlin.reflect.KType, default: String?, optional: Boolean): Any? {
+        val source = if (default != null && get(key) == null) ConfigService(values + (k(key) to default), "") else this
+        val found = source.convertType<Any>(if (source === this) key else k(key), type)
+        return found ?: if (optional) null else throw ConfigException("Missing required configuration '${k(key)}' (needed by @Value)")
+    }
 
     /** Java: `config.get("port", Integer.class)`. */
     fun <T : Any> get(key: String, type: Class<T>): T? = convert(key, type.kotlin)

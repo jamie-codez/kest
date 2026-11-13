@@ -44,6 +44,29 @@ db:
 
 reads as `app.name`, `app.port`, `app.tags` (the list joined with commas, for `getList`), `app.tags.0`, `app.limits.1.name`, `app.limits.1.max`, `db.url`. `null` values are absent. A file that is not a JSON or YAML **object**, or does not parse, stops startup with a `ConfigException` naming the file.
 
+## Injecting a value with `@Value`
+
+Instead of injecting `ConfigService` and reading keys, put the value on a constructor parameter. Kest reads it, converts it to the parameter's type, and passes it in:
+
+```kotlin
+@Injectable
+class Mailer(
+    @Value("mail.host") val host: String,
+    @Value("mail.port", default = "587") val port: Int,
+    @Value("mail.timeout", default = "30s") val timeout: Duration,
+    @Value("mail.cc") val cc: List<String>?,        // null when not set
+)
+```
+
+- A key with no default and a non-null type that is **missing stops start-up** with `Missing required configuration 'mail.host' (needed by @Value)`.
+- A **nullable** parameter (`String?`, or a `@Nullable` / `java.util.Optional` one) is `null` when missing.
+- `default` is a string, converted the same way as the value (`"587"` becomes `587`, `"30s"` a `Duration`, `"a,b"` a `List`).
+- The usual conversions apply: `String`, numbers, `Boolean`, `Duration`, enums, `List<T>`, `URI`, `UUID`, dates. A value that does not convert fails start-up and names the key.
+- Environment names still win: `mail.host` is overridden by `MAIL_HOST`.
+- It works in **Kotlin and Java** (the processor generates the lookup, so a wrong type is not possible), and in **Scala and Groovy** (read at start-up). `ConfigModule` must be imported, as for any use of the config.
+
+For a whole section as an object, use `registerAs` with `@Inject("config:name")` or `config.bind<T>("section")` below.
+
 ## Reading values
 
 ```kotlin

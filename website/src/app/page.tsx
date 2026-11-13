@@ -3,6 +3,9 @@ import { Activity, ArrowRight, Boxes, Database, LifeBuoy, Lock, Network, ShieldC
 import { SiteHeader } from "@/components/site-header";
 import { LogoMark } from "@/components/logo";
 import { buttonVariants } from "@/components/ui/button";
+import { codeToHtml } from "shiki";
+import { CodeTabs } from "@/components/code-tabs";
+import { HERO_SAMPLES } from "@/lib/hero-code";
 
 const FEATURES = [
   { icon: ShieldCheck, title: "Wiring checked at build time", body: "A KSP processor reads your modules and fails the build on a missing provider, a cycle or an unexported dependency. No reflection at start-up, and circular dependencies have explicit escape hatches (ForwardRef, forwardImports)." },
@@ -16,7 +19,11 @@ const FEATURES = [
   { icon: Terminal, title: "Kotlin, Java and a CLI", body: "Install the kest tool, generate a project and resources, or start from plain Gradle. Releases are automatic from Conventional Commits." },
 ];
 
-export default function Home() {
+export default async function Home() {
+  const samples = await Promise.all(HERO_SAMPLES.map(async (x) => ({
+    id: x.id, label: x.label,
+    html: await codeToHtml(x.code, { lang: x.lang, themes: { light: "github-light", dark: "github-dark" }, defaultColor: false }),
+  })));
   return (
     <>
       <SiteHeader />
@@ -25,26 +32,14 @@ export default function Home() {
           <div className="pointer-events-none absolute inset-0 -z-10 bg-[radial-gradient(60rem_30rem_at_50%_-10%,color-mix(in_oklch,var(--primary)_14%,transparent),transparent)]" />
           <div className="mx-auto max-w-4xl px-6 py-20 text-center sm:py-28">
             <LogoMark className="mx-auto mb-6 size-16 drop-shadow-lg" />
-            <span className="inline-flex items-center rounded-full border bg-card px-3 py-1 font-mono text-xs text-muted-foreground">0.1.0-SNAPSHOT · JDK 21 · Kotlin + Java</span>
+            <span className="inline-flex items-center rounded-full border bg-card px-3 py-1 font-mono text-xs text-muted-foreground">JDK 21 · Kotlin, Java, Scala, Groovy, Clojure</span>
             <h1 className="mt-6 text-4xl font-bold tracking-tight sm:text-6xl">A NestJS-style framework<br /><span className="text-primary">for the JVM</span></h1>
             <p className="mx-auto mt-6 max-w-2xl text-lg text-muted-foreground">Modules, dependency injection and controllers, wired at compile time by a KSP processor instead of discovered through reflection at startup.</p>
             <div className="mt-9 flex flex-wrap justify-center gap-3">
               <Link href="/docs/getting-started" className={buttonVariants({ size: "lg" })}>Get started <ArrowRight className="size-4" /></Link>
               <Link href="/docs/reference/roadmap" className={buttonVariants({ size: "lg", variant: "outline" })}>Roadmap</Link>
             </div>
-            <pre className="mx-auto mt-14 max-w-2xl overflow-x-auto rounded-xl border bg-card p-5 text-left font-mono text-[0.8rem] leading-relaxed shadow-sm"><code>{`@Controller("/users")
-class UserController(private val users: UserService) {
-
-    @Post
-    fun create(@Body body: CreateUserDto): UserDto = users.register(body)
-
-    @Get("/{id}")
-    fun get(@Param id: String): UserDto =
-        users.find(id) ?: throw NotFoundException("user $id not found")
-}
-
-@Module(providers = [UserService::class], controllers = [UserController::class])
-class UsersModule`}</code></pre>
+            <CodeTabs samples={samples} />
           </div>
         </section>
         <section className="mx-auto max-w-6xl px-6 py-20">

@@ -2,6 +2,8 @@ description = "Kest for Scala, Groovy and any JVM language: reads @Module, @Cont
 dependencies {
     api(project(":http-server"))
     api(project(":validation"))
+    compileOnly(project(":config"))      // @Value is read only when the application has the config package
+    testImplementation(project(":config"))
     implementation("org.jetbrains.kotlin:kotlin-reflect:2.3.21")
     testImplementation(project(":http-server-jdk"))
     testImplementation(project(":json-jackson"))
