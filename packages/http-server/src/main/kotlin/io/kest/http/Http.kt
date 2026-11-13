@@ -71,10 +71,11 @@ enum class HttpStatus(val code: Int, val reason: String) {
     BAD_REQUEST(400, "Bad Request"), UNAUTHORIZED(401, "Unauthorized"), PAYMENT_REQUIRED(402, "Payment Required"),
     FORBIDDEN(403, "Forbidden"), NOT_FOUND(404, "Not Found"), METHOD_NOT_ALLOWED(405, "Method Not Allowed"),
     NOT_ACCEPTABLE(406, "Not Acceptable"), REQUEST_TIMEOUT(408, "Request Timeout"), CONFLICT(409, "Conflict"),
-    GONE(410, "Gone"), PAYLOAD_TOO_LARGE(413, "Payload Too Large"), UNSUPPORTED_MEDIA_TYPE(415, "Unsupported Media Type"),
-    UNPROCESSABLE_ENTITY(422, "Unprocessable Entity"), LOCKED(423, "Locked"), TOO_MANY_REQUESTS(429, "Too Many Requests"),
+    GONE(410, "Gone"), PRECONDITION_FAILED(412, "Precondition Failed"), PAYLOAD_TOO_LARGE(413, "Payload Too Large"), UNSUPPORTED_MEDIA_TYPE(415, "Unsupported Media Type"),
+    I_AM_A_TEAPOT(418, "I'm a teapot"), MISDIRECTED_REQUEST(421, "Misdirected Request"), UNPROCESSABLE_ENTITY(422, "Unprocessable Entity"), LOCKED(423, "Locked"), TOO_MANY_REQUESTS(429, "Too Many Requests"),
     INTERNAL_SERVER_ERROR(500, "Internal Server Error"), NOT_IMPLEMENTED(501, "Not Implemented"),
-    BAD_GATEWAY(502, "Bad Gateway"), SERVICE_UNAVAILABLE(503, "Service Unavailable"), GATEWAY_TIMEOUT(504, "Gateway Timeout");
+    BAD_GATEWAY(502, "Bad Gateway"), SERVICE_UNAVAILABLE(503, "Service Unavailable"), GATEWAY_TIMEOUT(504, "Gateway Timeout"),
+    HTTP_VERSION_NOT_SUPPORTED(505, "HTTP Version Not Supported");
 
     companion object {
         fun fromCode(code: Int): HttpStatus? = entries.firstOrNull { it.code == code }
@@ -99,15 +100,24 @@ open class HttpException(
 }
 
 open class BadRequestException(message: String = "Bad Request") : HttpException(HttpStatus.BAD_REQUEST, message)
-class UnauthorizedException(message: String = "Unauthorized") : HttpException(HttpStatus.UNAUTHORIZED, message)
-class ForbiddenException(message: String = "Forbidden") : HttpException(HttpStatus.FORBIDDEN, message)
-class NotFoundException(message: String = "Not Found") : HttpException(HttpStatus.NOT_FOUND, message)
-class MethodNotAllowedException(message: String = "Method Not Allowed") : HttpException(HttpStatus.METHOD_NOT_ALLOWED, message)
-class ConflictException(message: String = "Conflict") : HttpException(HttpStatus.CONFLICT, message)
-class GoneException(message: String = "Gone") : HttpException(HttpStatus.GONE, message)
-class PayloadTooLargeException(message: String = "Payload Too Large") : HttpException(HttpStatus.PAYLOAD_TOO_LARGE, message)
-class UnsupportedMediaTypeException(message: String = "Unsupported Media Type") : HttpException(HttpStatus.UNSUPPORTED_MEDIA_TYPE, message)
-class UnprocessableEntityException(message: String = "Unprocessable Entity") : HttpException(HttpStatus.UNPROCESSABLE_ENTITY, message)
-class TooManyRequestsException(message: String = "Too Many Requests") : HttpException(HttpStatus.TOO_MANY_REQUESTS, message)
-class InternalServerErrorException(message: String = "Internal Server Error") : HttpException(HttpStatus.INTERNAL_SERVER_ERROR, message)
-class ServiceUnavailableException(message: String = "Service Unavailable") : HttpException(HttpStatus.SERVICE_UNAVAILABLE, message)
+open class UnauthorizedException(message: String = "Unauthorized") : HttpException(HttpStatus.UNAUTHORIZED, message)
+open class ForbiddenException(message: String = "Forbidden") : HttpException(HttpStatus.FORBIDDEN, message)
+open class NotFoundException(message: String = "Not Found") : HttpException(HttpStatus.NOT_FOUND, message)
+open class MethodNotAllowedException(message: String = "Method Not Allowed") : HttpException(HttpStatus.METHOD_NOT_ALLOWED, message)
+open class ConflictException(message: String = "Conflict") : HttpException(HttpStatus.CONFLICT, message)
+open class GoneException(message: String = "Gone") : HttpException(HttpStatus.GONE, message)
+open class PayloadTooLargeException(message: String = "Payload Too Large") : HttpException(HttpStatus.PAYLOAD_TOO_LARGE, message)
+open class UnsupportedMediaTypeException(message: String = "Unsupported Media Type") : HttpException(HttpStatus.UNSUPPORTED_MEDIA_TYPE, message)
+open class UnprocessableEntityException(message: String = "Unprocessable Entity") : HttpException(HttpStatus.UNPROCESSABLE_ENTITY, message)
+open class TooManyRequestsException(message: String = "Too Many Requests") : HttpException(HttpStatus.TOO_MANY_REQUESTS, message)
+open class InternalServerErrorException(message: String = "Internal Server Error") : HttpException(HttpStatus.INTERNAL_SERVER_ERROR, message)
+open class ServiceUnavailableException(message: String = "Service Unavailable") : HttpException(HttpStatus.SERVICE_UNAVAILABLE, message)
+open class NotAcceptableException(message: String = "Not Acceptable") : HttpException(HttpStatus.NOT_ACCEPTABLE, message)
+open class RequestTimeoutException(message: String = "Request Timeout") : HttpException(HttpStatus.REQUEST_TIMEOUT, message)
+open class PreconditionFailedException(message: String = "Precondition Failed") : HttpException(HttpStatus.PRECONDITION_FAILED, message)
+open class ImATeapotException(message: String = "I'm a teapot") : HttpException(HttpStatus.I_AM_A_TEAPOT, message)
+open class MisdirectedException(message: String = "Misdirected Request") : HttpException(HttpStatus.MISDIRECTED_REQUEST, message)
+open class NotImplementedException(message: String = "Not Implemented") : HttpException(HttpStatus.NOT_IMPLEMENTED, message)
+open class BadGatewayException(message: String = "Bad Gateway") : HttpException(HttpStatus.BAD_GATEWAY, message)
+open class GatewayTimeoutException(message: String = "Gateway Timeout") : HttpException(HttpStatus.GATEWAY_TIMEOUT, message)
+open class HttpVersionNotSupportedException(message: String = "HTTP Version Not Supported") : HttpException(HttpStatus.HTTP_VERSION_NOT_SUPPORTED, message)

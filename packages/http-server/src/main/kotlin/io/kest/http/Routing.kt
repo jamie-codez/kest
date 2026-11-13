@@ -443,9 +443,14 @@ class HttpApplication(
         container.getOrNull(type) ?: (builtinFor(type, container) as T?)
             ?: throw KestException("$what ${type.qualifiedName} is not a provider. Annotate it @Injectable and list it in a module's providers.")
 
+    /** The built-in handler of last resort; filters that extend [BaseExceptionFilter] are given the error reporters too, so `super.catch` reports like the default does. */
+    private val fallback = BaseExceptionFilter().also { it.reporters = options.reporters }
+    private fun wire(instance: Any) { if (instance is BaseExceptionFilter) instance.reporters = options.reporters }
+
     init {
+        options.filters.forEach(::wire)
         val cache = HashMap<KClass<*>, Any>()
-        fun <T : Any> get(type: KClass<out T>, what: String): T { @Suppress("UNCHECKED_CAST") return cache.getOrPut(type) { resolve(type, what) } as T }
+        fun <T : Any> get(type: KClass<out T>, what: String): T { @Suppress("UNCHECKED_CAST") return cache.getOrPut(type) { resolve(type, what).also(::wire) } as T }
 
         val moduleOf = java.util.IdentityHashMap<ProviderDef, KClass<*>>().also { m -> container.modules.forEach { mod -> mod.controllers.forEach { m[it] = mod.type } } }
         val all = container.controllerDefs().flatMap { def ->
@@ -587,15 +592,7 @@ class HttpApplication(
                 if (r != null) return r.withHeaders(extra)
             }
         }
-        return when (e) {
-            is HttpException -> error(e.status, e.message ?: reasonPhrase(e.status), extra, e.error, e.details)
-            is io.kest.core.InvalidPagingException -> error(400, e.message ?: "Invalid paging", extra)
-            else -> {
-                io.kest.core.Logger("ExceptionsHandler").error("Unhandled exception${exec?.let { " on ${it.request.method} ${it.request.path}" } ?: ""}: ${e.message ?: e.javaClass.simpleName}", e)
-                options.reporters.forEach { r -> try { r.report(e, exec?.request) } catch (_: Throwable) { /* a failing reporter must not change the answer */ } }
-                error(500, "Internal server error", extra)
-            }
-        }
+        return fallback.respond(e, exec?.request, extra)
     }
 
     private fun toResponse(route: Route, ctx: HttpContext, result: Any?): HttpResponse {
@@ -623,25 +620,8 @@ class HttpApplication(
     }
 
     /** Hand-written JSON so error responses never depend on the codec working. Shape matches NestJS. */
-    private fun error(
-        status: Int, message: String, extra: Map<String, String> = emptyMap(),
-        error: String = reasonPhrase(status), details: List<String> = emptyList(),
-    ): HttpResponse {
-        val msg = if (details.isEmpty()) quote(message) else details.joinToString(",", "[", "]") { quote(it) }
-        val body = """{"statusCode":$status,"message":$msg,"error":${quote(error)}}"""
-        return HttpResponse(status, mapOf("content-type" to "application/json") + extra, body.toByteArray())
-    }
-
-    private fun quote(s: String): String = buildString {
-        append('"')
-        for (c in s) when {
-            c == '"' -> append("\\\"")
-            c == '\\' -> append("\\\\")
-            c < ' ' -> append("\\u%04x".format(c.code))
-            else -> append(c)
-        }
-        append('"')
-    }
+    private fun error(status: Int, message: String, extra: Map<String, String> = emptyMap(), error: String = reasonPhrase(status), details: List<String> = emptyList()): HttpResponse =
+        jsonError(status, message, extra, error, details)
 }
 
 /** A `@NonBlocking` route running on an I/O thread. */

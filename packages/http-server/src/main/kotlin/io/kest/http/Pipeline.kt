@@ -58,6 +58,52 @@ annotation class Intercepted(val interceptor: KClass<out Interceptor>)
 
 // ---- Exception filters ----
 
+/** The JSON error every built-in handler writes: `{"statusCode":404,"message":"...","error":"Not Found"}` (`message` is a list when [details] has several entries). */
+internal fun jsonError(status: Int, message: String, extra: Map<String, String> = emptyMap(), error: String = reasonPhrase(status), details: List<String> = emptyList()): HttpResponse {
+    fun quote(s: String): String = buildString {
+        append('"')
+        for (c in s) when { c == '"' -> append("\\\""); c == '\\' -> append("\\\\"); c < ' ' -> append("\\u%04x".format(c.code)); else -> append(c) }
+        append('"')
+    }
+    val msg = if (details.isEmpty()) quote(message) else details.joinToString(",", "[", "]") { quote(it) }
+    val body = """{"statusCode":$status,"message":$msg,"error":${quote(error)}}"""
+    return HttpResponse(status, mapOf("content-type" to "application/json") + extra, body.toByteArray())
+}
+
+/**
+ * The framework's own handler for exceptions nobody else handled: NestJS `BaseExceptionFilter`. It is what answers when no filter or advice does:
+ *  - an [HttpException] (`NotFoundException`, `ForbiddenException`, validation errors...) becomes its status with the standard body;
+ *  - an invalid paging request becomes a `400`;
+ *  - anything else is **logged**, reported to every `ErrorReporter` (Sentry...), and answered with `500 Internal server error`, never leaking the message.
+ *
+ * Extend it to add your own behaviour and still get the standard answers: handle what you care about, and delegate the rest with `super.catch(...)`:
+ * ```
+ * @Catch(global = true)
+ * class AuditingFilter(private val audit: Audit) : BaseExceptionFilter() {
+ *     override suspend fun catch(exception: Throwable, ctx: ExecutionContext): HttpResponse? {
+ *         audit.record(ctx.request.path, exception)
+ *         return super.catch(exception, ctx)               // the standard JSON error
+ *     }
+ * }
+ * ```
+ */
+open class BaseExceptionFilter : ExceptionFilter {
+    @Volatile internal var reporters: List<ErrorReporter> = emptyList()
+
+    override suspend fun catch(exception: Throwable, ctx: ExecutionContext): HttpResponse? = respond(exception, ctx.request)
+
+    /** The standard answer for [exception]. [extraHeaders] are added to it (for example `allow` on a 405). */
+    open fun respond(exception: Throwable, request: HttpRequest?, extraHeaders: Map<String, String> = emptyMap()): HttpResponse = when (exception) {
+        is HttpException -> jsonError(exception.status, exception.message ?: reasonPhrase(exception.status), extraHeaders, exception.error, exception.details)
+        is io.kest.core.InvalidPagingException -> jsonError(400, exception.message ?: "Invalid paging", extraHeaders)
+        else -> {
+            io.kest.core.Logger("ExceptionsHandler").error("Unhandled exception${request?.let { " on ${it.method} ${it.path}" } ?: ""}: ${exception.message ?: exception.javaClass.simpleName}", exception)
+            reporters.forEach { r -> try { r.report(exception, request) } catch (_: Throwable) { /* a failing reporter must not change the answer */ } }
+            jsonError(500, "Internal server error", extraHeaders)
+        }
+    }
+}
+
 /**
  * Turns an exception into a response. List the exception types in [catches] (empty = everything). Return null to decline and
  * let the next filter, or the default handler, deal with it. Handler filters run first, then the controller's, then global ones.
