@@ -1,3 +1,10 @@
+## [0.1.1](https://github.com/jamie-codez/kest/compare/v0.1.0...v0.1.1) (2026-11-13)
+
+### Bug Fixes
+
+* **cli:** release only the versioned CLI and download it through the GitHub API ([bfd7bb7](https://github.com/jamie-codez/kest/commit/bfd7bb724412a99d78a2c432ff96296e44511762))
+* **processor:** read Lazy relations from the written type, not only the resolved one ([632ecd1](https://github.com/jamie-codez/kest/commit/632ecd17e40f6dce6631130694d0eb9038ee1a8b))
+
 ## [0.1.0](https://github.com/jamie-codez/kest/compare/v0.0.0...v0.1.0) (2026-11-13)
 
 ### Features
