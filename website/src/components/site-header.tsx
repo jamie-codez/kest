@@ -23,7 +23,7 @@ export function SiteHeader({ docs = false }: { docs?: boolean }) {
         <nav className="ml-6 hidden items-center gap-1 text-sm md:flex">
           <Link href="/docs/introduction" className="rounded-md px-3 py-1.5 text-muted-foreground hover:text-foreground">Docs</Link>
           <Link href="/docs/reference/packages" className="rounded-md px-3 py-1.5 text-muted-foreground hover:text-foreground">Packages</Link>
-          <Link href="/docs/reference/gaps" className="rounded-md px-3 py-1.5 text-muted-foreground hover:text-foreground">Roadmap</Link>
+          <Link href="/docs/reference/roadmap" className="rounded-md px-3 py-1.5 text-muted-foreground hover:text-foreground">Roadmap</Link>
         </nav>
         <div className="ml-auto flex items-center gap-2">
           <SearchDialog />

@@ -218,6 +218,7 @@ export const NAV: NavSection[] = [
     { title: "CI/CD integration", slug: "devtools/ci-cd", status: "done" },
   ] },
   { title: "Kest", items: [
+    { title: "Roadmap", slug: "reference/roadmap", status: "done" },
     { title: "Migration guide", slug: "reference/migrating-from-nestjs", status: "done" },
     { title: "Going to production", slug: "reference/production", status: "done" },
     { title: "Architecture", slug: "architecture", status: "done" },

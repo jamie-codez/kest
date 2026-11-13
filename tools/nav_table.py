@@ -38,6 +38,6 @@ SECTIONS = [
  ("FAQ", [("HTTP adapter","faq/http-adapter",D),("Keep-Alive connections","faq/keep-alive-connections",D),("Global path prefix","faq/global-path-prefix",D),("Raw body","faq/raw-body",D),("Hybrid application","faq/hybrid-application",D),
    ("HTTPS & multiple servers","faq/https-and-multiple-servers",D),("Request lifecycle","faq/request-lifecycle",D),("Common errors","faq/common-errors",D),("Version compatibility","faq/version-compatibility",D)]),
  ("Devtools", [("Overview","devtools/overview",D),("CI/CD integration","devtools/ci-cd",D)]),
- ("Kest", [("Migration guide","reference/migrating-from-nestjs",D),("Going to production","reference/production",D),("Architecture","architecture",D),("Concurrency model","concurrency",D),("Using Kest from Java","guides/java",D),
+ ("Kest", [("Roadmap","reference/roadmap",D),("Migration guide","reference/migrating-from-nestjs",D),("Going to production","reference/production",D),("Architecture","architecture",D),("Concurrency model","concurrency",D),("Using Kest from Java","guides/java",D),
    ("Examples","reference/examples",P),("Package catalogue","reference/packages",D),("What is not built yet","reference/gaps",D),("API reference","reference/api",T),("Benchmarks","reference/benchmarks",D)]),
 ]

@@ -14,7 +14,7 @@ Test modules: `examples/store-api`, `java-api`, `parity`, `microservices-tests`,
 | Providers, constructor injection | `@Injectable`, checked at build time | Done |
 | Modules, `imports`/`exports`, global modules | `@Module`, `global = true` | Done (one provider per type across the app, not per module) |
 | Middleware | `Middleware`, `useMiddleware(forRoutes, exclude)` | Done |
-| Exception filters, `@Catch`, `@UseFilters` | `ExceptionFilter`, `@UseFilters` | Done |
+| Exception filters, `@Catch`, `@UseFilters`, `BaseExceptionFilter`, built-in HTTP exceptions | `ExceptionFilter`, `@Catch`, `@UseFilters`, open `BaseExceptionFilter` (extend and `super.catch`), the full NestJS exception set (`NotAcceptable`, `RequestTimeout`, `PreconditionFailed`, `ImATeapot`, `NotImplemented`, `BadGateway`, `GatewayTimeout`, `HttpVersionNotSupported`...) | Done |
 | Pipes: `ValidationPipe`, `Parse*Pipe`, `DefaultValuePipe`, custom | typed binding, `@Query(defaultValue)`, `ValidationPipe`, `Pipe`, `@UsePipes` | Done |
 | Guards, `@UseGuards`, roles | `Guard`, `@UseGuards`, `@Role`/`@Roles` | Done |
 | Interceptors | `Interceptor`, `@UseInterceptors`; logging, timeout, cache | Done |
@@ -32,6 +32,7 @@ Test modules: `examples/store-api`, `java-api`, `parity`, `microservices-tests`,
 | Circular dependencies, `forwardRef` | `by inject()` | Done |
 | Module reference (`ModuleRef.get/resolve/create`) | `Container`: `get`, `resolve`, `create` | Done |
 | Lazy-loading modules | `LazyModuleLoader`, `Container.load(...)` | Partial (services only: routes and startup-read handlers are not added later) |
+| `forwardRef` (providers and modules), `ModuleRef` | `ForwardRef<T>` constructor parameter, `by inject()`, `@Module(forwardImports = [...])`, `Container.get` | Done |
 | Router module, sub-domain routing | `routeModule(Module::class, "/path")`; `@Controller(host = ":tenant.example.com")` + `@HostParam` | Done |
 | AsyncLocalStorage | `RequestContext` / `useRequestContext` | Done |
 | Execution context, `ArgumentsHost` | `ExecutionContext` with annotations of handler and controller | Partial (HTTP-centred; guards on other transports get the message as an HTTP-like request) |

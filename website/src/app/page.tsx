@@ -1,16 +1,19 @@
 import Link from "next/link";
-import { ArrowRight, Boxes, Database, Gauge, Network, ShieldCheck, Workflow } from "lucide-react";
+import { Activity, ArrowRight, Boxes, Database, LifeBuoy, Lock, Network, ShieldCheck, Sparkles, Terminal } from "lucide-react";
 import { SiteHeader } from "@/components/site-header";
 import { LogoMark } from "@/components/logo";
 import { buttonVariants } from "@/components/ui/button";
 
 const FEATURES = [
-  { icon: ShieldCheck, title: "Wiring checked at build time", body: "A KSP processor reads your modules and fails the build on a missing provider, a cycle or an unexported dependency. No reflection at runtime." },
-  { icon: Boxes, title: "The NestJS vocabulary", body: "Modules, providers, controllers, guards, interceptors, pipes and filters, with the same ideas and almost the same names." },
-  { icon: Database, title: "ORM on three databases", body: "One generated mapper serves PostgreSQL, MySQL and MongoDB. Relations, cascades, lazy properties, migrations and atomic writes." },
-  { icon: Network, title: "Messaging included", body: "TCP, Redis, NATS, MQTT, RabbitMQ, Kafka and gRPC behind one handler model, plus WebSockets, queues and CQRS." },
-  { icon: Gauge, title: "Measured, not claimed", body: "A load generator ships with the repo. The numbers, including the ones that are not flattering, are on the benchmarks page." },
-  { icon: Workflow, title: "Kotlin and Java", body: "Records, plain classes and Java annotations work for entities, DTOs, controllers and guards." },
+  { icon: ShieldCheck, title: "Wiring checked at build time", body: "A KSP processor reads your modules and fails the build on a missing provider, a cycle or an unexported dependency. No reflection at start-up, and circular dependencies have explicit escape hatches (ForwardRef, forwardImports)." },
+  { icon: Boxes, title: "The NestJS vocabulary", body: "Modules, providers, controllers, guards, interceptors, pipes, filters and a built-in exception handler, with the same ideas and almost the same names." },
+  { icon: Database, title: "ORM on three databases", body: "One generated mapper serves PostgreSQL, MySQL and MongoDB: relations, migrations, transactions, page and cursor pagination, a typed query DSL." },
+  { icon: Network, title: "REST, GraphQL, WebSockets, gRPC", body: "OpenAPI docs with a sandbox, schema-first or code-first GraphQL with federation, WebSockets with a Redis adapter, and microservices over six transports." },
+  { icon: LifeBuoy, title: "Built for production", body: "Circuit breakers, idempotency keys, a transactional outbox, durable workflows, distributed locks, webhooks and health checks, with guides that explain each one." },
+  { icon: Activity, title: "Observable from day one", body: "Metrics, traces and logs to Grafana's LGTM stack, errors to Sentry from every component, a live dashboard and ready-made alert rules." },
+  { icon: Lock, title: "Security included", body: "JWT, API keys, social login with Google, Apple, Microsoft, X, Facebook and GitHub, CSRF, rate limiting, hashing and encryption." },
+  { icon: Sparkles, title: "AI ready", body: "Call models, give them your methods as tools, build agents and search by meaning, or serve your app to assistants over MCP." },
+  { icon: Terminal, title: "Kotlin, Java and a CLI", body: "Install the kest tool, generate a project and resources, or start from plain Gradle. Releases are automatic from Conventional Commits." },
 ];
 
 export default function Home() {
@@ -27,7 +30,7 @@ export default function Home() {
             <p className="mx-auto mt-6 max-w-2xl text-lg text-muted-foreground">Modules, dependency injection and controllers, wired at compile time by a KSP processor instead of discovered through reflection at startup.</p>
             <div className="mt-9 flex flex-wrap justify-center gap-3">
               <Link href="/docs/getting-started" className={buttonVariants({ size: "lg" })}>Get started <ArrowRight className="size-4" /></Link>
-              <Link href="/docs/reference/gaps" className={buttonVariants({ size: "lg", variant: "outline" })}>What is not built yet</Link>
+              <Link href="/docs/reference/roadmap" className={buttonVariants({ size: "lg", variant: "outline" })}>Roadmap</Link>
             </div>
             <pre className="mx-auto mt-14 max-w-2xl overflow-x-auto rounded-xl border bg-card p-5 text-left font-mono text-[0.8rem] leading-relaxed shadow-sm"><code>{`@Controller("/users")
 class UserController(private val users: UserService) {

@@ -116,3 +116,10 @@ See `docs/nestjs-parity.md` and the docs page "What is not built yet". The impor
 
 1. Load testing (last item of the framework plan, still deferred).
 2. After the load test: support for Scala, Groovy and Clojure, and for Maven builds (requested by the user).
+
+## Round: forwardRef, built-in exception handling, roadmap
+
+- Circular dependencies, NestJS style: `ForwardRef<T>` constructor parameter (cycle allowed, `T` still checked, resolved on first use) and `@Module(forwardImports = [...])` for module cycles, next to `by inject()` and `Container.get`. Test: `parity.ForwardRefTest` (4).
+- Built-in exception handling: open `BaseExceptionFilter` (the default handler; extend it and delegate with `super.catch`), the rest of the NestJS exception set, all exceptions `open`. Test: `plat.BuiltinExceptionsTest` (2).
+- CI robustness: lazy-relation detection hardened against intermittent KSP type resolution; two flaky tests made deterministic (saga log, workflow parking).
+- Website: Roadmap page (linked from the header and the landing page), landing page features refreshed, Exception filters page documents the built-in handler.

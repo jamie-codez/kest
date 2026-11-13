@@ -1,6 +1,6 @@
 ---
 title: "Exception filters"
-description: "Turn exceptions into responses, per route, per controller, or for the whole application."
+description: "Turn exceptions into responses, per route, per controller or for the whole application."
 ---
 {/* gen-pages */}
 
@@ -38,6 +38,62 @@ List the filter in a module's `providers`. Three ways to attach it:
 - **Filters** (NestJS style): one class per exception type, attached to a route, a controller, or globally with `@Catch(global = true)`.
 - **Controller advice** (Spring style): one class holding several `@ExceptionHandler` methods that map your whole API's errors in one place.
 Filters run first, advice second, so a route-specific filter can override what the advice would do.
+
+## Built in: the default handler and the framework's exceptions
+
+You do not have to write a filter to get good errors. Kest has a **built-in handler** (NestJS `BaseExceptionFilter`) that answers whenever no filter or advice does, and a family of exceptions to throw. Throw one from anywhere and the client gets the standard JSON:
+
+```kotlin
+@Get("/{id}") fun find(@Param id: String): Order = orders.find(id) ?: throw NotFoundException("order $id not found")
+```
+
+```json
+{ "statusCode": 404, "message": "order 9 not found", "error": "Not Found" }
+```
+
+| Exception | Status | | Exception | Status |
+|---|---|---|---|---|
+| `BadRequestException` | 400 | | `UnprocessableEntityException` | 422 |
+| `UnauthorizedException` | 401 | | `TooManyRequestsException` | 429 |
+| `ForbiddenException` | 403 | | `InternalServerErrorException` | 500 |
+| `NotFoundException` | 404 | | `NotImplementedException` | 501 |
+| `MethodNotAllowedException` | 405 | | `BadGatewayException` | 502 |
+| `NotAcceptableException` | 406 | | `ServiceUnavailableException` | 503 |
+| `RequestTimeoutException` | 408 | | `GatewayTimeoutException` | 504 |
+| `ConflictException` | 409 | | `HttpVersionNotSupportedException` | 505 |
+| `GoneException` | 410 | | `ImATeapotException` | 418 |
+| `PreconditionFailedException` | 412 | | `MisdirectedException` | 421 |
+| `PayloadTooLargeException` | 413 | | `UnsupportedMediaTypeException` | 415 |
+
+Each takes an optional message (`ForbiddenException("admins only")`). For any other status use `HttpException(status, message)`; give it a `details` list and `message` becomes an array (validation does this, one entry per failed rule). All of them are `open`, so you can build your own on top and keep the status:
+
+```kotlin
+class OrderNotFound(id: String) : NotFoundException("order $id not found")        // still a 404 with the standard body
+```
+
+What the built-in handler does with each kind of exception:
+
+| Thrown | Answer |
+|---|---|
+| an `HttpException` (any of the above, validation, authentication) | its status and the standard body |
+| an invalid page or sort request | `400` with the reason |
+| anything else | **logged**, reported to every `ErrorReporter` ([Sentry](/docs/observability/error-monitoring)), and answered `500 Internal server error`: the real message is **never** sent to the client |
+
+### Extend it
+
+Subclass `BaseExceptionFilter` to add your own behaviour (auditing, a header, a metric) and still get the standard answers: do your part, then delegate with `super.catch`:
+
+```kotlin
+@Catch(global = true)                                              // every route
+class AuditingFilter(private val audit: AuditLog) : BaseExceptionFilter() {
+    override suspend fun catch(exception: Throwable, ctx: ExecutionContext): HttpResponse? {
+        audit.record(ctx.request.path, exception)
+        return super.catch(exception, ctx)                         // the standard JSON error, and reporting of unexpected errors
+    }
+}
+```
+
+Narrow it with `@Catch(SomeException::class)` and the standard handler still answers everything else. Override `respond(exception, request, extraHeaders)` instead to change only the **body** while keeping the logging and reporting.
 
 ## Controller advice
 

@@ -153,7 +153,7 @@ Kest.run<AppModule> { import(PostgresModule.forRoot()) }
 | a provider is in no module | build error: nothing provides it |
 | a controller listed under `providers` | it is created but its routes are not registered: list it under `controllers` |
 | importing a module only to reach one class, without exports | build error naming the missing export |
-| two modules importing each other | build error: `Circular module import: A -> B -> A`. Extract the shared part into a third module |
+| two modules importing each other | build error: `Circular module import: A -> B -> A`. Extract the shared part into a third module, or mark one side `forwardImports = [...]` ([Circular dependency](/docs/fundamentals/circular-dependency)) |
 | the same class provided by two modules | `DuplicateProviderException`: a class has exactly one owner |
 
 
