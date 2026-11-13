@@ -111,7 +111,8 @@ class OutboxWorkflowTest {
             val counts = ConcurrentHashMap<String, AtomicInteger>()
             var first: WorkflowEngine? = engine(store, counts); val second: WorkflowEngine
             val id = first!!.start("order", mapOf("amount" to 21))
-            Thread.sleep(120)
+            val parkBy = System.currentTimeMillis() + 5000                          // the engine parks the run asynchronously: wait for it, do not guess a delay
+            while (first.status(id)?.status != RunStatus.SLEEPING && System.currentTimeMillis() < parkBy) Thread.sleep(20)
             assertEquals(RunStatus.SLEEPING, first.status(id)!!.status, "[$c] parked, no thread held"); assertEquals(1, counts["charge"]?.get())
             first.stop(); first = null                                      // the process goes away during the sleep
             second = engine(store, counts)                                   // a new process on the same database
