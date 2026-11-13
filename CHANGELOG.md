@@ -1,3 +1,9 @@
+## [0.3.0](https://github.com/jamie-codez/kest/compare/v0.2.0...v0.3.0) (2026-11-13)
+
+### Features
+
+* **config:** inject configuration values with @Value ([0b90642](https://github.com/jamie-codez/kest/commit/0b906426df6d6a3df30f8b7613ee81e1b91cd37d))
+
 ## [0.2.0](https://github.com/jamie-codez/kest/compare/v0.1.1...v0.2.0) (2026-11-13)
 
 ### Features
