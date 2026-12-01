@@ -4,6 +4,9 @@ import io.kest.core.AspectWrapper
 import io.kest.core.Logger
 import io.kest.core.MethodAspect
 import io.kest.core.MethodCall
+import io.kest.core.Retry
+import io.kest.core.RetryAspect
+import io.kest.core.SuspendMethodCall
 import java.time.Duration
 import java.util.concurrent.*
 import java.util.concurrent.atomic.AtomicInteger
@@ -19,7 +22,7 @@ import kotlin.reflect.KClass
  * Several decorators nest in the order written, the first outermost.
  */
 open class ResilienceException(message: String) : RuntimeException(message)
-class CircuitOpenException(val name: String, val retryAfter: Duration) : ResilienceException("Circuit '$name' is open; retry in ${retryAfter.toMillis()} ms")
+class CircuitOpenException(val name: String, val retryAfter: Duration) : ResilienceException("Circuit '$name' is open; retry in ${retryAfter.toMillis()} ms"), io.kest.core.NotRetryable
 class BulkheadFullException(val name: String) : ResilienceException("Bulkhead '$name' is full")
 class OperationTimeoutException(val name: String, val millis: Long) : ResilienceException("$name took longer than $millis ms")
 
@@ -167,9 +170,10 @@ class FallbackAspect : AspectWrapper {
 // ------------------------------------------------------------------ retry with jitter
 
 /**
- * Like core's `@Retry`, plus exponential growth up to [maxDelayMillis] and random jitter (a fraction of the delay), so many clients that failed together do not retry together.
- * Exceptions in [stopOn] are never retried.
+ * The former retry-with-jitter annotation. [io.kest.core.Retry] now has every option this one had, so use that.
+ * It keeps working and behaves the same way, and circuit-open failures are still not retried.
  */
+@Deprecated("Use io.kest.core.Retry, which has every option of RetryWith", ReplaceWith("Retry", "io.kest.core.Retry"))
 @MethodAspect(RetryWithAspect::class)
 @Target(AnnotationTarget.FUNCTION, AnnotationTarget.CLASS) @Retention(AnnotationRetention.RUNTIME)
 annotation class RetryWith(
@@ -178,17 +182,11 @@ annotation class RetryWith(
 )
 
 class RetryWithAspect : AspectWrapper {
-    override fun around(annotation: Annotation, call: MethodCall): Any? {
-        val r = annotation as RetryWith
-        var wait = r.delayMillis.toDouble(); var attempt = 1
-        while (true) {
-            try { return call.proceed() } catch (e: Throwable) {
-                val retryable = (r.on.isEmpty() || matches(e, r.on)) && !matches(e, r.stopOn) && e !is CircuitOpenException
-                if (!retryable || attempt >= r.attempts) throw e
-                attempt++
-                val jittered = wait * (1 + (ThreadLocalRandom.current().nextDouble() * 2 - 1) * r.jitter)
-                Thread.sleep(jittered.toLong().coerceAtLeast(0)); wait = (wait * r.multiplier).coerceAtMost(r.maxDelayMillis.toDouble())
-            }
-        }
+    override fun around(annotation: Annotation, call: MethodCall): Any? = RetryAspect().around(annotation.toRetry(), call)
+    override suspend fun aroundSuspend(annotation: Annotation, call: SuspendMethodCall): Any? = RetryAspect().aroundSuspend(annotation.toRetry(), call)
+
+    @Suppress("DEPRECATION")
+    private fun Annotation.toRetry(): Retry = (this as RetryWith).let {
+        Retry(attempts = it.attempts, delayMillis = it.delayMillis, multiplier = it.multiplier, maxDelayMillis = it.maxDelayMillis, jitter = it.jitter, on = it.on, stopOn = it.stopOn)
     }
 }
