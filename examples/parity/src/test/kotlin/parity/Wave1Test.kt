@@ -56,10 +56,10 @@ class MatchesPasswordValidator : ConstraintValidator {
 annotation class MatchesPassword(val message: String = "", val groups: Array<KClass<*>> = [])
 
 data class AccountDto(
-    @NotBlank(groups = [Create::class]) val id: String? = null,                  // required when creating, not when updating
-    @NotBlank val name: String? = null,                                           // always (Default group)
-    @StrongPassword(minLength = 10, groups = [Create::class]) val password: String? = null,
-    @MatchesPassword(message = "confirmation does not match", groups = [Create::class]) val confirm: String? = null,
+    @field:NotBlank(groups = [Create::class]) val id: String? = null,                  // required when creating, not when updating
+    @field:NotBlank val name: String? = null,                                           // always (Default group)
+    @property:StrongPassword(minLength = 10, groups = [Create::class]) val password: String? = null,
+    @param:MatchesPassword(message = "confirmation does not match", groups = [Create::class]) val confirm: String? = null,
 )
 
 // ================================================================ raw request and response, @NonBlocking guard
@@ -126,11 +126,11 @@ interface AuditGroup
 class MaskEmail : ValueTransformer { override fun transform(value: Any?) = (value as String).let { it.take(1) + "***@" + it.substringAfter('@') } }
 data class UserOut(
     val id: String,
-    @Exclude val password: String,
-    @Expose(name = "full_name") val name: String,
-    @Transform(MaskEmail::class) val email: String,
-    @Expose(groups = [AdminGroup::class]) val internalNotes: String = "vip",
-    @Expose(groups = [AuditGroup::class]) val lastIp: String = "10.0.0.1",
+    @param:Exclude val password: String,
+    @param:Expose(name = "full_name") val name: String,
+    @param:Transform(MaskEmail::class) val email: String,
+    @param:Expose(groups = [AdminGroup::class]) val internalNotes: String = "vip",
+    @param:Expose(groups = [AuditGroup::class]) val lastIp: String = "10.0.0.1",
 )
 @Controller("/ser")
 @UseInterceptors(ClassSerializerInterceptor::class)
@@ -159,7 +159,7 @@ class AgentResolver : ParamResolver<Agent> {
 @UseGuards(SignedInGuard::class) @Role("admin") @Target(AnnotationTarget.CLASS, AnnotationTarget.FUNCTION) @Retention(AnnotationRetention.BINARY)
 annotation class AdminOnly
 
-data class SearchDto(@NotBlank val q: String? = null, @Min(1) val page: Int = 1)
+data class SearchDto(@field:NotBlank val q: String? = null, @field:Min(1) val page: Int = 1)
 
 @Controller("/dec")
 class DecoratorController {
