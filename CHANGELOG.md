@@ -1,3 +1,23 @@
+## [0.4.0](https://github.com/jamie-codez/kest/compare/v0.3.0...v0.4.0) (2026-12-01)
+
+### Features
+
+* **api-docs:** add theme fonts and reader features to the API reference ([e59c7e6](https://github.com/jamie-codez/kest/commit/e59c7e684d6ec883d81cfb7b682a842500882558))
+* **cli:** generate a microservice project template ([ec783aa](https://github.com/jamie-codez/kest/commit/ec783aa342c6ee241a164a230092e0af484f0d2e))
+* **cli:** support Maven project generation ([b45b800](https://github.com/jamie-codez/kest/commit/b45b80015fc876c24fec1f719fefee545ecbd4df))
+* **core:** add supervision trees, clustering and suspend-aware aspects ([49456df](https://github.com/jamie-codez/kest/commit/49456df48a8090d942f3d9f5af85dff5ab84d022))
+* **http:** stream responses and serve HTTP/2 on Netty ([cf517d5](https://github.com/jamie-codez/kest/commit/cf517d58b6b43c906ac49b210658601e2f11ab9d))
+* **maven:** add kest-maven-plugin and example apps ([8dc19ae](https://github.com/jamie-codez/kest/commit/8dc19ae18085739761acb306a1293bc4a29e40ff))
+* **microservices:** add lifecycle hooks, delivery guarantees and NestJS parity tests ([306889c](https://github.com/jamie-codez/kest/commit/306889c1937b290c8ddbebfad1f9bf5672d26207))
+* **processor:** generate suspend repository methods and suspend transactions ([ca09501](https://github.com/jamie-codez/kest/commit/ca095011d88685cb2ad48b3e749fe5dfc9ebde7a))
+
+### Bug Fixes
+
+* **cli:** generate Maven projects and validated DTOs without warnings ([ff0f330](https://github.com/jamie-codez/kest/commit/ff0f33059fbd171431878ac435d50904d4bc7915))
+* **examples:** validate NewNote in the Kotlin Maven example ([30f76f9](https://github.com/jamie-codez/kest/commit/30f76f927131fcbc8468ac4f30d196d97d8346a4))
+* **outbox,queue,workflow:** restart background loops when they fail ([dd7f9b3](https://github.com/jamie-codez/kest/commit/dd7f9b35e430d348a5e4c3461d85c72c382bbc42))
+* **processor:** register for upcoming KSP features ([54fd5d2](https://github.com/jamie-codez/kest/commit/54fd5d2a57e25c30d56fafeb9bc0693923d51cdf))
+
 ## [0.3.0](https://github.com/jamie-codez/kest/compare/v0.2.0...v0.3.0) (2026-11-13)
 
 ### Features
