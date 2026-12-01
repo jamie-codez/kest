@@ -9,7 +9,7 @@ import io.kest.validation.Min
 import io.kest.validation.NotBlank
 import io.kest.validation.ValidationModule
 
-data class NewNote(@field:NotBlank val text: String, @field:Min(1) val priority: Int)
+data class NewNote(@param:NotBlank val text: String, @param:Min(1) val priority: Int)
 
 @Injectable
 class Notes { private val all = java.util.concurrent.CopyOnWriteArrayList<NewNote>(); fun add(n: NewNote): Int { all += n; return all.size }; fun count() = all.size }

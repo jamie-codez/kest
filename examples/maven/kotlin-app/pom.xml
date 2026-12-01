@@ -35,6 +35,9 @@
   </dependencies>
 
   <build>
+    <!-- Kotlin-only: without these, Maven also treats src/main/java (absent here) as a compile root and the Kotlin plugin warns about it -->
+    <sourceDirectory>${project.basedir}/src/main/kotlin</sourceDirectory>
+    <testSourceDirectory>${project.basedir}/src/test/kotlin</testSourceDirectory>
     <plugins>
       <!-- 1. generate the wiring (module descriptors, routes, validators) into target/generated-sources/kest -->
       <plugin>
