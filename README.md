@@ -122,9 +122,9 @@ Pipes are general: implement `io.kest.http.Pipe` and register it with `usePipes(
 
 The API may still change between minor versions, so pin an exact version and read the [changelog](CHANGELOG.md) before you upgrade.
 
-Verification: 305 test functions in 81 test files. Tests that need a real database, broker or mail server skip themselves when that server is not running. CI (`.github/workflows/ci.yml`) runs without those servers, so a green CI proves the build and the unit tests, not the integrations. For the full suite, run `tools/test-infra.sh up all` and then `./gradlew build`. The last full run with every service up is recorded in [PROGRESS.md](PROGRESS.md): 168 tests, 0 failures.
+Verification: 399 test functions in 129 test files, and every one of the 70 packages has a test source set. Tests that need a real database, broker or mail server skip themselves when that server is not running (the Redis tests run when Redis is up on localhost:6379). CI (`.github/workflows/ci.yml`) runs without most of those servers, so a green CI proves the build and the unit tests, not every integration. For the full suite, run `tools/test-infra.sh up all` and then `./gradlew build`. The last full run with every service up is recorded in [PROGRESS.md](PROGRESS.md): 168 tests, 0 failures.
 
-23 of the 70 packages have unit tests of their own. The other 47 are covered only through the example applications in `examples/`, and adding unit tests to them is the next step in [PROGRESS.md](PROGRESS.md#next-up).
+Every package has unit tests of its own. The messaging transports (Kafka, MQTT, NATS, RabbitMQ, Redis) are tested end to end by the contract suite in `examples/microservices-tests`, which needs their brokers.
 
 ## Known gaps and roadmap
 

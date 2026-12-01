@@ -43,7 +43,7 @@ The one list of what is missing, partial or unverified is [What is not built yet
 
 1. Make the repository public, or accept the token: GitHub Packages and JitPack both need it (see the README, "Releasing").
 2. Start the Docker services in CI so the integration tests run there instead of skipping.
-3. Unit tests for the 47 packages with none of their own (23 have some now).
+3. Unit tests: every package has a test source set now. Several are thin (contract-only messaging types, config options); deepen them.
 4. Failover and reconnection tests for Kafka, RabbitMQ and MQTT.
 5. GraphQL code-first and federation; Socket.IO long polling.
 6. Streaming replies on broker transports.
