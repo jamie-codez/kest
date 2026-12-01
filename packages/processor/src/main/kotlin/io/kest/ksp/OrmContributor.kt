@@ -494,12 +494,11 @@ private fun generateRepository(decl: KSClassDeclaration, fail: (String) -> Unit)
 
 private fun method(fn: KSFunctionDeclaration, entity: KSClassDeclaration, props: List<String>, relationProps: Map<String, RelNode>, queries: MutableList<String>): String {
     val name = fn.simpleName.asString()
-    if (fn.modifiers.contains(Modifier.SUSPEND)) throw IllegalArgumentException("suspend repository methods are not supported")
     val params = fn.parameters.map { it.name!!.asString() to it.type.resolve() }
     val sig = params.joinToString(", ") { (n, t) -> "$n: ${t.render()}" }
     val ret = fn.returnType?.resolve()
     val retText = ret?.render() ?: "kotlin.Unit"
-    val head = "override fun $name($sig): $retText"
+    val head = "override ${if (fn.modifiers.contains(Modifier.SUSPEND)) "suspend " else ""}fun $name($sig): $retText"
     val retQ0 = ret?.declaration?.qualifiedName?.asString() ?: "kotlin.Unit"
     val javaFn = fn.origin == com.google.devtools.ksp.symbol.Origin.JAVA || fn.origin == com.google.devtools.ksp.symbol.Origin.JAVA_LIB
     val mutableList = retQ0 == "kotlin.collections.MutableList" || retQ0 == "java.util.List" || retQ0 == "kotlin.collections.MutableCollection"

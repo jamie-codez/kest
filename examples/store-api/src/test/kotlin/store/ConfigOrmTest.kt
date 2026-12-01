@@ -28,7 +28,8 @@ class ConfigOrmTest {
                 uri: "${env("MONGO_URI", "mongodb://localhost:57017/?replicaSet=rs0")}"
               sync: true
             """.trimIndent()) }
-        val up = try { java.net.Socket().use { it.connect(java.net.InetSocketAddress("localhost", 55432), 500) }; true } catch (e: Exception) { false }
+        // every database this configuration names must be reachable, not just the first one
+        val up = listOf(55432, 53306, 57017).all { port -> try { java.net.Socket().use { it.connect(java.net.InetSocketAddress("localhost", port), 500) }; true } catch (e: Exception) { false } }
         assumeTrue(up, "databases not reachable")
         val app = Kest.create<GadgetModule> {
             import(

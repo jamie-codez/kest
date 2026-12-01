@@ -177,6 +177,8 @@ private fun typeExpr(t: KSType, schemas: SchemaCollector): String {
         q == "java.time.LocalDate" -> "$T.string(\"date\", ${t.isMarkedNullable})"
         q == "kotlin.ByteArray" -> "$T.string(\"byte\", ${t.isMarkedNullable})"
         q == "kotlin.Any" -> "$T.any($n)"
+        // a Flow is streamed as one JSON value per line: documented as the array of its elements
+        q == "kotlinx.coroutines.flow.Flow" -> t.arguments.firstOrNull()?.type?.resolve()?.let { "$T.array(${typeExpr(it, schemas)}, false)" } ?: "$T.any(false)"
         q in setOf("kotlin.collections.List", "kotlin.collections.Set", "kotlin.collections.Collection", "kotlin.collections.Iterable",
             "kotlin.collections.MutableList", "kotlin.collections.MutableSet", "kotlin.collections.MutableCollection", "java.util.List", "java.util.Set") ->
             "$T.array(${t.arguments.firstOrNull()?.type?.resolve()?.let { typeExpr(it, schemas) } ?: "$T.any()"}, ${t.isMarkedNullable})"

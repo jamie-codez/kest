@@ -74,7 +74,6 @@ class TransactionalContributor : Contributor {
             val fn = m.fn; val n = fn.simpleName.asString()
             val isOpenFn = Modifier.FINAL !in fn.modifiers && (decl.isJava || Modifier.OPEN in fn.modifiers || Modifier.OVERRIDE in fn.modifiers || Modifier.ABSTRACT in fn.modifiers)
             when {
-                Modifier.SUSPEND in fn.modifiers -> { fail("@Transactional method '$n' is suspend, which is not supported"); return }
                 fn.typeParameters.isNotEmpty() -> { fail("@Transactional method '$n' is generic, which is not supported"); return }
                 fn.parameters.any { it.isVararg } -> { fail("@Transactional method '$n' has a vararg parameter, which is not supported"); return }
                 !isOpenFn -> { fail("@Transactional method '$n' must be `open` (the generated ${txClassName(decl)} overrides it)"); return }
@@ -85,6 +84,9 @@ class TransactionalContributor : Contributor {
             val a = m.ann
             val vis = if (Modifier.PROTECTED in fn.modifiers) "protected " else ""
             val argNames = ps.joinToString { it.first }
+            // A suspend method runs its transaction and its aspects as coroutines. The transaction is still bound to this thread: the
+            // coroutine runs on it (see runSuspend), so `super` is reached on the same thread that opened the transaction.
+            val isSuspend = Modifier.SUSPEND in fn.modifiers
             // innermost: the method itself, inside its transaction when it has one
             var body = "super.$n($argNames)"
             if (a != null) {
@@ -92,17 +94,23 @@ class TransactionalContributor : Contributor {
                 val nrb = a.classList("noRollbackFor").joinToString { "${it.fqn}::class.java" }
                 opts += "private val ${txClassName(decl)}_O$i = io.kest.orm.TransactionOptions(io.kest.orm.Propagation.${a.enumName("propagation", "REQUIRED")}, io.kest.orm.Isolation.${a.enumName("isolation", "DEFAULT")}, " +
                     "${a.bool("readOnly")}, ${a.int("timeout", 0)}, listOf($rb), listOf($nrb))"
-                body = "__tx!!.run(${kstr(a.string("value"))}, ${txClassName(decl)}_O$i) { $body }"
+                val inside = if (isSuspend) "io.kest.core.runSuspend { $body }" else body
+                body = "__tx!!.run(${kstr(a.string("value"))}, ${txClassName(decl)}_O$i) { $inside }"
             }
             // aspects wrap that, the first one written outermost
             for ((j, asp) in m.aspects.withIndex().reversed()) {
                 val (ann, wrapper) = asp
                 val expr = renderAnnotationOrNull(ann) ?: run { fail("the annotation @${ann.shortName.asString()} on '$n' has an argument the processor cannot copy into generated code"); return }
                 val inner = body
-                body = "__w${wrapperClasses.indexOfFirst { it.fqn == wrapper.fqn }}.around($expr, io.kest.core.MethodCall(this, ${kstr(decl.simpleName.asString())}, ${kstr(n)}, arrayOf<Any?>($argNames)) { $inner })"
+                val wrapperRef = "__w${wrapperClasses.indexOfFirst { it.fqn == wrapper.fqn }}"
+                body = if (isSuspend)
+                    "$wrapperRef.aroundSuspend($expr, io.kest.core.SuspendMethodCall(this, ${kstr(decl.simpleName.asString())}, ${kstr(n)}, arrayOf<Any?>($argNames)) { $inner })"
+                else
+                    "$wrapperRef.around($expr, io.kest.core.MethodCall(this, ${kstr(decl.simpleName.asString())}, ${kstr(n)}, arrayOf<Any?>($argNames)) { $inner })"
             }
             val needsCast = m.aspects.isNotEmpty()
-            lines += "    ${vis}override fun $n(${ps.joinToString { "${it.first}: ${it.second}" }}): $ret = ${if (needsCast) "($body) as $ret" else body}"
+            val kw = if (isSuspend) "suspend " else ""
+            lines += "    ${vis}override ${kw}fun $n(${ps.joinToString { "${it.first}: ${it.second}" }}): $ret = ${if (needsCast) "($body) as $ret" else body}"
         }
         val pkg = decl.packageName.asString(); val name = txClassName(decl)
         val hasTx = methods.any { it.ann != null }

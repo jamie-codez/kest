@@ -111,9 +111,9 @@ open class Work {
     @Async open fun slow(): CompletableFuture<String> { Thread.sleep(150); return CompletableFuture.completedFuture(if (Thread.currentThread().isVirtual) "virtual" else "platform") }
     @Async open fun fire() { fired.countDown() }
     @Async open fun boom(): CompletableFuture<String> { throw IllegalStateException("async failure") }
-    @Retry(attempts = 3, delayMillis = 5, backoff = false) open fun flaky(): String { if (flakyCalls.incrementAndGet() < 3) error("not yet") else return "ok after ${flakyCalls.get()}" }
+    @Retry(attempts = 3, delayMillis = 5, multiplier = 1.0) open fun flaky(): String { if (flakyCalls.incrementAndGet() < 3) error("not yet") else return "ok after ${flakyCalls.get()}" }
     @Retry(attempts = 2, delayMillis = 1, on = [IllegalArgumentException::class]) open fun wrongKind(): String { flakyCalls.incrementAndGet(); throw IllegalStateException("not retried") }
-    @Audited("outer") @Retry(attempts = 2, delayMillis = 1, backoff = false) open fun both(): String { if (flakyCalls.incrementAndGet() < 2) error("once") else return "both" }
+    @Audited("outer") @Retry(attempts = 2, delayMillis = 1, multiplier = 1.0) open fun both(): String { if (flakyCalls.incrementAndGet() < 2) error("once") else return "both" }
     open fun plain() = "plain"
 }
 @Injectable(scope = Scope.TRANSIENT) class Ticket { val n = ++Ticket.count; companion object { var count = 0 } }

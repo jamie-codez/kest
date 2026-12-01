@@ -67,8 +67,8 @@ private fun renderAnnotation(a: KSAnnotation, decl: KSClassDeclaration, report: 
     val params = decl.primaryConstructor?.parameters?.associateBy { it.name?.asString() } ?: emptyMap()
     val args = a.arguments.mapNotNull { arg ->
         val name = arg.name?.asString() ?: return@mapNotNull null
-        val vararg = params[name]?.isVararg == true
-        val value = renderValue(arg.value, vararg) ?: run {
+        val primitiveArray = params[name]?.type?.resolve()?.declaration?.qualifiedName?.asString()?.let { PRIMITIVE_ARRAYS[it] }
+        val value = renderValue(arg.value, false, primitiveArray) ?: run {   // named: the array itself, no spread (the spread is redundant there)
             report("${decl.fqn}: argument '$name' has a value the Kest processor cannot copy into generated code"); return null
         }
         "$name = $value"
@@ -76,7 +76,10 @@ private fun renderAnnotation(a: KSAnnotation, decl: KSClassDeclaration, report: 
     return "${decl.fqn}(${args.joinToString(", ")})"
 }
 
-private fun renderValue(v: Any?, vararg: Boolean): String? = when (v) {
+/** Kotlin primitive arrays have their own builders: an annotation parameter of type IntArray is written as intArrayOf(...). */
+private val PRIMITIVE_ARRAYS = mapOf("kotlin.IntArray" to "intArrayOf", "kotlin.LongArray" to "longArrayOf", "kotlin.DoubleArray" to "doubleArrayOf", "kotlin.BooleanArray" to "booleanArrayOf", "kotlin.CharArray" to "charArrayOf", "kotlin.ShortArray" to "shortArrayOf", "kotlin.ByteArray" to "byteArrayOf", "kotlin.FloatArray" to "floatArrayOf")
+
+private fun renderValue(v: Any?, vararg: Boolean, primitiveArray: String? = null): String? = when (v) {
     null -> null
     is String -> kstr(v)
     is Boolean, is Int -> v.toString()
@@ -90,6 +93,7 @@ private fun renderValue(v: Any?, vararg: Boolean): String? = when (v) {
     is KSClassDeclaration -> "${v.fqn}"    // enum entry (KSP2)
     is List<*> -> {
         val items = v.map { renderValue(it, false) ?: return null }
+        if (primitiveArray != null) return "$primitiveArray(${items.joinToString()})"
         val array = if (items.isEmpty()) "emptyArray()" else items.joinToString(", ", "arrayOf(", ")")
         if (vararg) "*$array" else array
     }

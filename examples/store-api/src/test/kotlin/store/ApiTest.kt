@@ -111,6 +111,10 @@ class ApiTest {
         for (needle in listOf("\"/orders/bulk\"", "\"roles\":[\"ADMIN\"]", "RateLimit(perMinute=20)", "Size min=2 max=60", "\"ErrorResponse\"")) assertTrue(needle in spec.body, "spec is missing $needle")
         val openapi = call("GET", "/docs/openapi.json")
         assertTrue("\"openapi\":\"3.0.3\"" in openapi.body && "\"/users/{id}\"" in openapi.body)
-        assertEquals(200, call("GET", "/docs/assets/app.js").status)
+        // the page loads its bundle from the mount point, never from the build placeholder
+        val page = call("GET", "/docs").body
+        assertTrue("id=\"kest-config\"" in page && "__KEST_ASSETS__" !in page, "the page is wired to its own assets")
+        val chunk = Regex("/docs/assets/(_next/static/chunks/[^\"]+\\.js)").find(page)!!.value
+        assertEquals(200, call("GET", chunk).status)
     }
 }
