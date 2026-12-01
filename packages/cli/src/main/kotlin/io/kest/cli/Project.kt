@@ -131,6 +131,8 @@ ${deps.joinToString("\n") { "            <dependency><groupId>io.kest.framework<
             <dependency><groupId>org.junit.jupiter</groupId><artifactId>junit-jupiter</artifactId><version>5.11.3</version><scope>test</scope></dependency>
           </dependencies>
           <build>
+            <sourceDirectory>${'$'}{project.basedir}/src/main/kotlin</sourceDirectory>
+            <testSourceDirectory>${'$'}{project.basedir}/src/test/kotlin</testSourceDirectory>
             <plugins>
               <plugin>
                 <groupId>io.kest.framework</groupId><artifactId>maven-plugin</artifactId><version>${'$'}{kest.version}</version>
