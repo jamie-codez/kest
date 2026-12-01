@@ -79,6 +79,12 @@ configure(subprojects.filter { it.name in packageNames }) {
     // Any package that applies KSP (because it declares @Module classes, entities, DTOs...) gets the Kest processor.
     pluginManager.withPlugin("com.google.devtools.ksp") { dependencies.add("ksp", project(":processor")) }
 
+    // Every package may carry unit tests under src/test; the ones that need real servers skip themselves when they are absent.
+    dependencies {
+        "testImplementation"(kotlin("test"))
+        "testImplementation"("org.junit.jupiter:junit-jupiter:5.11.3")
+        "testRuntimeOnly"("org.junit.platform:junit-platform-launcher")
+    }
     tasks.withType<Test>().configureEach { useJUnitPlatform() }
 
     extensions.configure<PublishingExtension> {
