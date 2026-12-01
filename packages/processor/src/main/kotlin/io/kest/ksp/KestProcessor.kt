@@ -10,7 +10,7 @@ import com.google.devtools.ksp.symbol.KSAnnotated
 
 class KestProcessorProvider : SymbolProcessorProvider {
     override fun create(environment: SymbolProcessorEnvironment): SymbolProcessor =
-        KestProcessor(environment.codeGenerator, environment.logger)
+        KestProcessor(environment.codeGenerator, environment.logger).also(environment.registerProcessorForNewFeatures)
 }
 
 /**

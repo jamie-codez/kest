@@ -5,6 +5,7 @@ import com.google.devtools.ksp.isPublic
 import com.google.devtools.ksp.processing.Dependencies
 import com.google.devtools.ksp.processing.Resolver
 import com.google.devtools.ksp.symbol.KSAnnotation
+import com.google.devtools.ksp.symbol.KSBackingField
 import com.google.devtools.ksp.symbol.KSClassDeclaration
 import com.google.devtools.ksp.symbol.KSFunctionDeclaration
 import com.google.devtools.ksp.symbol.KSPropertyDeclaration
@@ -45,6 +46,8 @@ class ValidationContributor : Contributor {
                 val owner = when (sym) {
                     is KSValueParameter -> (sym.parent as? KSFunctionDeclaration)?.parentDeclaration as? KSClassDeclaration  // constructor property
                     is KSPropertyDeclaration -> sym.parentDeclaration as? KSClassDeclaration
+                    // `@field:` on a constructor property: with upcoming KSP features the annotation is reported on the backing field
+                    is KSBackingField -> (sym.property.parentDeclaration as? KSClassDeclaration)
                     is KSFunctionDeclaration -> sym.parentDeclaration as? KSClassDeclaration     // Java record accessor
                     else -> null
                 }
@@ -76,8 +79,9 @@ class ValidationContributor : Contributor {
             for ((name, anns) in written) anns.filter { isKest(it) }.mapNotNull { check(it, name, true) }.distinct().forEach { checks += it }
         } else for (prop in owner.getDeclaredProperties()) {
             val name = prop.simpleName.asString()
-            // `val x` in a constructor puts the annotation on the parameter; `@field:`/`@property:` puts it on the property.
-            val anns = (prop.annotations + (ctorParams[name]?.annotations ?: emptySequence())).map { it.ann() }.filter { isKest(it) }.toList()
+            // `val x` in a constructor puts the annotation on the parameter; `@field:` on the backing field; `@property:` on the property.
+            val anns = (prop.annotations + (prop.backingField?.annotations ?: emptySequence()) + (ctorParams[name]?.annotations ?: emptySequence()))
+                .map { it.ann() }.filter { isKest(it) }.toList()
             if (anns.isEmpty()) continue
             // Java fields are private; they are read through the getter.
             if (!java && !prop.isPublic()) { env.logger.warn("Validation on non-public property '${owner.fqn}.$name' is ignored", prop); continue }
