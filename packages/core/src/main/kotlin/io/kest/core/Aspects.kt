@@ -1,6 +1,7 @@
 package io.kest.core
 
 import java.util.concurrent.CompletableFuture
+import java.util.concurrent.ThreadLocalRandom
 import java.util.concurrent.CompletionStage
 import java.util.concurrent.Executor
 import java.util.concurrent.Executors
@@ -29,11 +30,24 @@ annotation class MethodAspect(val wrapper: KClass<out AspectWrapper>)
 fun interface AspectWrapper {
     /** Runs around the method. Call [MethodCall.proceed] (any number of times, or never) and return the result, or something else. */
     fun around(annotation: Annotation, call: MethodCall): Any?
+
+    /**
+     * Runs around a `suspend` method. Override it to suspend between tries (`delay`, `await`); the default runs [around] and
+     * lets the suspend body run to completion inside it, so an aspect written with blocking code works on suspend methods too.
+     */
+    suspend fun aroundSuspend(annotation: Annotation, call: SuspendMethodCall): Any? =
+        around(annotation, MethodCall(call.target, call.className, call.method, call.args) { runSuspend { call.proceed() } })
 }
 
 /** One call of a decorated method. */
 class MethodCall(val target: Any?, val className: String, val method: String, val args: Array<Any?>, private val body: () -> Any?) {
     fun proceed(): Any? = body()
+    override fun toString() = "$className.$method"
+}
+
+/** One call of a decorated `suspend` method. */
+class SuspendMethodCall(val target: Any?, val className: String, val method: String, val args: Array<Any?>, private val body: suspend () -> Any?) {
+    suspend fun proceed(): Any? = body()
     override fun toString() = "$className.$method"
 }
 
@@ -70,22 +84,85 @@ class AsyncAspect : AspectWrapper {
     }
 }
 
-/** Calls the method again when it throws, up to [attempts] times in all, waiting [delayMillis] (doubling each time when [backoff]) between tries. Only for the exceptions in [on] (all by default). */
+/**
+ * Calls the method again when it fails, for calls to things outside the process: a payment API, a search service, a database that restarts.
+ *
+ * * [attempts] counts every try, the first included. Waits between tries start at [delayMillis] and grow by [multiplier] each time, never beyond [maxDelayMillis].
+ * * [jitter] spreads each wait at random by up to that fraction either way, so clients that failed together do not retry together.
+ * * [on] limits retries to those exception types (every exception when empty); [stopOn] never retries those.
+ * * [statuses] retries only failures carrying one of these HTTP status codes (`HttpStatusException` and anything implementing [HasStatusCode]).
+ * * Exceptions implementing [NotRetryable] (such as an open circuit breaker) are never retried.
+ *
+ * On a `suspend` method the waits are `delay`s, so other coroutines keep running meanwhile. Retry only what is safe to repeat: a
+ * payment that succeeded and then timed out will be charged again unless the call is idempotent.
+ * ```
+ * @Injectable open class Payments(private val http: HttpClientService) {
+ *     @Retry(attempts = 5, delayMillis = 2_000, multiplier = 2.0, maxDelayMillis = 30_000, statuses = [429, 503])
+ *     open fun charge(order: Order): Receipt = ...
+ * }
+ * ```
+ */
 @MethodAspect(RetryAspect::class)
 @Target(AnnotationTarget.FUNCTION, AnnotationTarget.CLASS) @Retention(AnnotationRetention.RUNTIME)
-annotation class Retry(val attempts: Int = 3, val delayMillis: Long = 100, val backoff: Boolean = true, val on: Array<KClass<out Throwable>> = [])
+annotation class Retry(
+    val attempts: Int = 3,
+    val delayMillis: Long = 100,
+    val multiplier: Double = 2.0,
+    val maxDelayMillis: Long = 10_000,
+    val jitter: Double = 0.2,
+    val on: Array<KClass<out Throwable>> = [],
+    val stopOn: Array<KClass<out Throwable>> = [],
+    val statuses: IntArray = [],
+)
+
+/** The decision and the waits of one [Retry] annotation, shared by the blocking and the suspend path. */
+internal class RetryPolicy(private val r: Retry) {
+    val attempts: Int = r.attempts.coerceAtLeast(1)
+
+    fun retryable(e: Throwable): Boolean {
+        if (e is NotRetryable || r.stopOn.any { it.java.isInstance(e) }) return false
+        if (r.on.isNotEmpty() && r.on.none { it.java.isInstance(e) }) return false
+        if (r.statuses.isNotEmpty()) {
+            val status = generateSequence(e) { it.cause }.take(8).filterIsInstance<HasStatusCode>().firstOrNull()?.statusCode ?: return false
+            return status in r.statuses
+        }
+        return true
+    }
+
+    /** The wait before retry number [retry] (1 for the first retry). */
+    fun delayFor(retry: Int): Long {
+        val base = minOf(r.delayMillis * Math.pow(r.multiplier, (retry - 1).toDouble()), r.maxDelayMillis.toDouble())
+        val spread = base * r.jitter * (ThreadLocalRandom.current().nextDouble() * 2 - 1)
+        return (base + spread).toLong().coerceAtLeast(0)
+    }
+
+    fun log(call: Any, retry: Int, e: Throwable, wait: Long) =
+        Logger("Retry").warn("$call failed (try ${retry} of $attempts): ${e.message ?: e::class.simpleName}; trying again in $wait ms")
+}
 
 class RetryAspect : AspectWrapper {
     override fun around(annotation: Annotation, call: MethodCall): Any? {
-        val r = annotation as Retry
-        var wait = r.delayMillis
-        var attempt = 1
+        val policy = RetryPolicy(annotation as Retry)
+        var retry = 0
         while (true) {
             try { return call.proceed() } catch (e: Throwable) {
-                val retryable = r.on.isEmpty() || r.on.any { it.java.isInstance(e) }
-                if (!retryable || attempt >= r.attempts) throw e
-                attempt++
-                Thread.sleep(wait); if (r.backoff) wait *= 2
+                if (retry + 1 >= policy.attempts || !policy.retryable(e)) throw e
+                val wait = policy.delayFor(++retry)
+                policy.log(call, retry, e, wait)
+                Thread.sleep(wait)
+            }
+        }
+    }
+
+    override suspend fun aroundSuspend(annotation: Annotation, call: SuspendMethodCall): Any? {
+        val policy = RetryPolicy(annotation as Retry)
+        var retry = 0
+        while (true) {
+            try { return call.proceed() } catch (e: Throwable) {
+                if (retry + 1 >= policy.attempts || !policy.retryable(e)) throw e
+                val wait = policy.delayFor(++retry)
+                policy.log(call, retry, e, wait)
+                kotlinx.coroutines.delay(wait)
             }
         }
     }

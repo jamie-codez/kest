@@ -38,8 +38,8 @@ open class Remote {
         return "ok"
     }
 
-    @RetryWith(attempts = 4, delayMillis = 2, jitter = 0.5, stopOn = [UnsupportedOperationException::class]) open fun flaky(): String { if (calls.incrementAndGet() < 4) error("again") else return "ok" }
-    @RetryWith(attempts = 4, delayMillis = 1, stopOn = [UnsupportedOperationException::class]) open fun fatal(): String { calls.incrementAndGet(); throw UnsupportedOperationException("never retried") }
+    @Retry(attempts = 4, delayMillis = 2, jitter = 0.5, stopOn = [UnsupportedOperationException::class]) open fun flaky(): String { if (calls.incrementAndGet() < 4) error("again") else return "ok" }
+    @Retry(attempts = 4, delayMillis = 1, stopOn = [UnsupportedOperationException::class]) open fun fatal(): String { calls.incrementAndGet(); throw UnsupportedOperationException("never retried") }
 }
 @Module(providers = [Remote::class]) class ResilienceModule
 

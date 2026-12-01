@@ -106,6 +106,10 @@ object Kest {
     }
 
     fun run(root: ModuleDescriptor, args: Array<String> = emptyArray(), configure: Overrides.() -> Unit = {}): Container {
+        // `--processes=N` (or env KEST_PROCESSES): this process becomes the supervisor of N copies of itself, and exits when they have all stopped.
+        val processes = Cluster.processesFrom(args)
+        if (processes > 1 && !Cluster.isWorker) kotlin.system.exitProcess(Cluster.supervise(processes, args))
+        ProcessSafety.install()
         val started = System.nanoTime()
         Logger("KestFactory").log("Starting Kest application...")
         val container = create(root, configure)
