@@ -78,7 +78,7 @@ jobs:
           node-version: 24
       - uses: pnpm/action-setup@v4
         with:
-          version: 10
+          # no version here: website/package.json pins it (packageManager), and setting both makes the action fail
           package_json_file: website/package.json
       - run: pnpm install --frozen-lockfile
       - run: pnpm build
