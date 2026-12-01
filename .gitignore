@@ -1,5 +1,6 @@
 # build output and tool caches
 build/
+target/
 .gradle/
 .kotlin/
 out/
