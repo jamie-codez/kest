@@ -7,8 +7,8 @@ description: "Use Kafka for a durable, replayable stream of events."
 **Kafka** is a distributed **log**: messages are appended to a *topic* and kept for days or forever. Consumers read at their own pace and can **replay** history. It handles very high volume and is the usual backbone for event streaming.
 
 ```kotlin
-app.microservice(KafkaServer("kafka:9092", group = "orders-service", fromBeginning = false))
-val client = ClientProxy(KafkaClient("kafka:9092")) { app.get(Codec::class) }
+app.connectMicroservice(KafkaOptions("kafka:9092", groupId = "orders-service", fromBeginning = false))
+import(ClientsModule.register { client("ORDERS", KafkaOptions("kafka:9092")) })   // in the caller's module
 ```
 
 - Requests use a **reply topic with a correlation header**.

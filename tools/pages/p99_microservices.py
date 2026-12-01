@@ -40,13 +40,13 @@ Start serving with a transport (see [Transports compared](/docs/messaging/transp
 
 ```kotlin
 val app = Kest.run<AppModule>(args)
-app.microservice(TcpServer(4000))             // or RedisServer, NatsServer, KafkaServer ...
+app.connectMicroservice(TcpOptions(4000))       // or RedisOptions, NatsOptions, KafkaOptions, RmqOptions, MqttOptions
 ```
 
 ## Calling
 
 ```kotlin
-val client = ClientProxy(TcpClient("localhost", 4000)) { app.get(Codec::class) }        // one client transport per broker
+import(ClientsModule.register { client("SHOP", TcpOptions(4000)) })   // in the caller\'s module     // one client per service you call
 val total: Int? = client.send("sum", listOf(1, 2, 3))           // waits for the reply (10 s by default); null when the handler returned null
 client.emit("order.created", OrderCreated("o1"))                // fire and forget
 ```
@@ -57,14 +57,39 @@ client.emit("order.created", OrderCreated("o1"))                // fire and forg
 
 Guards, `@Role`, interceptors, filters and pipes run on message handlers **exactly as on HTTP routes**: [Guards](/docs/microservices/guards), [Pipes](/docs/microservices/pipes), [Interceptors](/docs/microservices/interceptors), [Exception filters](/docs/microservices/exception-filters). What a guard sees as request headers are the message's headers (or gRPC metadata), so a token can ride along with the message.
 
+## Starting a microservice
+
+NestJS `NestFactory.createMicroservice` is `createMicroservice`: a container without HTTP, listening on one transport.
+
+```kotlin
+fun main() {
+    val service = createMicroservice<AppModule>(TcpOptions(port = 4000))   // or KafkaOptions, RmqOptions, NatsOptions, MqttOptions, RedisOptions
+    service.listen()
+    service.await()                                                        // returns after close(), e.g. on SIGTERM
+}
+```
+
+Every transport has an options class (NestJS `MicroserviceOptions`), with the settings you would give NestJS: hosts, ports, the consumer group, the queue, retry attempts and delays for the first connection, and the handler retry for events.
+
 ## Hybrid applications
 
-One container serves HTTP and one or more microservice transports at once, sharing providers:
+One container serves HTTP and one or more microservice transports at once, sharing providers. Connect the transports, then start them all, as NestJS's `connectMicroservice` and `startAllMicroservices` do:
 
 ```kotlin
 val app = Kest.run<AppModule>(args)
+app.connectMicroservice(RedisOptions("redis", 6379))
+app.connectMicroservice(TcpOptions(port = 4000))
+app.startAllMicroservices()
 app.http(NettyHttpAdapter(8080))
-app.microservice(TcpServer(4000))
+```
+
+## Clients, asynchronous calls and registration
+
+`ClientsModule.register { client("SHOP", TcpOptions(4000)) }` gives you a `ClientProxy` by name. `ClientsModule.registerAsync { resolver -> ... }` builds the clients from the container, for example from configuration. A proxy offers `send` (blocking), `ask` (suspends, so a coroutine waits without holding a thread), `sendAsync` (a future) and `emit` (fire and forget). A pattern can be a string or an object, `mapOf("cmd" to "sum")`, matched by content as in NestJS.
+
+```kotlin
+val total: Int? = shop.ask("sum", listOf(1, 2, 3))           // in a suspend function
+shop.emit("order.placed", OrderPlaced("o1", 42))
 ```
 
 ## Request/reply or events?
@@ -81,12 +106,14 @@ A server and a client that are already connected carry on by themselves when the
 | Redis | the subscriber reconnects with a growing pause (0.2 s up to 3 s) and subscribes again |
 | NATS | the client library reconnects and resubscribes |
 | MQTT | automatic reconnect, and subscriptions are made again on every reconnect (the session is clean, so the broker forgot them) |
-| RabbitMQ | automatic connection and topology recovery; the reply queue has a name the client chose, so it comes back under the same name |
-| Kafka | the consumer group rejoins |
+| RabbitMQ | automatic connection and topology recovery; messages that were not acknowledged come back, marked as redelivered; the reply queue has a name the client chose, so it comes back under the same name |
+| Kafka | the consumer is supervised: if it fails it is closed and created again, and resumes from its last committed offset |
 
-Requests made while the broker is down fail with a timeout (408) rather than waiting for ever, so retry in the caller (`@RetryWith`).
+Requests made while the broker is down fail with a timeout (408) rather than waiting for ever, so retry in the caller (`@Retry`).
 
 ## Concurrency and delivery
+
+For what each transport promises, what a handler can see about its message, and how failures are retried and dead-lettered, see [Delivery and dead letters](/docs/microservices/delivery).
 
 Each message is handled on its own virtual thread, so handlers run in parallel and must be thread-safe. Delivery depends on the transport: TCP and the request/reply brokers answer each request once; Kafka, RabbitMQ and MQTT are **at least once** when the handler fails and the message is redelivered, so make handlers **idempotent** ([Idempotency keys](/docs/reliability/idempotency-keys)).
 
@@ -94,6 +121,8 @@ Each message is handled on its own virtual thread, so handlers run in parallel a
 - **Streaming responses**: on the message-broker transports a request gets **one** reply; there is no stream of replies (gRPC streams, see [gRPC](/docs/messaging/grpc)).
 - **Cluster failover**: recovery is tested by restarting a **single** broker under a connected server and client, not by failing over inside a broker cluster, and messages sent while the broker is down are not queued by the client: they time out.
 - **Interop with NestJS**: the TCP and Redis wire formats follow NestJS's, but the services were never run against a real NestJS peer.
+- **Serializers**: the wire format is the NestJS envelope in JSON; a custom serializer per transport is not in this release.
+- **gRPC stubs**: `GrpcClient` calls a service by its name and method name, with your own message classes. Generated typed stubs are not in this release.
 - Errors in handlers are reported to [error monitoring](/docs/observability/error-monitoring) (`source=microservice`); trace context is not propagated through brokers yet.
 </Callout>
 ''' + more(("Transports compared", "messaging/transports"), ("Hybrid application", "faq/hybrid-application"), ("gRPC", "messaging/grpc")))
@@ -111,7 +140,7 @@ A **transport** is the road the messages travel on: a plain TCP connection, or a
 | `microservices-kafka` | `KafkaServer` | `KafkaClient` | a reply topic with a correlation header |
 | `microservices-grpc` | `app.grpc(port, schema)` | `GrpcClient` | the call itself, see [gRPC](/docs/messaging/grpc) |
 
-`app.microservice(server)` starts serving; `ClientProxy(client) { codec }` calls. Constructor parameters are the broker's address and group or queue names; see each page.
+`app.connectMicroservice(options)` and `app.startAllMicroservices()` start serving; `ClientsModule.register { client(name, options) }` calls. Each options class takes the broker's address and group or queue names; see each page.
 
 One contract (request and reply, events, errors, guards, roles, interceptors, filters, pipes) runs against **every** transport with real brokers, so they behave the same.
 
@@ -168,8 +197,8 @@ Your handlers are the same on every transport: see [Overview](/docs/messaging/mi
 ''' + more(("Overview", "messaging/microservices"), ("Transports compared", "messaging/transports")))
 
 broker("microservices/redis", "Redis", "Use Redis pub/sub as the transport.",
- '''app.microservice(RedisServer("redis-host", 6379, password = null))                 // a service: handlers answer messages
-val client = ClientProxy(RedisClient("redis-host", 6379)) { app.get(Codec::class) }  // a caller
+ '''app.connectMicroservice(RedisOptions("redis-host", 6379))                 // a service: handlers answer messages
+import(ClientsModule.register { client("CACHE", RedisOptions("redis-host", 6379)) })   // in the caller\'s module  // a caller
 val total: Int? = client.send("sum", listOf(1, 2, 3))''',
  "**Redis** is a fast in-memory server, and its *publish/subscribe* feature can carry messages. If you already run Redis for caching or sessions, this transport needs nothing new.",
  '''- Requests use a **reply channel per request**; events are published to the pattern's channel.
@@ -179,8 +208,8 @@ val total: Int? = client.send("sum", listOf(1, 2, 3))''',
  "Simple setups, development, notifications where a lost message is acceptable. Not for must-not-lose work.")
 
 broker("microservices/nats", "NATS", "Use NATS for fast request/reply and load sharing.",
- '''app.microservice(NatsServer("nats://nats:4222", queue = "orders"))                   // queue: instances of one service share the work
-val client = ClientProxy(NatsClient("nats://nats:4222")) { app.get(Codec::class) }''',
+ '''app.connectMicroservice(NatsOptions("nats://nats:4222", queue = "orders"))                   // queue: instances of one service share the work
+import(ClientsModule.register { client("ORDERS", NatsOptions("nats://nats:4222")) })   // in the caller\'s module''',
  "**NATS** is a small, very fast message server with request/reply built in. It is popular in microservice systems because it is simple to run and has very low latency.",
  '''- Requests use NATS's own **request/reply**.
 - Give the instances of a service the same **`queue`** name: each message then goes to **one** of them (load balancing). Without it, every instance would receive every message.
@@ -189,8 +218,8 @@ val client = ClientProxy(NatsClient("nats://nats:4222")) { app.get(Codec::class)
  "Low-latency calls between services, many small messages, simple operations.")
 
 broker("microservices/mqtt", "MQTT", "Use MQTT, the lightweight protocol of devices.",
- '''app.microservice(MqttServer("tcp://broker:1883", user = "svc", password = System.getenv("MQTT_PASSWORD")))
-val client = ClientProxy(MqttClientTransport("tcp://broker:1883")) { app.get(Codec::class) }''',
+ '''app.connectMicroservice(MqttOptions("tcp://broker:1883", username = "svc", password = System.getenv("MQTT_PASSWORD")))
+import(ClientsModule.register { client("EVENTS", MqttOptions("tcp://broker:1883")) })   // in the caller\'s module''',
  "**MQTT** is a very light publish/subscribe protocol designed for **devices** (sensors, vehicles, phones) and unreliable or low-bandwidth networks. Brokers include Mosquitto and EMQX.",
  '''- Requests use a **reply topic**.
 - The connection reconnects automatically and **subscriptions are made again on every reconnect** (the session is clean, so the broker forgets them).
@@ -199,8 +228,8 @@ val client = ClientProxy(MqttClientTransport("tcp://broker:1883")) { app.get(Cod
  "IoT, devices, mobile, links with poor connectivity. For service-to-service traffic inside a data centre, NATS, RabbitMQ or Kafka are usually better.")
 
 broker("microservices/rabbitmq", "RabbitMQ", "Use RabbitMQ for reliable queues.",
- '''app.microservice(RabbitServer("amqp://user:pass@rabbit:5672", queue = "orders", prefetch = 10))
-val client = ClientProxy(RabbitClient("amqp://user:pass@rabbit:5672", queue = "orders")) { app.get(Codec::class) }''',
+ '''app.connectMicroservice(RmqOptions("amqp://user:pass@rabbit:5672", queue = "orders", prefetch = 10, deadLetterExchange = "orders.dlx"))
+import(ClientsModule.register { client("ORDERS", RmqOptions("amqp://user:pass@rabbit:5672", queue = "orders")) })   // in the caller\'s module''',
  "**RabbitMQ** is a mature message broker built around **queues**: a message waits in a queue until a consumer takes it and acknowledges it. It is a good fit when messages must not be lost and work should be shared fairly.",
  '''- Requests use a **`replyTo` queue and a correlation id**; the reply queue has a name the client chose, so it **comes back under the same name** after a broker restart.
 - **Connection and topology recovery are automatic.**
@@ -210,8 +239,8 @@ val client = ClientProxy(RabbitClient("amqp://user:pass@rabbit:5672", queue = "o
  "Reliable work distribution, task queues between services, when you need acknowledgements and persistence.")
 
 broker("microservices/kafka", "Kafka", "Use Kafka for a durable, replayable stream of events.",
- '''app.microservice(KafkaServer("kafka:9092", group = "orders-service", fromBeginning = false))
-val client = ClientProxy(KafkaClient("kafka:9092")) { app.get(Codec::class) }''',
+ '''app.connectMicroservice(KafkaOptions("kafka:9092", groupId = "orders-service", fromBeginning = false))
+import(ClientsModule.register { client("ORDERS", KafkaOptions("kafka:9092")) })   // in the caller\'s module''',
  "**Kafka** is a distributed **log**: messages are appended to a *topic* and kept for days or forever. Consumers read at their own pace and can **replay** history. It handles very high volume and is the usual backbone for event streaming.",
  '''- Requests use a **reply topic with a correlation header**.
 - A service reads as part of a **consumer group** (`group`); instances of one service share the work, and each group sees every message.
@@ -276,7 +305,7 @@ class TimingInterceptor : Interceptor {
 @UseInterceptors(TimingInterceptor::class) @MessagePattern("sum") fun sum(n: List<Int>) = n.sum()
 ```
 
-To apply one to **every** message of the service, register it once: `app.microservice(TcpServer(4000)) { useInterceptors(TimingInterceptor::class) }` ([Pre-request hooks](/docs/microservices/pre-request-hooks)).
+To apply one to **every** message of the service, register it once: `app.connectMicroservice(TcpOptions(4000)) { useInterceptors(TimingInterceptor::class) }` ([Pre-request hooks](/docs/microservices/pre-request-hooks)).
 
 Good uses: a metric per pattern (count and duration, see [Metrics](/docs/platform/metrics)), an audit line, a per-pattern timeout.
 ''' + more(("Overview", "messaging/microservices"), ("Interceptors", "concepts/interceptors")))
@@ -313,7 +342,7 @@ page("microservices/pre-request-hooks", "Pre-request hooks", "Run something befo
 Anything that must happen **before the handler** is a [guard](/docs/microservices/guards), [pipe](/docs/microservices/pipes) or [interceptor](/docs/microservices/interceptors): they all run on message handlers. For work around **every** message, register an interceptor (or guard or pipe) for the whole service instead of repeating it on each handler:
 
 ```kotlin
-app.microservice(TcpServer(4000)) { useInterceptors(AuditInterceptor::class) }
+app.connectMicroservice(TcpOptions(4000)) { useInterceptors(AuditInterceptor::class) }
 ```
 
 Typical hooks: authenticate (a guard reading the `authorization` message header), validate (`ValidationPipe`), measure, or put a request id from a message header into a [`RequestContext`](/docs/recipes/async-local-storage) so logs line up.
@@ -373,3 +402,96 @@ The shared contract test (`TransportContractTest`) runs the **same checks** agai
 - Never wait forever for a reply: honour `timeout`.
 - Carry `headers` end to end so guards work.
 ''' + more(("Transports compared", "messaging/transports"), ("Overview", "messaging/microservices")))
+
+page("microservices/delivery", "Delivery and dead letters", "What each transport promises, what a handler can see, and how failures are retried.", '''
+Every message reaches a handler through a transport, and a transport decides how much it promises. Kest makes the promise explicit in the code: a transport acknowledges a message **after** the handler has finished and its answer has been published, and a message whose handler failed for good is **rejected**, not dropped.
+
+| Transport | Delivery | When a message is acknowledged |
+|---|---|---|
+| TCP, Redis, NATS, MQTT | at most once, or at least once where the broker keeps the message | nothing to acknowledge in the protocol; a reply is the answer for requests |
+| Kafka | at least once | the offset is committed after the handler finished. A failed event goes to the dead-letter topic `<topic>.dlq`, then its offset is committed |
+| RabbitMQ | at least once | `basicAck` after the handler and the reply. A failed message is rejected: to the dead-letter exchange if the queue has one, else dropped |
+
+Requests are always answered: a handler that throws answers the caller with an error (status 500, or the status of an `HttpException` or `RpcException`). Only **events** are retried, because nobody is waiting for them.
+
+```kotlin
+val options = KafkaOptions(brokers = "kafka:9092", groupId = "billing",
+    handlerRetry = HandlerRetry(attempts = 3, delay = Duration.ofSeconds(2)))   // an event is tried three times, two seconds apart
+```
+
+```kotlin
+// RabbitMQ: failed messages are dead-lettered, not requeued (requeueing a poison message loops forever)
+val options = RmqOptions("amqp://guest:guest@rabbit:5672", queue = "billing", deadLetterExchange = "billing.dlx")
+```
+
+## What a handler can see
+
+Add a parameter of a context type and the transport gives it to you. It is matched by type, so you do not name anything:
+
+| Transport | Context | What it tells you |
+|---|---|---|
+| Kafka | `KafkaContext` | topic, partition, offset, key, headers |
+| RabbitMQ | `RmqContext` | queue, delivery tag, whether it was redelivered (after a crash), message id |
+| NATS | `NatsContext` | subject, queue group |
+| MQTT | `MqttContext` | topic, QoS, retained |
+| Redis | `RedisContext` | channel, reply channel |
+| any | `MessageContext` | the pattern and the transport name |
+
+```kotlin
+@EventPattern("order.placed")
+fun onPlaced(order: OrderPlaced, ctx: KafkaContext) {
+    audit.record(order.id, source = "${ctx.topic}/${ctx.partition}@${ctx.offset}")
+}
+
+@MessagePattern("sum")
+fun sum(@Payload("items") items: List<Int>, @Ctx ctx: MessageContext): Int = items.sum()     // @Payload takes one property of the payload
+```
+
+## Object patterns
+
+A pattern can be an object, as in NestJS: `@MessagePattern("""{"cmd":"sum"}""")`. It is matched by content, so `{"cmd":"sum","v":1}` and `{"v":1,"cmd":"sum"}` are the same pattern. Clients send `proxy.send(mapOf("cmd" to "sum"), data)`.
+
+## Errors
+
+`RpcException(message, status, error)` answers a caller with a status and an error object, which comes back as sent: `RpcException("quantity must be positive", 422, mapOf("field" to "quantity"))`. A timeout on the caller's side is `RpcException` with status 408. A connection that drops during a request fails that request with 503, and the next call reconnects.
+
+## Reconnecting
+
+`TcpOptions`, `KafkaOptions`, `RmqOptions`, `NatsOptions` and `MqttOptions` take `retryAttempts` and `retryDelay` for the first connection, so a service can start before its broker. The TCP client reconnects on the next call after a dropped connection. Redis and MQTT reconnect by themselves, and NATS does too.
+
+<Callout type="gap" title="Not yet">
+- A message that arrives while no instance of a service is listening is lost on NATS and Redis, which do not store messages. Use RabbitMQ or Kafka for that.
+- Kafka and NATS are tested by the contract suite when their brokers are running; the RabbitMQ and MQTT delivery rules are tested against real brokers.
+</Callout>
+''' + more(("Transports compared", "messaging/transports"), ("Overview", "messaging/microservices"), ("Resilience", "reliability/resilience")))
+
+page("microservices/nestjs-parity", "NestJS microservices parity", "Which NestJS microservice features Kest has, and where they are.", '''
+Kest follows the NestJS microservices model. This table lists each NestJS feature, what Kest has in its place, and where to read about it.
+
+| NestJS | Kest | Status |
+|---|---|---|
+| `NestFactory.createMicroservice(AppModule, options)` | `createMicroservice<AppModule>(options)`, then `listen()` and `await()` | done |
+| `app.connectMicroservice()` and `app.startAllMicroservices()` (hybrid) | `connectMicroservice(options)`, `startAllMicroservices()`, `http(...)` | done |
+| `Transport.TCP`, `Transport.REDIS`, `Transport.NATS`, `Transport.MQTT`, `Transport.KAFKA`, `Transport.RMQ` | `TcpOptions`, `RedisOptions`, `NatsOptions`, `MqttOptions`, `KafkaOptions`, `RmqOptions` | done |
+| `Transport.GRPC` (server) | `@GrpcMethod`, streams, `grpc(...)` | done |
+| `Transport.GRPC` (`ClientGrpc`) | `GrpcClient(host, port, schema, codec)`: `unary`, `serverStream`, `clientStream`, `bidi`, by service and method name | done |
+| Custom transport strategy | `MicroserviceTransport` (`listen`, `close`) and `ClientTransport` | done |
+| `@MessagePattern`, `@EventPattern` | `@MessagePattern`, `@EventPattern` | done |
+| Object patterns (`{ cmd: 'sum' }`) | `@MessagePattern("""{"cmd":"sum"}""")` and `send(mapOf(...))` | done |
+| `@Payload()` and `@Payload('field')` | `@Payload` and `@Payload("field")` | done |
+| `@Ctx()` and the broker contexts (`KafkaContext`, `RmqContext`, `NatsContext`, `MqttContext`, `RedisContext`) | `@Ctx`, or a parameter of the context type | done |
+| `ClientProxy.send`, `emit` | `send`, `ask` (suspend), `sendAsync`, `emit` | done |
+| `ClientsModule.register`, `registerAsync` | `ClientsModule.register`, `registerAsync` | done |
+| `RpcException` with an error object | `RpcException(message, status, error)` | done |
+| Pipes, guards, interceptors and exception filters on handlers | the same pipeline as HTTP, with the message as the request | done |
+| `retryAttempts`, `retryDelay` | the same names on each options class | done |
+| Kafka `groupId`, `fromBeginning`, `run` options | `groupId`, `fromBeginning`; manual commits, dead-letter topic | done |
+| RabbitMQ `noAck`, `prefetchCount`, `queueOptions` | acknowledgement by hand, `prefetch`, dead-letter exchange | done |
+| NATS `queue` | `queue` | done |
+| `serializer` and `deserializer` per transport | not yet: the envelope is the NestJS JSON format | gap |
+| `getService` (generated typed stubs for gRPC clients) | calls by service and method name; no generated stubs | gap |
+| Graceful shutdown (`enableShutdownHooks`) | done: `close()` stops every transport and the container, and the JVM shutdown hook calls it | done |
+| Testing with a microservice in a test module | `Testing.createModule`, `createMicroservice` on a free port | done |
+
+Beyond NestJS: supervised consumers and workers that restart when they crash, a heartbeat watchdog, and actors whose mailboxes survive a crash. See [Supervision](/docs/reliability/supervision).
+''' + more(("Delivery and dead letters", "microservices/delivery"), ("Overview", "messaging/microservices"), ("Transports compared", "messaging/transports")))

@@ -39,13 +39,13 @@ Start serving with a transport (see [Transports compared](/docs/messaging/transp
 
 ```kotlin
 val app = Kest.run<AppModule>(args)
-app.microservice(TcpServer(4000))             // or RedisServer, NatsServer, KafkaServer ...
+app.connectMicroservice(TcpOptions(4000))       // or RedisOptions, NatsOptions, KafkaOptions, RmqOptions, MqttOptions
 ```
 
 ## Calling
 
 ```kotlin
-val client = ClientProxy(TcpClient("localhost", 4000)) { app.get(Codec::class) }        // one client transport per broker
+import(ClientsModule.register { client("SHOP", TcpOptions(4000)) })   // in the caller's module     // one client per service you call
 val total: Int? = client.send("sum", listOf(1, 2, 3))           // waits for the reply (10 s by default); null when the handler returned null
 client.emit("order.created", OrderCreated("o1"))                // fire and forget
 ```
@@ -56,14 +56,39 @@ client.emit("order.created", OrderCreated("o1"))                // fire and forg
 
 Guards, `@Role`, interceptors, filters and pipes run on message handlers **exactly as on HTTP routes**: [Guards](/docs/microservices/guards), [Pipes](/docs/microservices/pipes), [Interceptors](/docs/microservices/interceptors), [Exception filters](/docs/microservices/exception-filters). What a guard sees as request headers are the message's headers (or gRPC metadata), so a token can ride along with the message.
 
+## Starting a microservice
+
+NestJS `NestFactory.createMicroservice` is `createMicroservice`: a container without HTTP, listening on one transport.
+
+```kotlin
+fun main() {
+    val service = createMicroservice<AppModule>(TcpOptions(port = 4000))   // or KafkaOptions, RmqOptions, NatsOptions, MqttOptions, RedisOptions
+    service.listen()
+    service.await()                                                        // returns after close(), e.g. on SIGTERM
+}
+```
+
+Every transport has an options class (NestJS `MicroserviceOptions`), with the settings you would give NestJS: hosts, ports, the consumer group, the queue, retry attempts and delays for the first connection, and the handler retry for events.
+
 ## Hybrid applications
 
-One container serves HTTP and one or more microservice transports at once, sharing providers:
+One container serves HTTP and one or more microservice transports at once, sharing providers. Connect the transports, then start them all, as NestJS's `connectMicroservice` and `startAllMicroservices` do:
 
 ```kotlin
 val app = Kest.run<AppModule>(args)
+app.connectMicroservice(RedisOptions("redis", 6379))
+app.connectMicroservice(TcpOptions(port = 4000))
+app.startAllMicroservices()
 app.http(NettyHttpAdapter(8080))
-app.microservice(TcpServer(4000))
+```
+
+## Clients, asynchronous calls and registration
+
+`ClientsModule.register { client("SHOP", TcpOptions(4000)) }` gives you a `ClientProxy` by name. `ClientsModule.registerAsync { resolver -> ... }` builds the clients from the container, for example from configuration. A proxy offers `send` (blocking), `ask` (suspends, so a coroutine waits without holding a thread), `sendAsync` (a future) and `emit` (fire and forget). A pattern can be a string or an object, `mapOf("cmd" to "sum")`, matched by content as in NestJS.
+
+```kotlin
+val total: Int? = shop.ask("sum", listOf(1, 2, 3))           // in a suspend function
+shop.emit("order.placed", OrderPlaced("o1", 42))
 ```
 
 ## Request/reply or events?
@@ -80,12 +105,14 @@ A server and a client that are already connected carry on by themselves when the
 | Redis | the subscriber reconnects with a growing pause (0.2 s up to 3 s) and subscribes again |
 | NATS | the client library reconnects and resubscribes |
 | MQTT | automatic reconnect, and subscriptions are made again on every reconnect (the session is clean, so the broker forgot them) |
-| RabbitMQ | automatic connection and topology recovery; the reply queue has a name the client chose, so it comes back under the same name |
-| Kafka | the consumer group rejoins |
+| RabbitMQ | automatic connection and topology recovery; messages that were not acknowledged come back, marked as redelivered; the reply queue has a name the client chose, so it comes back under the same name |
+| Kafka | the consumer is supervised: if it fails it is closed and created again, and resumes from its last committed offset |
 
-Requests made while the broker is down fail with a timeout (408) rather than waiting for ever, so retry in the caller (`@RetryWith`).
+Requests made while the broker is down fail with a timeout (408) rather than waiting for ever, so retry in the caller (`@Retry`).
 
 ## Concurrency and delivery
+
+For what each transport promises, what a handler can see about its message, and how failures are retried and dead-lettered, see [Delivery and dead letters](/docs/microservices/delivery).
 
 Each message is handled on its own virtual thread, so handlers run in parallel and must be thread-safe. Delivery depends on the transport: TCP and the request/reply brokers answer each request once; Kafka, RabbitMQ and MQTT are **at least once** when the handler fails and the message is redelivered, so make handlers **idempotent** ([Idempotency keys](/docs/reliability/idempotency-keys)).
 
@@ -93,6 +120,8 @@ Each message is handled on its own virtual thread, so handlers run in parallel a
 - **Streaming responses**: on the message-broker transports a request gets **one** reply; there is no stream of replies (gRPC streams, see [gRPC](/docs/messaging/grpc)).
 - **Cluster failover**: recovery is tested by restarting a **single** broker under a connected server and client, not by failing over inside a broker cluster, and messages sent while the broker is down are not queued by the client: they time out.
 - **Interop with NestJS**: the TCP and Redis wire formats follow NestJS's, but the services were never run against a real NestJS peer.
+- **Serializers**: the wire format is the NestJS envelope in JSON; a custom serializer per transport is not in this release.
+- **gRPC stubs**: `GrpcClient` calls a service by its name and method name, with your own message classes. Generated typed stubs are not in this release.
 - Errors in handlers are reported to [error monitoring](/docs/observability/error-monitoring) (`source=microservice`); trace context is not propagated through brokers yet.
 </Callout>
 

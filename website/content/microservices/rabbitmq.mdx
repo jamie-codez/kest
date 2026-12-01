@@ -7,8 +7,8 @@ description: "Use RabbitMQ for reliable queues."
 **RabbitMQ** is a mature message broker built around **queues**: a message waits in a queue until a consumer takes it and acknowledges it. It is a good fit when messages must not be lost and work should be shared fairly.
 
 ```kotlin
-app.microservice(RabbitServer("amqp://user:pass@rabbit:5672", queue = "orders", prefetch = 10))
-val client = ClientProxy(RabbitClient("amqp://user:pass@rabbit:5672", queue = "orders")) { app.get(Codec::class) }
+app.connectMicroservice(RmqOptions("amqp://user:pass@rabbit:5672", queue = "orders", prefetch = 10, deadLetterExchange = "orders.dlx"))
+import(ClientsModule.register { client("ORDERS", RmqOptions("amqp://user:pass@rabbit:5672", queue = "orders")) })   // in the caller's module
 ```
 
 - Requests use a **`replyTo` queue and a correlation id**; the reply queue has a name the client chose, so it **comes back under the same name** after a broker restart.

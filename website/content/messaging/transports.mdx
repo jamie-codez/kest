@@ -16,7 +16,7 @@ A **transport** is the road the messages travel on: a plain TCP connection, or a
 | `microservices-kafka` | `KafkaServer` | `KafkaClient` | a reply topic with a correlation header |
 | `microservices-grpc` | `app.grpc(port, schema)` | `GrpcClient` | the call itself, see [gRPC](/docs/messaging/grpc) |
 
-`app.microservice(server)` starts serving; `ClientProxy(client) { codec }` calls. Constructor parameters are the broker's address and group or queue names; see each page.
+`app.connectMicroservice(options)` and `app.startAllMicroservices()` start serving; `ClientsModule.register { client(name, options) }` calls. Each options class takes the broker's address and group or queue names; see each page.
 
 One contract (request and reply, events, errors, guards, roles, interceptors, filters, pipes) runs against **every** transport with real brokers, so they behave the same.
 

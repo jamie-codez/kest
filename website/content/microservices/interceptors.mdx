@@ -19,7 +19,7 @@ class TimingInterceptor : Interceptor {
 @UseInterceptors(TimingInterceptor::class) @MessagePattern("sum") fun sum(n: List<Int>) = n.sum()
 ```
 
-To apply one to **every** message of the service, register it once: `app.microservice(TcpServer(4000)) { useInterceptors(TimingInterceptor::class) }` ([Pre-request hooks](/docs/microservices/pre-request-hooks)).
+To apply one to **every** message of the service, register it once: `app.connectMicroservice(TcpOptions(4000)) { useInterceptors(TimingInterceptor::class) }` ([Pre-request hooks](/docs/microservices/pre-request-hooks)).
 
 Good uses: a metric per pattern (count and duration, see [Metrics](/docs/platform/metrics)), an audit line, a per-pattern timeout.
 

@@ -7,8 +7,8 @@ description: "Use MQTT, the lightweight protocol of devices."
 **MQTT** is a very light publish/subscribe protocol designed for **devices** (sensors, vehicles, phones) and unreliable or low-bandwidth networks. Brokers include Mosquitto and EMQX.
 
 ```kotlin
-app.microservice(MqttServer("tcp://broker:1883", user = "svc", password = System.getenv("MQTT_PASSWORD")))
-val client = ClientProxy(MqttClientTransport("tcp://broker:1883")) { app.get(Codec::class) }
+app.connectMicroservice(MqttOptions("tcp://broker:1883", username = "svc", password = System.getenv("MQTT_PASSWORD")))
+import(ClientsModule.register { client("EVENTS", MqttOptions("tcp://broker:1883")) })   // in the caller's module
 ```
 
 - Requests use a **reply topic**.

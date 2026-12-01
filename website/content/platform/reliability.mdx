@@ -22,7 +22,7 @@ open class PriceClient(private val http: HttpClient) {
     @Bulkhead(name = "reports", maxConcurrent = 4, maxWaitMillis = 200)
     open fun report(): Report = ...
 
-    @RetryWith(attempts = 4, delayMillis = 100, multiplier = 2.0, maxDelayMillis = 5_000, jitter = 0.2, stopOn = [IllegalArgumentException::class])
+    @Retry(attempts = 4, delayMillis = 100, multiplier = 2.0, maxDelayMillis = 5_000, jitter = 0.2, stopOn = [IllegalArgumentException::class])
     open fun send(m: Message) = ...
 }
 ```
@@ -33,7 +33,7 @@ open class PriceClient(private val http: HttpClient) {
 | `@Bulkhead` | At most `maxConcurrent` calls at once, others wait up to `maxWaitMillis` and then get `BulkheadFullException`, so one slow dependency cannot use every thread. |
 | `@TimeLimit(ms)` | `OperationTimeoutException` when the call takes longer; the call is interrupted. |
 | `@Fallback("method")` | Calls another method with the same arguments (plus the exception, if it takes one) when the call fails. |
-| `@RetryWith` | Like `@Retry`, with exponential growth up to a ceiling, random jitter so clients that failed together do not retry together, and `stopOn`. An open circuit is never retried. |
+| `@Retry` | Calls again when it fails: `attempts`, then waits that grow by `multiplier` up to `maxDelayMillis`, with `jitter` so clients that failed together do not retry together. `on`, `stopOn` and `statuses` choose what is retried. `delay`s on `suspend` functions. An open circuit is never retried. |
 
 `Resilience.states()` returns the state of every circuit, for a health indicator or a metric. Breaker state is per name (the method when no name is given) and per process.
 

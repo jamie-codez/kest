@@ -45,7 +45,7 @@ app.http(NettyHttpAdapter(8080, maxBodyBytes = 2 shl 20, idleTimeoutSeconds = 60
 
 ## Reliability
 
-- Wrap calls to other services in `@CircuitBreaker`, `@TimeLimit` and `@RetryWith`.
+- Wrap calls to other services in `@CircuitBreaker`, `@TimeLimit` and `@Retry`.
 - Make payment-like POSTs safe to retry with the `Idempotency-Key` middleware (use a shared store when running several instances).
 - Run scheduled jobs on one instance with `@Locked(skipIfLocked = true)` and `locks-redis`.
 - Add `health` endpoints and point your load balancer at them.

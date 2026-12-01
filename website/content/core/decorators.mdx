@@ -103,7 +103,7 @@ Several aspects nest in the order written, the first outermost, and `@Transactio
 | Annotation | Does | Package |
 |---|---|---|
 | `@Async` | runs the method on its own virtual thread; `CompletableFuture` results flow back, `Unit` is fire and forget | core |
-| `@Retry(attempts, delayMillis, backoff, on)` | calls again when it throws | core |
+| `@Retry(attempts, delayMillis, multiplier, maxDelayMillis, jitter, on, stopOn, statuses)` | calls again when it fails, waiting longer each time, for calls outside the process | core |
 | `@Transactional` | runs in a [transaction](/docs/data/transactions) | orm |
 | `@Cacheable`, `@CachePut`, `@CacheEvict` | [caches](/docs/platform/cache) by arguments | cache |
 | `@Timed`, `@Counted` | [metrics](/docs/platform/metrics) | metrics |

@@ -10,7 +10,7 @@ You need **JDK 21** and **Gradle** (`brew install gradle`, or use a project's `.
 
 ## Where the Kest packages come from
 
-Kest packages are published to **GitHub Packages** (Maven). GitHub requires a token even to read them: create a *personal access token (classic)* with the `read:packages` scope, and put it in `~/.gradle/gradle.properties` (not in your project):
+Kest packages are published to **GitHub Packages** (Maven). GitHub requires a token even to read them: create a *personal access token (classic)* with the `read:packages` scope, and put it in `~/.gradle/gradle.properties` (not in your project). Prereleases come from the `dev` branch (`0.4.0-dev.1`); stable versions come from `prod`. JitPack also builds tags, once the repository is public:
 
 ```properties
 gpr.user=your-github-username

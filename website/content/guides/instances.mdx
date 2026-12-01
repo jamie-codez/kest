@@ -43,3 +43,7 @@ No HTTP server: `Kest.run<AppModule>(args)` starts queue processors, `@Cron` job
 `Kest.run` registers a shutdown hook that closes the container: destroy and shutdown hooks run, queue workers stop taking jobs, the HTTP server stops accepting and drains. Send `SIGTERM` and give it a few seconds.
 
 See [Concurrency model](/docs/concurrency) for what happens inside one process.
+
+## Several processes on one machine
+
+To use every core of one machine without a load balancer in front, start more processes from the same command: `java -jar app.jar --processes=4`, or set `KEST_PROCESSES=4`. The process you started supervises the others, restarts any that crash, and stops them all on SIGTERM. The workers share the HTTP port. See [Concurrency model](/docs/concurrency#several-processes-on-one-machine) for the details, and for what runs once per machine and what runs once per cluster.

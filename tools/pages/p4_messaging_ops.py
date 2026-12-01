@@ -58,37 +58,37 @@ def tr(slug, title, desc, body):
     page(slug, title, desc, body + more(("Overview", "messaging/microservices"), ("Transports compared", "messaging/transports")))
 tr("microservices/redis", "Redis", "Messages over Redis pub/sub.", '''
 ```kotlin
-app.microservice(RedisServer("redis-host", 6379, password = null))                 // a service: handlers answer messages
-val client = ClientProxy(RedisClient("redis-host", 6379)) { app.get(Codec::class) }  // a caller
+app.connectMicroservice(RedisOptions("redis-host", 6379))                 // a service: handlers answer messages
+import(ClientsModule.register { client("CACHE", RedisOptions("redis-host", 6379)) })   // in the caller\'s module  // a caller
 val total: Int? = client.send("sum", listOf(1, 2, 3))
 ```
 Requests use a reply channel per request; events are published to the pattern's channel. The subscriber **reconnects with a growing pause (0.2 s to 3 s) and subscribes again** after a Redis restart (tested). Use Redis for simple setups; it has no persistence of messages: a service that is down misses them.
 ''')
 tr("microservices/mqtt", "MQTT", "Messages over an MQTT broker (devices, IoT).", '''
 ```kotlin
-app.microservice(MqttServer("tcp://broker:1883", user = "svc", password = "..."))
-val client = ClientProxy(MqttClientTransport("tcp://broker:1883")) { app.get(Codec::class) }
+app.connectMicroservice(MqttOptions("tcp://broker:1883", username = "svc", password = "..."))
+import(ClientsModule.register { client("EVENTS", MqttOptions("tcp://broker:1883")) })   // in the caller\'s module
 ```
 Requests use a reply topic. The connection is automatic-reconnect and **subscriptions are made again on every reconnect** (the session is clean, so the broker forgets them). Good for devices and low-bandwidth links.
 ''')
 tr("microservices/nats", "NATS", "Low-latency request/reply over NATS.", '''
 ```kotlin
-app.microservice(NatsServer("nats://nats:4222", queue = "orders"))                   // queue: instances of one service share the work
-val client = ClientProxy(NatsClient("nats://nats:4222")) { app.get(Codec::class) }
+app.connectMicroservice(NatsOptions("nats://nats:4222", queue = "orders"))                   // queue: instances of one service share the work
+import(ClientsModule.register { client("ORDERS", NatsOptions("nats://nats:4222")) })   // in the caller\'s module
 ```
 Uses NATS request/reply. Give the instances of a service the same `queue` so each message goes to one of them. The client library reconnects and resubscribes by itself.
 ''')
 tr("microservices/rabbitmq", "RabbitMQ", "Durable queues with RabbitMQ.", '''
 ```kotlin
-app.microservice(RabbitServer("amqp://user:pass@rabbit:5672", queue = "orders", prefetch = 10))
-val client = ClientProxy(RabbitClient("amqp://user:pass@rabbit:5672", queue = "orders")) { app.get(Codec::class) }
+app.connectMicroservice(RmqOptions("amqp://user:pass@rabbit:5672", queue = "orders", prefetch = 10, deadLetterExchange = "orders.dlx"))
+import(ClientsModule.register { client("ORDERS", RmqOptions("amqp://user:pass@rabbit:5672", queue = "orders")) })   // in the caller\'s module
 ```
 Requests use a `replyTo` queue and a correlation id; the reply queue has a name the client chose, so it **comes back under the same name** after a broker restart. Connection and topology recovery are automatic. `prefetch` limits unacknowledged messages per consumer.
 ''')
 tr("microservices/kafka", "Kafka", "A durable log with replay, over Kafka.", '''
 ```kotlin
-app.microservice(KafkaServer("kafka:9092", group = "orders-service", fromBeginning = false))
-val client = ClientProxy(KafkaClient("kafka:9092")) { app.get(Codec::class) }
+app.connectMicroservice(KafkaOptions("kafka:9092", groupId = "orders-service", fromBeginning = false))
+import(ClientsModule.register { client("ORDERS", KafkaOptions("kafka:9092")) })   // in the caller\'s module
 ```
 Requests use a reply topic with a correlation header. **A consumer group that has never read a topic starts at the end** (like NestJS `fromBeginning: false`), so requests sent before the service existed are not replayed; pass `fromBeginning = true` for event processing that needs history. A group with committed offsets resumes where it stopped, and rejoins after a broker restart.
 ''')
@@ -122,7 +122,7 @@ def msvc_pipe(slug, title, text):
     page(slug, title, f"{title} on message handlers.", text + "\n\nThe handler's headers are the message's headers (or gRPC metadata), so a token can ride in a header and be checked by a guard exactly as for HTTP.\n" + more(("Overview", "messaging/microservices"), ("The request pipeline", "faq/request-lifecycle")))
 msvc_pipe("microservices/exception-filters", "Exception filters", 'An exception thrown by a `@MessagePattern` handler becomes an error reply (`RpcException` carries a status). Attach an `ExceptionFilter` with `@UseFilters` to shape it, or let the default answer: `{"err": {"message": ..., "status": ...}}` that `client.send` raises as an `RpcException`.\n\n```kotlin\n@UseFilters(PaymentErrors::class) @MessagePattern("charge") fun charge(req: ChargeRequest): Receipt = ...\n```')
 msvc_pipe("microservices/pipes", "Pipes", 'Payloads are decoded into your parameter type, and `ValidationPipe` checks its constraint annotations, so a bad message is rejected before the handler runs.\n\n```kotlin\n@MessagePattern("sum") fun sum(@UsePipes(ValidationPipe::class) req: SumRequest): Int = ...\n```')
-msvc_pipe("microservices/pre-request-hooks", "Pre-request hooks", 'Anything that must happen before the handler is a **guard**, **pipe** or **interceptor**: they all run on message handlers. For work around every message, register an interceptor for the whole service (`pipeline { useInterceptors(...) }`) instead of repeating it on each handler.\n\n```kotlin\napp.microservice(TcpServer(4000)) { useInterceptors(AuditInterceptor::class) }\n```')
+msvc_pipe("microservices/pre-request-hooks", "Pre-request hooks", 'Anything that must happen before the handler is a **guard**, **pipe** or **interceptor**: they all run on message handlers. For work around every message, register an interceptor for the whole service (`pipeline { useInterceptors(...) }`) instead of repeating it on each handler.\n\n```kotlin\napp.connectMicroservice(TcpOptions(4000)) { useInterceptors(AuditInterceptor::class) }\n```')
 msvc_pipe("microservices/guards", "Guards", 'Guards, `@Role` and `@Roles` run on message handlers. The caller identity comes from a header:\n\n```kotlin\n@UseGuards(ServiceTokenGuard::class) @Role("ADMIN") @MessagePattern("admin.reset") fun reset() = "done"\n```')
 msvc_pipe("microservices/interceptors", "Interceptors", 'Interceptors wrap message handlers: logging, timing, caching, tracing. They see the pattern as the handler name and the message headers as request headers.\n\n```kotlin\n@UseInterceptors(TimingInterceptor::class) @MessagePattern("sum") fun sum(n: List<Int>) = n.sum()\n```')
 

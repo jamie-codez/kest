@@ -153,7 +153,7 @@ Your service calls other things: a payment provider, another service, a database
 | Annotation | The problem it solves |
 |---|---|
 | `@TimeLimit` | a call that never returns holds a thread forever |
-| `@RetryWith` | a call that fails now and then, and works if you try again |
+| `@Retry` | a call that fails now and then, and works if you try again |
 | `@CircuitBreaker` | a dependency that is *down*: stop hammering it, fail fast, recover by itself |
 | `@Bulkhead` | one slow dependency using every thread and starving the rest |
 | `@Fallback` | when it fails anyway, return something useful instead of an error |
@@ -164,7 +164,7 @@ open class ExchangeRates(private val provider: RateProvider, private val cache: 
 
     @TimeLimit(millis = 2_000)                                                  // 4: never wait more than 2 s
     @CircuitBreaker(name = "rates", failureThreshold = 5, openMillis = 30_000)  // 3: after 5 failures in a row, stop calling for 30 s
-    @RetryWith(attempts = 3, delayMillis = 100, multiplier = 2.0, jitter = 0.2) // 2: try up to 3 times, waiting 100 ms, 200 ms (+/- 20%)
+    @Retry(attempts = 3, delayMillis = 100, multiplier = 2.0, jitter = 0.2)     // 2: try up to 3 times, waiting 100 ms, 200 ms (+/- 20%)
     @Fallback("cachedRate")                                                     // 1: if everything above fails, use the cache
     @Bulkhead(name = "rates", maxConcurrent = 10)                               // 5: at most 10 calls at once
     open fun rate(from: String, to: String): Double = provider.fetchRate(from, to)
@@ -173,7 +173,7 @@ open class ExchangeRates(private val provider: RateProvider, private val cache: 
 }
 ```
 
-The annotations wrap each other **from the outside in, in the order they are listed in the source file**: the first one written is the outermost. A common, sensible order from the outside is `@Fallback`, `@CircuitBreaker`, `@RetryWith`, `@TimeLimit`: the fallback catches whatever escapes, the breaker counts the *final* result of a call (after retries), and each retry is time-limited.
+The annotations wrap each other **from the outside in, in the order they are listed in the source file**: the first one written is the outermost. A common, sensible order from the outside is `@Fallback`, `@CircuitBreaker`, `@Retry`, `@TimeLimit`: the fallback catches whatever escapes, the breaker counts the *final* result of a call (after retries), and each retry is time-limited.
 
 ## Time limit
 
@@ -183,17 +183,44 @@ The annotations wrap each other **from the outside in, in the order they are lis
 
 Throws `OperationTimeoutException` when the method takes longer. Handlers run on virtual threads, so waiting is cheap, but a request that waits 60 seconds still ties up a connection, a database transaction, and a user.
 
-## Retry with jitter
+## Retry
+
+`@Retry` calls the method again when it fails. Use it for calls to things outside your process: a payment API, a search service, a database that restarts. Every option has a default, so `@Retry` on its own means three tries, waiting about 100 ms and then 200 ms, with 20% jitter.
 
 ```kotlin
-@RetryWith(attempts = 4, delayMillis = 200, multiplier = 2.0, maxDelayMillis = 5_000, jitter = 0.25,
-           on = [IOException::class], stopOn = [IllegalArgumentException::class])
-open fun send(msg: Message) = smtp.deliver(msg)
+@Retry(
+    attempts = 5,                // tries in all, the first one included
+    delayMillis = 2_000,         // wait 2 s before the second try
+    multiplier = 2.0,            // then 4 s, 8 s, 16 s (use 1.0 for the same wait every time)
+    maxDelayMillis = 30_000,     // never wait longer than 30 s
+    jitter = 0.2,                // each wait varies by up to 20% either way
+    statuses = [429, 503, 504],  // retry only these HTTP status codes
+)
+open suspend fun charge(order: Order): Receipt = payments.charge(order)
 ```
 
-Waits grow (200 ms, 400 ms, 800 ms...) up to `maxDelayMillis`. **Jitter** adds a random +/-25% so that a thousand clients that failed together do not all retry in the same millisecond. `on` limits which exceptions are retried (empty means all); `stopOn` exceptions are never retried (a validation error will not fix itself).
+| Option | Default | Meaning |
+|---|---|---|
+| `attempts` | 3 | tries in all, the first one included |
+| `delayMillis` | 100 | the wait before the second try |
+| `multiplier` | 2.0 | each wait is this many times the one before |
+| `maxDelayMillis` | 10 000 | the longest any single wait gets |
+| `jitter` | 0.2 | how far each wait may vary, as a fraction (0.2 = up to 20% either way), so clients that failed together do not retry together |
+| `on` | all exceptions | retry only these exception types |
+| `stopOn` | none | never retry these, even if they match `on` |
+| `statuses` | none | retry only failures that carry one of these HTTP status codes |
+
+What counts as a failure with a status: `HttpStatusException` from the HTTP client, or any exception that implements `HasStatusCode`. With `statuses = [503]`, a 503 is tried again and a 404 is not. Without `statuses`, the other options decide.
+
+Some failures cannot be fixed by trying again. An exception that implements `NotRetryable` is never retried, and an open circuit breaker is one of those. Put `@Retry` outside `@CircuitBreaker` (as in the example above) and a call that finds the circuit open fails at once.
+
+On a `suspend` function the waits are `delay`s, so the coroutine suspends and other work on the same thread continues. The processor generates the retry wrapper for `suspend` methods, so the same annotation works in both styles.
+
+Each retry is logged as a warning, such as `Retry: Payments.charge failed (try 2 of 5): HTTP 503; trying again in 2000 ms`.
 
 Only retry **idempotent** operations (reading, or writing with an [idempotency key](/docs/reliability/idempotency-keys)). Retrying "charge the card" without one can charge twice.
+
+**Migrating from `@RetryWith`:** `@RetryWith` still works but is deprecated. `@Retry` has every option it had. The old core `@Retry(backoff = false)` is now `@Retry(multiplier = 1.0)`, and its `delayMillis` and `on` are unchanged.
 
 ## Circuit breaker
 
@@ -579,3 +606,46 @@ locks.lock("report", ttl = Duration.ofSeconds(30)).use { lock ->
 
 `InMemoryLockStore` is the default, so tests need nothing. Two threads calling `tryLock` with the same key: exactly one gets a lock.
 ''' + more(("Task scheduling", "application/task-scheduling"), ("Resilience", "reliability/resilience"), ("Durable workflows", "reliability/durable-workflows")))
+
+page("reliability/supervision", "Supervision", "Let it crash: restart what fails, and give up loudly when it keeps failing.", '''
+Some failures are not worth handling inside the code that caused them. A connection drops, a library throws something nobody expected, a loop gets stuck. The Erlang answer is to let the failing piece crash and have a **supervisor** decide what to do: restart it, restart its neighbours too, or, if it keeps failing, fail itself and let its own supervisor decide. Kest has that model, and the framework uses it for its own background work.
+
+```kotlin
+val queue = Supervisor("emails", Strategy.ONE_FOR_ONE, maxRestarts = 5, withinSeconds = 60, heartbeatTimeoutMillis = 30_000)
+    .add(ChildSpec("sender") { ctx ->
+        while (true) {
+            ctx.heartbeat()                  // tells the watchdog this child is alive
+            sendNext()                       // if this throws, the child is restarted
+        }
+    })
+Thread.ofVirtual().start { queue.run() }     // blocks until stop() or until it gives up
+```
+
+| Option | Meaning |
+|---|---|
+| `Strategy.ONE_FOR_ONE` | restart only the child that failed |
+| `Strategy.ONE_FOR_ALL` | restart every child when one fails, for children that depend on each other |
+| `Strategy.REST_FOR_ONE` | restart the failed child and the ones started after it |
+| `Restart.PERMANENT` | restart it whenever it stops, even after a normal return |
+| `Restart.TRANSIENT` | restart it only after a crash |
+| `Restart.TEMPORARY` | never restart it |
+| `maxRestarts`, `withinSeconds` | the restart intensity. Past it, the supervisor stops its children and fails |
+| `heartbeatTimeoutMillis` | a child that has not called `heartbeat()` for this long is treated as crashed, and restarted |
+
+**Restart pauses grow.** The first restart waits 50 ms, then 100, 200, and so on up to 10 seconds, so a child that fails at once does not spin the CPU.
+
+**Escalation.** When a supervisor exceeds its restart intensity, it stops its children and throws `SupervisorEscalation`. Put it under a parent with `ChildSpec.supervisor(child)`, and the parent restarts the whole subtree, with its own intensity limit. The tree therefore always has a point where a problem is loud: the top of the tree, which stops the process.
+
+**Actors.** An actor is a state and a message handler, under a supervisor. A message that makes the handler throw crashes the actor, which starts again from its initial state. Its mailbox is kept, so the messages sent to it while it was crashing are still handled:
+
+```kotlin
+val counter = supervisor.actor<Int, String>("counter", init = { 0 }, handle = { n, msg ->
+    if (msg == "boom") error("crash") else n + 1
+})
+counter.tell("hit")
+```
+
+**What Kest already supervises.** Queue workers, the outbox relay, the workflow scheduler, the Kafka consumer, the TCP accept loop, the Redis subscriber, and every message handler: a crashing handler answers its caller with an error and the service carries on. The process itself is protected too: an exception that escapes a thread is logged and reported, and an out-of-memory error in a worker started by `kest --processes=N` ends that process so the cluster supervisor starts a clean one (see [Concurrency model](/docs/concurrency#several-processes)).
+
+Supervision keeps running work alive, but it does not make a non-idempotent call safe to repeat: use [`@Retry`](/docs/reliability/resilience#retry) for the calls and the [idempotency keys](/docs/reliability/idempotency-keys) for the writes.
+''' + more(("Resilience", "reliability/resilience"), ("Concurrency model", "concurrency"), ("Transactional outbox", "reliability/transactional-outbox")))

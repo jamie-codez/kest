@@ -7,8 +7,8 @@ description: "Use Redis pub/sub as the transport."
 **Redis** is a fast in-memory server, and its *publish/subscribe* feature can carry messages. If you already run Redis for caching or sessions, this transport needs nothing new.
 
 ```kotlin
-app.microservice(RedisServer("redis-host", 6379, password = null))                 // a service: handlers answer messages
-val client = ClientProxy(RedisClient("redis-host", 6379)) { app.get(Codec::class) }  // a caller
+app.connectMicroservice(RedisOptions("redis-host", 6379))                 // a service: handlers answer messages
+import(ClientsModule.register { client("CACHE", RedisOptions("redis-host", 6379)) })   // in the caller's module  // a caller
 val total: Int? = client.send("sum", listOf(1, 2, 3))
 ```
 
