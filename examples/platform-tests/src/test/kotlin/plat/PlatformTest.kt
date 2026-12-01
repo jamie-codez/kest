@@ -26,6 +26,7 @@ import java.net.http.HttpRequest
 import java.net.http.HttpResponse
 import java.net.http.WebSocket
 import java.time.Duration
+import java.util.Collections
 import java.util.UUID
 import java.util.concurrent.CompletionStage
 import java.util.concurrent.CountDownLatch
@@ -196,8 +197,15 @@ class PlatformTest {
         } finally { m.close() }
     }
 
-    private fun rateContract(store: QueueStore) {
+    private fun rateContract(base: QueueStore) {
         LimitedProcessor.times.clear()
+        // The limiter's promise is about the slots it grants, so record those. Times of job starts are not usable here:
+        // a worker can start its job well after its slot was granted, which bunches the starts together on a busy machine.
+        val grants = Collections.synchronizedList(ArrayList<Long>())
+        val store = object : QueueStore by base {
+            override fun acquireRate(queue: String, max: Int, windowMs: Long): Long =
+                base.acquireRate(queue, max, windowMs).also { if (it == 0L) grants += System.currentTimeMillis() }
+        }
         val m = queueModule(store)
         try {
             val q = m.get<QueueService>().queue("limited")
@@ -206,8 +214,11 @@ class PlatformTest {
             val took = System.currentTimeMillis() - t0
             assertEquals(9, LimitedProcessor.times.size)
             assertTrue(took >= 900, "9 jobs at 3 per 500 ms need at least two full windows of waiting, took $took ms")
-            val perWindow = LimitedProcessor.times.groupBy { (it - t0) / 500 }.mapValues { it.value.size }
-            assertTrue(perWindow.values.all { it <= 4 }, "no more than 3 per window (one boundary slack): $perWindow")
+            // Any four consecutive grants must span a full window. 100 ms of slack covers the gap between a grant and its record.
+            val g = grants.sorted()
+            assertTrue(g.size >= 9, "at least 9 slots were granted, got ${g.size}")
+            val tight = (0..g.size - 4).filter { g[it + 3] - g[it] < 400 }
+            assertTrue(tight.isEmpty(), "more than 3 slots granted inside one 500 ms window at ${tight.map { g.subList(it, it + 4) }}")
         } finally { m.close() }
     }
 
