@@ -77,7 +77,11 @@ configure(subprojects.filter { it.name in packageNames }) {
 
     if (name !in noCoreDependency) dependencies.add("api", project(":core"))
     // Any package that applies KSP (because it declares @Module classes, entities, DTOs...) gets the Kest processor.
-    pluginManager.withPlugin("com.google.devtools.ksp") { dependencies.add("ksp", project(":processor")) }
+    // Test sources are processed too, so a test can declare its own @Module and @Controller classes.
+    pluginManager.withPlugin("com.google.devtools.ksp") {
+        dependencies.add("ksp", project(":processor"))
+        dependencies.add("kspTest", project(":processor"))
+    }
 
     // Every package may carry unit tests under src/test; the ones that need real servers skip themselves when they are absent.
     dependencies {

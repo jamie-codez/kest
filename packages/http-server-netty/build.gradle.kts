@@ -1,3 +1,4 @@
+plugins { id("com.google.devtools.ksp") }   // generates the module descriptors the adapter tests use
 description = "Kest HTTP server engine on Netty 4.2: epoll/kqueue/nio, pooled direct buffers, virtual-thread or event-loop dispatch, TLS, graceful shutdown"
 
 val netty = "4.2.0.Final"
@@ -12,3 +13,4 @@ dependencies {
     compileOnly("io.netty:netty-transport-native-epoll:$netty")
     compileOnly("io.netty:netty-transport-native-kqueue:$netty")
 }
+dependencies { testImplementation(project(":testing")) }
