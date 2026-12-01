@@ -4,6 +4,7 @@ plugins {
     id("com.google.devtools.ksp")
     application
 }
+kotlin { jvmToolchain(21) }
 dependencies {
     // Inside this repo we use project dependencies. In your own app it is:
     //   implementation(platform("io.kest.framework:bom:<version>"))
