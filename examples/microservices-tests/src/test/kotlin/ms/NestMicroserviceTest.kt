@@ -99,7 +99,17 @@ class NestMicroserviceTest {
             first.close(); first.await()
             val second = createMicroservice<NestServiceModule>(TcpOptions(port)).listen()
             try {
-                assertEquals(10, shop.send<Int>("sum", listOf(4, 6)), "the same client reaches the restarted service")
+                // The first request after a restart can fail: it may be written to the old connection before the client notices the
+                // close. The client reconnects on the next request, so the guarantee is that it reaches the service within a few seconds.
+                val deadline = System.nanoTime() + 10_000_000_000L
+                var reply: Int? = null
+                while (reply == null) {
+                    try { reply = shop.send<Int>("sum", listOf(4, 6)) } catch (e: RpcException) {
+                        if (System.nanoTime() > deadline) throw e
+                        Thread.sleep(50)
+                    }
+                }
+                assertEquals(10, reply, "the same client reaches the restarted service")
             } finally { second.close() }
         }
     }
