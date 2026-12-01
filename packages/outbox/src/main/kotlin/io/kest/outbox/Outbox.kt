@@ -107,7 +107,7 @@ class OutboxOptions {
 class OutboxService(private val options: OutboxOptions) : OnApplicationBootstrap, OnShutdown {
     private val log = Logger("Outbox")
     private val running = AtomicBoolean(false)
-    @Volatile private var thread: Thread? = null
+    @Volatile private var relay: io.kest.core.Supervisor? = null
     private val store get() = options.store
     private val stamp = java.util.concurrent.atomic.AtomicLong()
     /** Strictly increasing within this process, so messages published one after the other are delivered in that order. */
@@ -128,14 +128,16 @@ class OutboxService(private val options: OutboxOptions) : OnApplicationBootstrap
 
     fun start() {
         if (!running.compareAndSet(false, true)) return
-        thread = Thread.ofVirtual().name("outbox-relay").start {
+        // supervised: a relay that fails unexpectedly is started again, so the outbox keeps draining
+        relay = io.kest.core.supervisedThread("outbox-relay", maxRestarts = 100, withinSeconds = 60) { ctx ->
             while (running.get()) {
-                val n = try { drain() } catch (e: Throwable) { log.error("The relay failed: $e", e); 0 }
-                if (n == 0) try { Thread.sleep(options.pollMillis) } catch (_: InterruptedException) { return@start }
+                ctx.heartbeat()
+                val n = try { drain() } catch (e: InterruptedException) { throw e } catch (e: Throwable) { log.error("The relay failed: $e", e); 0 }
+                if (n == 0) Thread.sleep(options.pollMillis)
             }
         }
     }
-    fun stop() { running.set(false); thread?.interrupt() }
+    fun stop() { running.set(false); relay?.stop() }
 
     /** Delivers what is due right now, once, and returns how many messages were handled. The relay calls this in a loop; tests call it directly. */
     fun drain(): Int {

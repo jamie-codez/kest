@@ -168,6 +168,7 @@ class Queue internal constructor(val name: String, private val service: QueueSer
 class QueueService(private val container: Container, val store: QueueStore, private val codec: () -> io.kest.http.Codec) : OnApplicationBootstrap, OnApplicationShutdown {
     private val log = Logger("Queue")
     private val running = AtomicBoolean(false)
+    private val supervisors = java.util.concurrent.CopyOnWriteArrayList<io.kest.core.Supervisor>()
     private val listeners = ConcurrentHashMap<String, CopyOnWriteArrayList<(JobRecord, Any?) -> Unit>>()
 
     fun queue(name: String) = Queue(name, this)
@@ -196,9 +197,12 @@ class QueueService(private val container: Container, val store: QueueStore, priv
         val methods = container.methodsWith<Process>().groupBy { it.owner }
         for ((instance, p, _) in container.classesWith(Processor::class)) {
             val mine = methods[instance::class].orEmpty()
+            // each worker runs under a supervisor: an unexpected failure restarts the worker instead of silently ending it
+            val supervisor = io.kest.core.Supervisor("queue-${p.value}", maxRestarts = 50, withinSeconds = 60)
             repeat(p.concurrency.coerceAtLeast(1)) { n ->
-                Thread.ofVirtual().name("kest-queue-${p.value}-$n").start { work(p.value, mine, p.limitMax, p.limitPerMillis) }
+                supervisor.add(io.kest.core.ChildSpec("worker-$n") { _ -> work(p.value, mine, p.limitMax, p.limitPerMillis) })
             }
+            supervisors += supervisor.start()
         }
     }
 
@@ -238,7 +242,7 @@ class QueueService(private val container: Container, val store: QueueStore, priv
         }
     }
 
-    override fun onApplicationShutdown(signal: String?) { running.set(false); store.close() }
+    override fun onApplicationShutdown(signal: String?) { running.set(false); supervisors.forEach { it.stop() }; store.close() }
 }
 
 class QueueOptions { var store: QueueStore = InMemoryQueueStore() }

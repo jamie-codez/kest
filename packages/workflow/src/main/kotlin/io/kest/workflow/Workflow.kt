@@ -161,6 +161,7 @@ class WorkflowEngine(private val options: WorkflowOptions) : OnApplicationBootst
     private val active = java.util.concurrent.Semaphore(options.concurrency)
     private val exec = java.util.concurrent.Executors.newVirtualThreadPerTaskExecutor()
     @Volatile private var thread: Thread? = null
+    @Volatile private var scheduler: io.kest.core.Supervisor? = null
     private val store get() = options.store
     init { store.init() }
 
@@ -198,14 +199,17 @@ class WorkflowEngine(private val options: WorkflowOptions) : OnApplicationBootst
 
     fun start() {
         if (!running.compareAndSet(false, true)) return
-        thread = Thread.ofVirtual().name("workflow-scheduler").start {
+        // supervised: a scheduler that fails unexpectedly is started again, so runs that are due keep going
+        scheduler = io.kest.core.supervisedThread("workflow-scheduler", maxRestarts = 100, withinSeconds = 60) { ctx ->
+            thread = Thread.currentThread()
             while (running.get()) {
-                val n = try { tick() } catch (e: Throwable) { log.error("The scheduler failed: $e", e); 0 }
+                ctx.heartbeat()
+                val n = try { tick() } catch (e: InterruptedException) { throw e } catch (e: Throwable) { log.error("The scheduler failed: $e", e); 0 }
                 if (n == 0) java.util.concurrent.locks.LockSupport.parkNanos(options.pollMillis * 1_000_000)
             }
         }
     }
-    fun stop() { running.set(false); thread?.let { java.util.concurrent.locks.LockSupport.unpark(it) }; exec.shutdown(); exec.awaitTermination(2, java.util.concurrent.TimeUnit.SECONDS) }
+    fun stop() { running.set(false); scheduler?.stop(); exec.shutdown(); exec.awaitTermination(2, java.util.concurrent.TimeUnit.SECONDS) }
 
     /** Claims what can proceed now and runs it on virtual threads; returns how many runs were started. */
     fun tick(): Int {
