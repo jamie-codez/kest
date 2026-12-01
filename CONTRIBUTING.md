@@ -2,7 +2,7 @@
 
 ## Commit messages drive releases
 
-Every push to `main` is built, tested and passed to [semantic-release](https://semantic-release.gitbook.io), which reads the commit messages and decides the next version by itself. So commit messages must follow **Conventional Commits**:
+Every push to `prod` and `dev` is built, tested and passed to [semantic-release](https://semantic-release.gitbook.io), which reads the commit messages and decides the next version by itself. `dev` publishes prereleases and `prod` publishes stable versions; see [Branches and releases](#branches-and-releases). So commit messages must follow **Conventional Commits**:
 
 ```
 <type>(<optional scope>): <short summary>
@@ -44,6 +44,13 @@ tools/test-infra.sh down
 
 JDK 21 is required (`JAVA_HOME`). The docs site is in `website/` (`pnpm install && pnpm dev`). Pages are generated from `tools/pages/*.py`: edit those, then run `bash tools/gen-pages.sh`.
 
-## Releasing
+## Branches and releases
 
-There is nothing to do by hand: merge to `main` with the right commit messages. The `release` workflow publishes every package and the BOM to GitHub Packages, builds the `kest` CLI, updates `CHANGELOG.md`, tags `vX.Y.Z` and creates the GitHub release with the CLI attached.
+Work lands on `main`, is promoted to `dev`, and then to `prod`:
+
+1. Open a pull request into `main`. Its title must be a Conventional Commit, because it becomes the commit message on squash-merge.
+2. Merge `main` into `dev`. The push publishes a prerelease such as `v0.4.0-dev.1`.
+3. Merge `dev` into `prod`. The push publishes the stable version (`v0.4.0`), writes `CHANGELOG.md` and creates the GitHub release.
+4. Merge `prod` back into `dev` and `main`, so the changelog and the release commit come with them.
+
+Nothing is released by hand. The `release` workflow publishes every package and the BOM to GitHub Packages, builds the `kest` CLI, tags the version and creates the GitHub release with the CLI attached. The changelog is only written on `prod`, so `dev` never needs a changelog merge. The rules are in `.releaserc.cjs`; the build that JitPack runs is in `jitpack.yml`.

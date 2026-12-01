@@ -4,6 +4,8 @@
 
 A NestJS-style framework for the JVM/Kotlin: modules, DI, controllers, pipes and friends, with **compile-time** wiring (KSP) instead of runtime reflection. Organised like NestJS: a small `core` plus opt-in packages.
 
+> **Preview (0.x).** Kest is tested and used in the example applications, but its API is still settling.
+
 ## Install the CLI
 
 ```bash
@@ -77,10 +79,26 @@ If the package needs build-time code generation (ORM entity metadata, OpenAPI sc
 
 ## Releasing
 
-- Local: `./gradlew publish` writes every package and the BOM to `build/local-repo`.
-- CI: push a tag `vX.Y.Z`; `.github/workflows/release.yml` publishes everything at that version to `-Pkest.repo.url` with `KEST_REPO_USER` / `KEST_REPO_PASSWORD`.
-- All packages share one version (lockstep, like NestJS), set in `gradle.properties` (`0.1.0-SNAPSHOT` for now; move to `1.0.0` when the API settles).
-- **Not done:** Maven Central needs artifact signing, the Central Portal publishing flow and real javadocs (Dokka). The POM metadata URL is a placeholder.
+Work moves through three branches, and each push does something different:
+
+| Branch | What a push does |
+|---|---|
+| `main` | Integration. CI builds and tests every push and pull request. Nothing is published. |
+| `dev` | The release workflow publishes a **prerelease** (`v0.4.0-dev.1`): packages to GitHub Packages, and a GitHub pre-release with the CLI attached. |
+| `prod` | The release workflow publishes a **stable** version (`v0.4.0`), writes `CHANGELOG.md`, and creates the GitHub release with the CLI attached. |
+
+Promote changes with merges: `main` → `dev` → `prod`. The version comes from the commit messages (see [CONTRIBUTING.md](CONTRIBUTING.md)). After a stable release, merge `prod` back into `dev` and `main` so the changelog comes with them. The rules live in `.releaserc.cjs` and `.github/workflows/release.yml`.
+
+Where the artifacts are:
+
+- **GitHub Packages** (Maven): every package and the BOM. GitHub needs a token with `read:packages` even to read them.
+- **JitPack**: `https://jitpack.io/#jamie-codez/kest` builds a tag when someone asks for it, using `jitpack.yml`. It only works while the repository is public.
+- **Maven Central**: not yet. It needs artifact signing, the Central Portal publishing flow and real javadocs (Dokka).
+- **The `kest` CLI**: zip and tar on every GitHub release, plus `install.sh`.
+
+Locally, `./gradlew publish` writes every package to `build/local-repo`, and `./gradlew publishToMavenLocal` writes to `~/.m2`.
+
+All packages share one version (lockstep, like NestJS). The `version` in `gradle.properties` is a placeholder: the release sets it.
 
 ## Validation
 
@@ -100,43 +118,14 @@ The processor generates `CreateUserDto_Validator` (plain Kotlin calling `Constra
 
 Pipes are general: implement `io.kest.http.Pipe` and register it with `usePipes(...)` to transform or reject any bound argument (body, `@Param`, `@Query`, `@Header`).
 
-## Status of verification
+## Status
 
-See [PROGRESS.md](PROGRESS.md) for the current state and [docs/nestjs-parity.md](docs/nestjs-parity.md) for the NestJS feature-by-feature mapping. In short: `./gradlew build` passes, and 149 tests run against real PostgreSQL, MySQL, MongoDB, Redis, Memcached, NATS, RabbitMQ, MQTT, Kafka and SMTP servers (start them with `tools/test-infra.sh up all`).
+The API may still change between minor versions, so pin an exact version and read the [changelog](CHANGELOG.md) before you upgrade.
 
-## Known limitations
+Verification: 305 test functions in 81 test files. Tests that need a real database, broker or mail server skip themselves when that server is not running. CI (`.github/workflows/ci.yml`) runs without those servers, so a green CI proves the build and the unit tests, not the integrations. For the full suite, run `tools/test-infra.sh up all` and then `./gradlew build`. The last full run with every service up is recorded in [PROGRESS.md](PROGRESS.md): 168 tests, 0 failures.
 
-- Validation: Kotlin classes only for now (generated code reads public properties); no validation groups; no custom constraint annotations yet; only request bodies are validated by `ValidationPipe`.
-- One provider per type across the whole app (not per module as in Nest). `by inject()` validation is heuristic.
-- Query/header parameters with defaults are treated as required; use nullable for optional.
+23 of the 70 packages have unit tests of their own. The other 47 are covered only through the example applications in `examples/`, and adding unit tests to them is the next step in [PROGRESS.md](PROGRESS.md#next-up).
 
-## Roadmap
+## Known gaps and roadmap
 
-Speed is a stated requirement for `http-server*` and `orm`; see [docs/performance.md](docs/performance.md) and [docs/orm-design.md](docs/orm-design.md). Nothing is measured yet.
-
-**Prerequisites in `http-server`** (before most rows below can exist):
-1. Interceptors / filters / middleware (guards are done). Unblocks `transformer`, `cookie`, and packaged `security` and `rate-limit`.
-2. Streaming responses and upgrade hooks in the `HttpAdapter` SPI. Unblocks `sse-server` and `websocket`.
-
-| Package | Needs first | Likely implementation |
-|---|---|---|
-| `config` | dynamic modules | env, `.env`, `.properties`/yaml/toml, typed `@ConfigProperties` |
-| `transformer` | interceptors | `@Exclude`/`@Expose`/`@Transform`, response shaping |
-| `security` | guards | JWT, roles, CORS, security headers |
-| `rate-limit` | guards | in-memory + Redis store |
-| `http-client` | | over `java.net.http`, interceptors, retries, timeouts |
-| `sse-server` | streaming SPI | `text/event-stream` responses, backpressure |
-| `sse-client` | `http-client` | reconnecting event-stream consumer |
-| `websocket` | upgrade SPI | Netty handler, rooms, per-message codecs |
-| `mqtt` | | Eclipse Paho or HiveMQ client wrapped as a module + `@MqttSubscribe` |
-| `rabbitmq` | | amqp-client, `@RabbitListener`, publisher confirms |
-| `kafka` | | kafka-clients, `@KafkaListener`, batching, manual commits |
-| `sqs` | | AWS SDK v2 async client, long polling, `@SqsListener` |
-| `redis` | | Lettuce wrapped in a module |
-| `mail` | | SMTP via Jakarta Mail, templates |
-| `cookie` | | request/response cookies on `HttpContext` |
-| `media` | | multipart uploads, streaming to disk/S3 |
-| `testing` | | `TestApp`, provider overrides, HTTP test client |
-| `http-status-codes` | | already in `http-server` as `HttpStatus` |
-
-Messaging packages (mqtt, rabbitmq, kafka, sqs) share one shape: a connection module plus listener annotations that the processor turns into generated subscriptions via the existing `AttachmentGenerator` SPI, so they need no new core machinery.
+The missing, partial and unverified features are listed in [What is not built yet](website/content/reference/gaps.mdx), which is also on the docs site. The next items are in [PROGRESS.md](PROGRESS.md#next-up). Speed is measured in [docs/performance.md](docs/performance.md) and [docs/benchmarks.md](docs/benchmarks.md).

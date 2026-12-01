@@ -1,6 +1,6 @@
 # Kest progress
 
-Last updated: 2026-11-12
+Last updated: 2026-12-02
 
 ## Build and tests
 
@@ -18,6 +18,15 @@ Last updated: 2026-11-12
 | `platform-tests` | WebSockets, queues (repeat, cron, rate limit, priorities on Redis), stream sagas, views and templated mail, metrics, OpenTelemetry, GraphQL data loaders |
 | `cli` | `kest new`, `kest generate`, module editing (and the generated project was built and run by hand) |
 
+## Round: preview readiness (2026-12-02)
+
+- **Release channels.** `prod` publishes stable versions, `dev` publishes prereleases (`v0.4.0-dev.1`), `main` is integration only. `.releaserc.cjs` replaces `.releaserc.json`; the changelog is written only on `prod`. `release.yml` runs on `prod` and `dev`; `ci.yml` runs on every other branch and on pull requests.
+- **JitPack.** `jitpack.yml` builds under the group JitPack serves (`com.github.<user>`) and the tag as the version. Checked locally with `-Pgroup`/`-Pversion`. Not yet built by JitPack: that needs the repository to be public.
+- **Docs site.** Fonts can be shipped with the theme (`sansFont`, `monoFont`), checked at startup: name, size and file signature. Reader features: a scroll-tracked "On this page", Previous and Next, Copy as Markdown on every guide and endpoint, the remembered code language, and reduced motion. The bundle is rebuilt and committed.
+- **Unit tests.** Added for `core` (paging, cursors), `resilience` (the circuit breaker), `validation` (constraints), `cache`, `locks`, `idempotency` and `throttler`. The root build now gives every package the JUnit and kotlin-test dependencies.
+- **Docs fixes.** The known-gaps list is one page now. The ORM's date columns and soft delete are built, and the stale copies were corrected.
+- **SECURITY.md** added: private reporting, supported versions, scope and deployment notes (the API reference is public unless turned off).
+
 ## Latest round (after the 159-test run)
 
 `@InjectRepository(Entity::class, "datasource")` with `Repository<T>` (SQL) and `MongoRepository<T>`; `@CreateDate`/`@UpdateDate`/`@DeleteDate` soft delete; `@Exclude`/`@Expose`/`@Transform`; `ModuleRef`-style `create`/`resolve`; broker restart recovery for Redis, MQTT and RabbitMQ (found and fixed by tests that restart the real brokers); `forRootAsync { config: ConfigService -> }` on the ORM, JWT, cache, queue, mailer, throttler, metrics and tracing modules, `getOrThrow`, typed `getAs`, `registerAs`; the NestJS-style coloured logger in `core` with start-up lines in the NestJS structure; Socket.IO v4 over the WebSocket transport on the existing gateways; GraphQL subscriptions (`graphql-transport-ws`). The docs and the site cover all of it. All of it is covered by the 168-test full run above. That run also exposed a Kafka bug (a new consumer group replayed old events, since fixed: new groups start at the end of a topic).
@@ -28,22 +37,17 @@ Config from YAML and JSON; async providers; `@Request`/`@Response` with `RawResp
 
 ## Known gaps
 
-See `docs/nestjs-parity.md` and the docs page "What is not built yet". The important ones:
-
-- GraphQL code-first and federation; Socket.IO long polling and a Redis adapter (the official client test is optional and was not run).
-- Broker transports: one reply per request; single-broker restarts are tested, cluster failover is not; no NestJS interop test; the Wire version in the gRPC package is pinned.
-- ORM: no created/updated-date columns, soft delete, transformers or inheritance; Sequelize/Prisma/MikroORM equivalents; relations not on Java records.
-- Lazy-loaded modules, `ModuleRef.create`, serialization (`@Exclude`/`@Expose`), HTTP/2, REPL and devtools.
-- OAuth presets and the OpenTelemetry exporter were not run against the real services.
+The one list of what is missing, partial or unverified is [What is not built yet](website/content/reference/gaps.mdx), which is also on the docs site. It replaces the copies that used to live here and in the README. The ORM's created and updated date columns, soft delete (`@CreateDate`, `@UpdateDate`, `@DeleteDate`) and the `@Exclude`/`@Expose`/`@Transform` serialization annotations are built and tested. Table inheritance is not.
 
 ## Next up
 
-1. Failover and reconnection tests for Kafka, RabbitMQ and MQTT.
-2. GraphQL code-first and federation; Socket.IO long polling.
-3. Streaming replies on broker transports.
-4. Created/updated-date columns and soft delete in the ORM.
-5. A comparison against other frameworks with the same benchmark harness.
-
+1. Make the repository public, or accept the token: GitHub Packages and JitPack both need it (see the README, "Releasing").
+2. Start the Docker services in CI so the integration tests run there instead of skipping.
+3. Unit tests for the 47 packages with none of their own (23 have some now).
+4. Failover and reconnection tests for Kafka, RabbitMQ and MQTT.
+5. GraphQL code-first and federation; Socket.IO long polling.
+6. Streaming replies on broker transports.
+7. A comparison against other frameworks with the same benchmark harness.
 
 ## Round: typed config, own modules, reliability
 
