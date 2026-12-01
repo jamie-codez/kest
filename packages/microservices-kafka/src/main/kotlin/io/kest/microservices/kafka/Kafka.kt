@@ -14,6 +14,8 @@ import java.util.UUID
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
+import org.apache.kafka.clients.consumer.OffsetAndMetadata
+import org.apache.kafka.common.header.Header
 
 private fun producer(bootstrap: String) = KafkaProducer<String, String>(Properties().apply {
     put("bootstrap.servers", bootstrap); put("key.serializer", StringSerializer::class.java.name); put("value.serializer", StringSerializer::class.java.name); put("acks", "1")
@@ -21,51 +23,76 @@ private fun producer(bootstrap: String) = KafkaProducer<String, String>(Properti
 
 private fun consumer(bootstrap: String, group: String, offsetReset: String) = KafkaConsumer<String, String>(Properties().apply {
     put("bootstrap.servers", bootstrap); put("group.id", group); put("key.deserializer", StringDeserializer::class.java.name); put("value.deserializer", StringDeserializer::class.java.name)
-    put("auto.offset.reset", offsetReset); put("enable.auto.commit", "true"); put("allow.auto.create.topics", "true")
+    put("auto.offset.reset", offsetReset); put("enable.auto.commit", "false"); put("allow.auto.create.topics", "true")
 })
 
+/** The Kafka context of a message: where it was read from. */
+class KafkaContext(val topic: String, val partition: Int, val offset: Long, val key: String?, val headers: Map<String, String>)
+
 /**
- * One topic per pattern, a consumer [group] per service (instances in a group share the work). Answers go to the caller's reply topic.
- * A group that has never read a topic starts at its END (NestJS `fromBeginning: false`): requests and events sent before the service existed are not replayed.
- * Set [fromBeginning] to read the whole retained topic instead (for event processing that must see history). A group that has committed offsets always resumes where it stopped.
+ * NestJS `KafkaOptions`: `{ brokers, groupId, fromBeginning }`. [deadLetterSuffix] names the topic a failed event is copied to (`orders.dlq`).
+ * [retryAttempts] covers the first connection to the brokers.
  */
-class KafkaServer @JvmOverloads constructor(private val bootstrap: String = "localhost:9092", private val group: String = "kest-service", private val fromBeginning: Boolean = false) : MicroserviceTransport {
+class KafkaOptions @JvmOverloads constructor(
+    val brokers: String = "localhost:9092", val groupId: String = "kest-service", val fromBeginning: Boolean = false,
+    val deadLetterSuffix: String = ".dlq", val retryAttempts: Int = 0, val retryDelay: Duration = Duration.ofSeconds(1),
+    override val handlerRetry: HandlerRetry = HandlerRetry.NONE,
+) : MicroserviceOptions {
+    override fun createServer(): MicroserviceTransport = KafkaServer(brokers, groupId, fromBeginning, deadLetterSuffix)
+    override fun createClient(): ClientTransport = KafkaClient(brokers)
+}
+
+/**
+ * One topic per pattern, a consumer group per service (instances in a group share the work). Answers go to the caller's reply topic.
+ *
+ * Delivery is at least once. Offsets are committed by hand, after a message is handled, and records are handled in order on one thread.
+ * A failed event is retried (see [HandlerRetry]), then copied to `<topic><deadLetterSuffix>` and committed, so one bad message cannot block
+ * the partition. The consumer runs under a supervisor: if it fails, it is closed and created again, and it resumes from the last commit.
+ * A group that has never read a topic starts at its END (NestJS `fromBeginning: false`) unless [fromBeginning] is set.
+ */
+class KafkaServer @JvmOverloads constructor(
+    private val bootstrap: String = "localhost:9092", private val group: String = "kest-service",
+    private val fromBeginning: Boolean = false, private val deadLetterSuffix: String = ".dlq",
+) : MicroserviceTransport {
     override val name = "kafka"
     private val running = AtomicBoolean(true)
-    private var consumer: KafkaConsumer<String, String>? = null
-    private var producer: KafkaProducer<String, String>? = null
+    private val log = io.kest.core.Logger("KafkaServer")
+    @Volatile private var producer: KafkaProducer<String, String>? = null
+    @Volatile private var supervisor: io.kest.core.Supervisor? = null
 
-    override fun listen(patterns: Set<String>, handler: (String) -> String?) {
-        if (patterns.isEmpty()) return
-        val c = consumer(bootstrap, group, if (fromBeginning) "earliest" else "latest"); consumer = c
+    override fun listen(patterns: Set<String>, handler: (String, MessageMeta) -> String?) {
         val p = producer(bootstrap); producer = p
         val assigned = CountDownLatch(1)
-        c.subscribe(patterns.toList(), object : ConsumerRebalanceListener {
-            override fun onPartitionsRevoked(partitions: Collection<TopicPartition>) {}
-            override fun onPartitionsAssigned(partitions: Collection<TopicPartition>) {
-                // fix the start position NOW (it is otherwise worked out lazily at the first poll, after a message sent right after start-up could have gone by)
-                partitions.forEach { runCatching { c.position(it) } }
-                if (partitions.isNotEmpty()) assigned.countDown()
-            }
-        })
-        Thread.ofVirtual().name("kest-kafka-consumer").start {
+        supervisor = io.kest.core.supervisedThread("kafka-consumer-$group", maxRestarts = 20, withinSeconds = 60) {
+            val c = consumer(bootstrap, group, if (fromBeginning) "earliest" else "latest")
             try {
+                c.subscribe(patterns.toList(), object : ConsumerRebalanceListener {
+                    override fun onPartitionsRevoked(partitions: Collection<TopicPartition>) {}
+                    override fun onPartitionsAssigned(partitions: Collection<TopicPartition>) {
+                        // fix the start position NOW (it is otherwise worked out lazily at the first poll, after a message sent right after start-up could have gone by)
+                        partitions.forEach { runCatching { c.position(it) } }
+                        if (partitions.isNotEmpty()) assigned.countDown()
+                    }
+                })
                 while (running.get()) {
-                    for (r in c.poll(Duration.ofMillis(200))) Thread.ofVirtual().start {
-                        try {
-                            val resp = handler(r.value()) ?: return@start
-                            val parsed = Envelope.parse(r.value())
-                            val replyTo = parsed.replyTo ?: return@start
-                            p.send(ProducerRecord(replyTo, parsed.id, resp))
-                        } catch (e: Exception) { io.kest.core.Logger("KafkaServer").error("Handler error: $e") }
+                    it.heartbeat()
+                    for (r in c.poll(Duration.ofMillis(200))) {
+                        val headers = r.headers().associate { h: Header -> h.key() to String(h.value() ?: ByteArray(0), Charsets.UTF_8) }
+                        val meta = MessageMeta(name, KafkaContext(r.topic(), r.partition(), r.offset(), r.key(), headers))
+                        val resp = try { handler(r.value(), meta) } catch (e: Throwable) { log.error("handler failed: $e"); null }
+                        // the answer goes out before the offset is committed: a crash in between means the request is handled again, never lost
+                        val replyTo = if (resp != null) Envelope.parse(r.value()).replyTo else null
+                        if (resp != null && replyTo != null) runCatching { p.send(ProducerRecord(replyTo, r.key(), resp)).get(10, TimeUnit.SECONDS) }
+                        if (!meta.succeeded) runCatching { p.send(ProducerRecord(r.topic() + deadLetterSuffix, r.key(), r.value())).get(10, TimeUnit.SECONDS) }
+                        c.commitSync(mapOf(TopicPartition(r.topic(), r.partition()) to OffsetAndMetadata(r.offset() + 1)))
                     }
                 }
-            } catch (e: Exception) { if (running.get()) io.kest.core.Logger("KafkaServer").error("Consumer stopped: $e") } finally { runCatching { c.close() } }
+            } finally { runCatching { c.close(Duration.ofSeconds(2)) } }
         }
         check(assigned.await(60, TimeUnit.SECONDS)) { "Kafka consumer did not get partitions assigned" }
     }
 
-    override fun close() { running.set(false); runCatching { producer?.close(Duration.ofSeconds(2)) } }
+    override fun close() { running.set(false); supervisor?.stop(); runCatching { producer?.close(Duration.ofSeconds(2)) } }
 }
 
 class KafkaClient @JvmOverloads constructor(private val bootstrap: String = "localhost:9092") : ClientTransport {

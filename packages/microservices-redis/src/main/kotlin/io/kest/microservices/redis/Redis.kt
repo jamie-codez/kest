@@ -18,12 +18,13 @@ internal class ResilientSubscriber(
     private val handler: (String, String) -> Unit, threadName: String,
 ) {
     @Volatile private var closed = false
+    @Volatile private var supervisor: io.kest.core.Supervisor? = null
     @Volatile private var current: Jedis? = null
     @Volatile private var pubsub: JedisPubSub? = null
     private val first = CountDownLatch(1)
 
     init {
-        Thread.ofVirtual().name(threadName).start {
+        supervisor = io.kest.core.supervisedThread(threadName, maxRestarts = 50, withinSeconds = 60) {
             var pause = 200L
             while (!closed) {
                 val j: Jedis? = try { Jedis(host, port).also { c -> password?.let { c.auth(it) } } } catch (e: Exception) { null }
@@ -43,7 +44,19 @@ internal class ResilientSubscriber(
     }
 
     private fun nap(ms: Long) { try { Thread.sleep(ms) } catch (_: InterruptedException) { } }
-    fun stop() { closed = true; runCatching { pubsub?.unsubscribe() }; runCatching { current?.close() } }
+    fun stop() { closed = true; supervisor?.stop(); runCatching { pubsub?.unsubscribe() }; runCatching { current?.close() } }
+}
+
+/** The Redis context of a message: the channel it arrived on and the channel its answer goes to. */
+class RedisContext(val channel: String, val replyTo: String?)
+
+/** NestJS `RedisOptions`: `{ host, port, password }`. Redis reconnects by itself, so there are no retry settings. */
+class RedisOptions @JvmOverloads constructor(
+    val host: String = "localhost", val port: Int = 6379, val password: String? = null,
+    override val handlerRetry: io.kest.microservices.HandlerRetry = io.kest.microservices.HandlerRetry.NONE,
+) : io.kest.microservices.MicroserviceOptions {
+    override fun createServer(): MicroserviceTransport = RedisServer(host, port, password)
+    override fun createClient(): io.kest.microservices.ClientTransport = RedisClient(host, port, password)
 }
 
 /** One channel per pattern; answers go to the `replyTo` channel the caller names (default `<pattern>.reply`, as in NestJS). Reconnects and resubscribes after a Redis restart. */
@@ -52,14 +65,16 @@ class RedisServer @JvmOverloads constructor(private val host: String = "localhos
     private var subscriber: ResilientSubscriber? = null
     private val pool by lazy { JedisPool(host, port) }
 
-    override fun listen(patterns: Set<String>, handler: (String) -> String?) {
+    override fun listen(patterns: Set<String>, handler: (String, MessageMeta) -> String?) {
         if (patterns.isEmpty()) return
         subscriber = ResilientSubscriber(host, port, password, patterns.toTypedArray(), { channel, message ->
             Thread.ofVirtual().start {
                 try {
-                    val resp = handler(message) ?: return@start
                     val replyTo = Envelope.parse(message).replyTo ?: "$channel.reply"
-                    pool.resource.use { it.publish(replyTo, resp) }
+                    val meta = MessageMeta(name, RedisContext(channel, replyTo))
+                    val resp = handler(message, meta)
+                    if (resp != null) pool.resource.use { it.publish(replyTo, resp) }
+                    meta.settle()
                 } catch (e: Exception) { io.kest.core.Logger("RedisServer").error("Handler error: $e") }
             }
         }, "kest-redis-subscriber")
@@ -68,7 +83,7 @@ class RedisServer @JvmOverloads constructor(private val host: String = "localhos
     override fun close() { runCatching { subscriber?.stop() }; runCatching { pool.close() } }
 }
 
-class RedisClient @JvmOverloads constructor(private val host: String = "localhost", private val port: Int = 6379, private val password: String? = null) : ClientTransport {
+class RedisClient @JvmOverloads constructor(private val host: String = "localhost", private val port: Int = 6379, private val password: String? = null) : io.kest.microservices.ClientTransport {
     override val name = "redis"
     private val pending = PendingRequests()
     private val replyChannel = "kest.reply." + UUID.randomUUID()

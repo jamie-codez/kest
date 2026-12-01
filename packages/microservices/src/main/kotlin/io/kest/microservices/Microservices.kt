@@ -8,12 +8,16 @@ import java.util.concurrent.CompletableFuture
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.TimeoutException
+import kotlin.reflect.KClass
 import kotlin.reflect.KType
 import kotlin.reflect.typeOf
 
 // ---------------------------------------------------------------- handlers
 
-/** Request/response handler: `@MessagePattern("sum") fun sum(numbers: List<Int>): Int`. The caller waits for the return value. */
+/**
+ * Request/response handler: `@MessagePattern("sum") fun sum(numbers: List<Int>): Int`. The caller waits for the return value.
+ * A pattern may also be an object, written as JSON: `@MessagePattern("""{"cmd":"sum"}""")`, matched by content, as NestJS does.
+ */
 @Discoverable
 @Target(AnnotationTarget.FUNCTION) @Retention(AnnotationRetention.RUNTIME)
 annotation class MessagePattern(vararg val value: String)
@@ -23,11 +27,38 @@ annotation class MessagePattern(vararg val value: String)
 @Target(AnnotationTarget.FUNCTION) @Retention(AnnotationRetention.RUNTIME)
 annotation class EventPattern(vararg val value: String)
 
-/** Add a parameter of this type to a handler to learn where the message came from. The first other parameter is the payload. */
-class MessageContext(val pattern: String, val transport: String)
+/** Binds a parameter to the message payload, or to one property of it: `fun f(@Payload("total") total: Int)`. Without a name, the whole payload. */
+@Discoverable
+@Target(AnnotationTarget.VALUE_PARAMETER) @Retention(AnnotationRetention.RUNTIME)
+annotation class Payload(val value: String = "")
 
-/** Thrown by [ClientProxy.send] when the remote handler failed or did not answer in time. */
-class RpcException(message: String, val status: Int? = null) : RuntimeException(message)
+/** Binds a parameter to the transport context of the message: `fun f(@Ctx ctx: KafkaContext)`. Any parameter of a context type gets it too. */
+@Discoverable
+@Target(AnnotationTarget.VALUE_PARAMETER) @Retention(AnnotationRetention.RUNTIME)
+annotation class Ctx
+
+/** Add a parameter of this type to a handler to learn where the message came from. */
+class MessageContext(val pattern: String, val transport: String, val context: Any? = null)
+
+/**
+ * Thrown by a handler (or a client) to fail with a status and, optionally, an error object sent back as is, as NestJS's `RpcException` does.
+ * [error] may be a string, a map or any value the codec can write.
+ */
+class RpcException(message: String, val status: Int? = null, val error: Any? = null) : RuntimeException(message)
+
+// ---------------------------------------------------------------- patterns
+
+/** Patterns are strings, or JSON objects that are matched by content: `{"b":1,"a":2}` and `{"a":2,"b":1}` are the same pattern. */
+object Patterns {
+    fun normalize(pattern: String): String = if (pattern.trimStart().startsWith("{")) canonical(Json.parseObject(pattern)) else pattern
+    fun of(pattern: Map<String, Any?>): String = canonical(pattern)
+    private fun canonical(value: Any?): String = Json.stringify(sorted(value))
+    private fun sorted(value: Any?): Any? = when (value) {
+        is Map<*, *> -> java.util.TreeMap<String, Any?>().also { m -> value.forEach { (k, v) -> m[k.toString()] = sorted(v) } }
+        is List<*> -> value.map { sorted(it) }
+        else -> value
+    }
+}
 
 // ---------------------------------------------------------------- wire format
 
@@ -41,7 +72,8 @@ object Envelope {
 
     @JvmStatic @JvmOverloads
     fun request(pattern: String, id: String?, dataJson: String, replyTo: String? = null, headers: Map<String, String> = emptyMap()): String = buildString {
-        append("{\"pattern\":").append(Json.stringify(pattern))
+        // an object pattern goes on the wire as an object, as NestJS sends it
+        append("{\"pattern\":").append(if (pattern.startsWith("{")) pattern else Json.stringify(pattern))
         append(",\"data\":").append(dataJson)
         if (id != null) append(",\"id\":").append(Json.stringify(id))
         if (replyTo != null) append(",\"replyTo\":").append(Json.stringify(replyTo))
@@ -50,13 +82,19 @@ object Envelope {
     }
 
     @JvmStatic fun response(id: String?, responseJson: String): String = "{\"id\":${Json.stringify(id)},\"response\":$responseJson,\"isDisposed\":true}"
-    @JvmStatic fun error(id: String?, message: String, status: Int?): String =
-        "{\"id\":${Json.stringify(id)},\"err\":${Json.stringify(linkedMapOf("message" to message, "status" to status))},\"isDisposed\":true}"
+
+    @JvmStatic @JvmOverloads
+    fun error(id: String?, message: String, status: Int?, error: Any? = null): String {
+        val err = linkedMapOf<String, Any?>("message" to message, "status" to status)
+        if (error != null) err["error"] = error
+        return "{\"id\":${Json.stringify(id)},\"err\":${Json.stringify(err)},\"isDisposed\":true}"
+    }
 
     @JvmStatic fun parse(text: String): Parsed {
         val m = Json.parseObject(text)
+        val pattern = when (val p = m["pattern"]) { null -> null; is String -> p; else -> Patterns.of(p as Map<String, Any?>) }
         @Suppress("UNCHECKED_CAST")
-        return Parsed(m["pattern"] as? String, m["id"]?.toString(), Json.stringify(m["data"]), m["replyTo"] as? String,
+        return Parsed(pattern, m["id"]?.toString(), Json.stringify(m["data"]), m["replyTo"] as? String,
             if (m.containsKey("response")) Json.stringify(m["response"]) else null, m["err"] as? Map<String, Any?>, m.containsKey("response") || m.containsKey("err"),
             (m["headers"] as? Map<String, Any?>)?.mapValues { it.value.toString() } ?: emptyMap())
     }
@@ -64,11 +102,32 @@ object Envelope {
 
 // ---------------------------------------------------------------- transports
 
+/**
+ * What a transport knows about one message: the transport-specific context (a `KafkaContext`, an `RmqContext`...) and how the message is
+ * settled once the router has handled it. The router sets [succeeded]; the transport calls [settle] after it has published any reply,
+ * so an acknowledgement never gets ahead of the answer.
+ */
+class MessageMeta(val transport: String, val context: Any? = null, private val settler: ((Boolean) -> Unit)? = null) {
+    /** False when the handler failed for good; a broker then rejects the message (dead-letter, or a dead-letter topic) instead of acknowledging it. */
+    @Volatile var succeeded: Boolean = true
+        internal set
+
+    fun settle() { settler?.invoke(succeeded) }
+
+    companion object {
+        /** For transports and tests without a broker: nothing to acknowledge. */
+        @JvmField val NONE = MessageMeta("none")
+    }
+}
+
 /** The receiving side of a transport: moves envelope strings from the wire to [handler] and the answers back. */
 interface MicroserviceTransport : AutoCloseable {
     val name: String
-    /** Starts receiving. [handler] returns the answer envelope for requests, null for events. [patterns] are every pattern the app handles. */
-    fun listen(patterns: Set<String>, handler: (String) -> String?)
+    /**
+     * Starts receiving. [handler] returns the answer envelope for requests, null for events. [patterns] are every pattern the app handles.
+     * A transport calls `meta.settle()` after it has published the answer (or decided not to).
+     */
+    fun listen(patterns: Set<String>, handler: (String, MessageMeta) -> String?)
 }
 
 /** The calling side of a transport. */
@@ -80,78 +139,118 @@ interface ClientTransport : AutoCloseable {
     fun publish(pattern: String, dataJson: String, headers: Map<String, String> = emptyMap())
 }
 
+/** Retries for event handlers: [attempts] tries in all, [delay] apart. Request handlers are never retried: the caller is waiting for the answer. */
+class HandlerRetry @JvmOverloads constructor(val attempts: Int = 1, val delay: Duration = Duration.ZERO) {
+    companion object { @JvmField val NONE = HandlerRetry() }
+}
+
 // ---------------------------------------------------------------- server side
 
 /** Finds the handlers on a container and answers envelopes. Transports call [handle] for every message they receive. */
-class MessageRouter(container: Container, private val codec: Codec, private val transportName: String = "", private val pipeline: HandlerPipeline? = null) {
+class MessageRouter(
+    container: Container,
+    private val codec: Codec,
+    private val transportName: String = "",
+    private val pipeline: HandlerPipeline? = null,
+    private val eventRetry: HandlerRetry = HandlerRetry.NONE,
+) {
     private val log = Logger("Microservice")
     private val requests = HashMap<String, BoundMethod<MessagePattern>>()
     private val events = HashMap<String, MutableList<BoundMethod<EventPattern>>>()
 
     init {
         for (b in container.methodsWith<MessagePattern>()) for (p in b.annotation.value) {
-            require(requests.put(p, b) == null) { "Two @MessagePattern handlers for '$p'" }
+            require(requests.put(Patterns.normalize(p), b) == null) { "Two @MessagePattern handlers for '$p'" }
         }
-        for (b in container.methodsWith<EventPattern>()) for (p in b.annotation.value) events.getOrPut(p) { ArrayList() } += b
+        for (b in container.methodsWith<EventPattern>()) for (p in b.annotation.value) events.getOrPut(Patterns.normalize(p)) { ArrayList() } += b
     }
 
     val patterns: Set<String> get() = requests.keys + events.keys
 
-    fun handle(text: String): String? {
-        val msg = try { Envelope.parse(text) } catch (e: Exception) { log.warn("Dropping an unreadable message: ${e.message}"); return null }
-        val pattern = msg.pattern ?: return null
-        val ctx = MessageContext(pattern, transportName)
-        if (msg.id != null) {       // request/response
+    /** Handles one message. Returns the answer for a request, null for an event, and sets [meta]'s outcome. Never throws. */
+    fun handle(text: String, meta: MessageMeta = MessageMeta.NONE): String? {
+        val msg = try { Envelope.parse(text) } catch (e: Exception) { log.warn("Dropping an unreadable message: ${e.message}"); meta.succeeded = false; return null }
+        val pattern = msg.pattern ?: run { meta.succeeded = false; return null }
+        val ctx = MessageContext(pattern, transportName, meta.context)
+        if (msg.id != null) {       // request/response: always answered, so the message is settled as handled
             val b = requests[pattern] ?: return Envelope.error(msg.id, "No handler for pattern '$pattern'", 404)
             return try {
-                val result = guarded(b, msg, pattern) { pipeCtx -> call(b.method, msg.dataJson, ctx, pipeCtx) { args -> b.invoke(*args) } }
+                val result = guarded(b, msg, pattern, meta) { pipeCtx -> call(b.method, msg.dataJson, ctx, meta, pipeCtx) { args -> b.invoke(*args) } }
                 Envelope.response(msg.id, if (result == null || result == Unit) "null" else String(codec.encode(result, b.method.returnType)))
             } catch (e: HttpException) { Envelope.error(msg.id, e.message ?: "error", e.status)
-            } catch (e: RpcException) { Envelope.error(msg.id, e.message ?: "error", e.status)
+            } catch (e: RpcException) { Envelope.error(msg.id, e.message ?: "error", e.status, e.error)
             } catch (e: Throwable) { log.error("Handler for '$pattern' failed: ${e.message}", e); io.kest.core.ErrorHooks.report(e, "microservice", mapOf("pattern" to pattern)); Envelope.error(msg.id, "Internal server error", 500) }
         }
+        // events: every handler runs; a failing one is retried, then the message is marked failed
         for (b in events[pattern].orEmpty()) {
-            try { guarded(b, msg, pattern) { pipeCtx -> call(b.method, msg.dataJson, ctx, pipeCtx) { args -> b.invoke(*args) } } } catch (e: Throwable) { log.error("Event handler for '$pattern' failed: ${e.message}", e); io.kest.core.ErrorHooks.report(e, "microservice", mapOf("pattern" to pattern)) }
+            var attempt = 0
+            while (true) {
+                attempt++
+                try {
+                    guarded(b, msg, pattern, meta) { pipeCtx -> call(b.method, msg.dataJson, ctx, meta, pipeCtx) { args -> b.invoke(*args) } }
+                    break
+                } catch (e: Throwable) {
+                    if (attempt < eventRetry.attempts) {
+                        log.warn("Event handler for '$pattern' failed (try $attempt of ${eventRetry.attempts}): ${e.message}; trying again")
+                        if (!eventRetry.delay.isZero) Thread.sleep(eventRetry.delay.toMillis())
+                        continue
+                    }
+                    log.error("Event handler for '$pattern' failed: ${e.message}", e); io.kest.core.ErrorHooks.report(e, "microservice", mapOf("pattern" to pattern))
+                    meta.succeeded = false
+                    break
+                }
+            }
         }
         return null
     }
 
     /** Runs [body] inside the guards / interceptors / filters / pipes pipeline (if any); message headers play the role of request headers. */
-    private fun guarded(b: BoundMethod<*>, msg: Envelope.Parsed, pattern: String, body: suspend (HttpContext?) -> Any?): Any? {
+    private fun guarded(b: BoundMethod<*>, msg: Envelope.Parsed, pattern: String, meta: MessageMeta, body: suspend (HttpContext?) -> Any?): Any? {
         val p = pipeline ?: return runSuspend { body(null) }
         val request = HttpRequest(HttpMethod.POST, "/$pattern", headers = msg.headers.entries.associate { it.key.lowercase() to listOf(it.value) })
         return runSuspend { p.run(b, request, codec) { ctx -> body(ctx) } }
     }
 
-    private fun call(m: MethodRef, dataJson: String, ctx: MessageContext, pipeCtx: HttpContext?, invoke: suspend (Array<Any?>) -> Any?): Any? {
+    private fun call(m: MethodRef, dataJson: String, ctx: MessageContext, meta: MessageMeta, pipeCtx: HttpContext?, invoke: suspend (Array<Any?>) -> Any?): Any? {
         var payloadUsed = false
         val args = arrayOfNulls<Any?>(m.params.size)
         m.params.forEachIndexed { i, p ->
+            val kind = p.type.classifier as? KClass<*>
             args[i] = when {
-                p.type.classifier == MessageContext::class -> ctx
-                !payloadUsed -> {
-                    payloadUsed = true
-                    val decoded = if (dataJson == "null" && p.type.isMarkedNullable) null else codec.decode(dataJson.toByteArray(), p.type)
-                    pipeCtx?.piped(decoded, ParamKind.BODY, p.name, p.type) ?: decoded      // pipes such as ValidationPipe see the payload
+                kind == MessageContext::class -> ctx
+                p.annotations.any { it is Ctx } -> meta.context ?: ctx
+                meta.context != null && kind != null && kind.isInstance(meta.context) -> meta.context
+                p.annotations.any { it is Payload } -> {
+                    val name = (p.annotations.first { it is Payload } as Payload).value
+                    val whole = if (dataJson == "null") null else Json.parseObject(dataJson)
+                    val part = if (name.isEmpty()) dataJson else Json.stringify(whole?.get(name))
+                    decodeArg(part, p, pipeCtx)
                 }
+                !payloadUsed -> { payloadUsed = true; decodeArg(dataJson, p, pipeCtx) }
                 else -> null
             }
         }
         return runSuspend { invoke(args) }
     }
+
+    private fun decodeArg(json: String, p: ParamRef, pipeCtx: HttpContext?): Any? {
+        val decoded = if (json == "null" && p.type.isMarkedNullable) null else codec.decode(json.toByteArray(), p.type)
+        return pipeCtx?.piped(decoded, ParamKind.BODY, p.name, p.type) ?: decoded      // pipes such as ValidationPipe see the payload
+    }
 }
 
 class RunningMicroservice(private val transport: MicroserviceTransport, val patterns: Set<String>) : AutoCloseable {
+    val name: String get() = transport.name
     override fun close() = transport.close()
 }
 
 /**
  * Starts listening for messages on [transport], like `app.connectMicroservice(...)` + `app.startAllMicroservices()`. The same container can
- * also serve HTTP (a hybrid application): call `container.http(...)` as well.
+ * also serve HTTP (a hybrid application): call `container.http(...)` as well. [retry] applies to event handlers.
  */
-fun Container.microservice(transport: MicroserviceTransport, configure: PipelineConfig.() -> Unit = {}): RunningMicroservice {
-    val router = MessageRouter(this, get(Codec::class), transport.name, HandlerPipeline(this, PipelineConfig().apply(configure)))
-    transport.listen(router.patterns) { router.handle(it) }
+fun Container.microservice(transport: MicroserviceTransport, retry: HandlerRetry = HandlerRetry.NONE, configure: PipelineConfig.() -> Unit = {}): RunningMicroservice {
+    val router = MessageRouter(this, get(Codec::class), transport.name, HandlerPipeline(this, PipelineConfig().apply(configure)), retry)
+    transport.listen(router.patterns) { text, meta -> router.handle(text, meta) }
     Logger("Microservice").log("${transport.name} microservice listening for ${router.patterns.sorted()}")
     return RunningMicroservice(transport, router.patterns)
 }
@@ -169,7 +268,7 @@ class ClientProxy(private val transport: ClientTransport, private val codec: () 
     private var connected = false
 
     /** Sent with every request and event, e.g. `proxy.headers["authorization"] = "Bearer ..."`; guards on the receiving side see them as request headers. */
-    val headers: MutableMap<String, String> = java.util.concurrent.ConcurrentHashMap()
+    val headers: MutableMap<String, String> = ConcurrentHashMap()
 
     @Synchronized fun connect(): ClientProxy { if (!connected) { transport.connect(); connected = true }; return this }
 
@@ -178,16 +277,36 @@ class ClientProxy(private val transport: ClientTransport, private val codec: () 
     fun <T> send(pattern: String, data: Any?, type: KType?, timeout: Duration = defaultTimeout, extraHeaders: Map<String, String> = emptyMap()): T? {
         connect()
         val id = UUID.randomUUID().toString()
-        val reply = try { transport.request(pattern, id, encode(data), timeout, headers + extraHeaders) } catch (e: TimeoutException) { throw RpcException("No answer for '$pattern' within ${timeout.toMillis()} ms", 408) }
+        val reply = try { transport.request(Patterns.normalize(pattern), id, encode(data), timeout, headers + extraHeaders) } catch (e: TimeoutException) { throw RpcException("No answer for '$pattern' within ${timeout.toMillis()} ms", 408) }
         val msg = Envelope.parse(reply)
-        msg.error?.let { throw RpcException(it["message"]?.toString() ?: "remote error", (it["status"] as? Number)?.toInt()) }
+        msg.error?.let { throw RpcException(it["message"]?.toString() ?: "remote error", (it["status"] as? Number)?.toInt(), it["error"]) }
         val json = msg.responseJson ?: return null
         @Suppress("UNCHECKED_CAST")
         return if (type == null || json == "null") null else codec().decode(json.toByteArray(), type) as T?
     }
 
+    /** A request with an object pattern: `proxy.send(mapOf("cmd" to "sum"), listOf(1, 2))`. */
+    @JvmOverloads
+    fun <T> send(pattern: Map<String, Any?>, data: Any?, type: KType?, timeout: Duration = defaultTimeout, extraHeaders: Map<String, String> = emptyMap()): T? =
+        send(Patterns.of(pattern), data, type, timeout, extraHeaders)
+
     inline fun <reified T> send(pattern: String, data: Any? = null, timeout: Duration? = null, headers: Map<String, String> = emptyMap()): T? =
         send(pattern, data, typeOf<T>(), timeout ?: defaultTimeoutValue(), headers)
+
+    inline fun <reified T> send(pattern: Map<String, Any?>, data: Any? = null, timeout: Duration? = null, headers: Map<String, String> = emptyMap()): T? =
+        send(pattern, data, typeOf<T>(), timeout ?: defaultTimeoutValue(), headers)
+
+    /** The coroutine version of [send]: suspends the caller while the answer is on its way, so the thread is free meanwhile. */
+    suspend inline fun <reified T> ask(pattern: String, data: Any? = null, timeout: Duration? = null, headers: Map<String, String> = emptyMap()): T? =
+        kotlinx.coroutines.suspendCancellableCoroutine { c ->
+            val future = sendAsync<T>(pattern, data, timeout, headers)
+            c.invokeOnCancellation { future.cancel(true) }
+            future.whenComplete { v, e -> if (e != null) c.resumeWith(Result.failure(e.cause ?: e)) else c.resumeWith(Result.success(v)) }
+        }
+
+    /** Sends a request without waiting. The future fails with [RpcException] like [send] does. */
+    inline fun <reified T> sendAsync(pattern: String, data: Any? = null, timeout: Duration? = null, headers: Map<String, String> = emptyMap()): CompletableFuture<T?> =
+        CompletableFuture.supplyAsync({ send<T>(pattern, data, timeout, headers) }, java.util.concurrent.Executors.newVirtualThreadPerTaskExecutor())
 
     @PublishedApi internal fun defaultTimeoutValue(): Duration = defaultTimeout
 
@@ -196,15 +315,16 @@ class ClientProxy(private val transport: ClientTransport, private val codec: () 
     fun <T : Any> send(pattern: String, data: Any?, type: Class<T>): T? {
         connect()
         val id = UUID.randomUUID().toString()
-        val reply = try { transport.request(pattern, id, encode(data), defaultTimeout, headers) } catch (e: TimeoutException) { throw RpcException("No answer for '$pattern' within ${defaultTimeout.toMillis()} ms", 408) }
+        val reply = try { transport.request(Patterns.normalize(pattern), id, encode(data), defaultTimeout, headers) } catch (e: TimeoutException) { throw RpcException("No answer for '$pattern' within ${defaultTimeout.toMillis()} ms", 408) }
         val msg = Envelope.parse(reply)
-        msg.error?.let { throw RpcException(it["message"]?.toString() ?: "remote error", (it["status"] as? Number)?.toInt()) }
+        msg.error?.let { throw RpcException(it["message"]?.toString() ?: "remote error", (it["status"] as? Number)?.toInt(), it["error"]) }
         val json = msg.responseJson ?: return null
         return if (json == "null") null else codec().decode(json.toByteArray(), type) as T?
     }
 
     /** Fire and forget: handlers annotated `@EventPattern` run; nothing comes back. */
-    fun emit(pattern: String, data: Any? = null) { connect(); transport.publish(pattern, encode(data), headers.toMap()) }
+    fun emit(pattern: String, data: Any? = null) { connect(); transport.publish(Patterns.normalize(pattern), encode(data), headers.toMap()) }
+    fun emit(pattern: Map<String, Any?>, data: Any? = null) = emit(Patterns.of(pattern), data)
 
     private fun encode(data: Any?): String = if (data == null) "null" else String(codec().encode(data, null))
     override fun close() = transport.close()
@@ -221,17 +341,22 @@ class ClientsOptions {
     internal val clients = LinkedHashMap<String, ClientTransport>()
     var timeout: Duration = Duration.ofSeconds(10)
     fun client(name: String, transport: ClientTransport) { clients[name] = transport }
+    /** The client for a transport options object: `client("USERS", TcpOptions(4000))`. */
+    fun client(name: String, options: MicroserviceOptions) { clients[name] = options.createClient() }
 }
 
 @Module(global = true)
 class ClientsModule {
     companion object {
-        @JvmStatic fun register(configure: ClientsOptions.() -> Unit): DynamicModule {
-            val o = ClientsOptions().apply(configure)
-            return DynamicModule(ClientsModule::class, listOf(ProviderDef(type = Clients::class, factory = { r ->
+        @JvmStatic fun register(configure: ClientsOptions.() -> Unit): DynamicModule = registerAsync { ClientsOptions().apply(configure) }
+
+        /** NestJS `ClientsModule.registerAsync`: the clients are configured from the container, e.g. from a `ConfigService`. */
+        @JvmStatic fun registerAsync(configure: (Resolver) -> ClientsOptions): DynamicModule =
+            DynamicModule(ClientsModule::class, listOf(ProviderDef(type = Clients::class, factory = { r ->
+                val o = configure(r)
                 Clients(o.clients.mapValues { (_, t) -> ClientProxy(t, { r.get(Codec::class) }, o.timeout) })
             })))
-        }
+
         @JvmStatic fun register(configure: java.util.function.Consumer<ClientsOptions>): DynamicModule = register { configure.accept(this) }
     }
 }
@@ -244,6 +369,19 @@ class PendingRequests {
     fun await(id: String, f: CompletableFuture<String>, timeout: Duration): String =
         try { f.get(timeout.toMillis(), TimeUnit.MILLISECONDS) } catch (e: java.util.concurrent.TimeoutException) { throw TimeoutException() } finally { pending.remove(id) }
     fun failAll(e: Throwable) { pending.values.forEach { it.completeExceptionally(e) }; pending.clear() }
+}
+
+/** Runs [action], retrying a failure [attempts] times in all, [delay] apart: how a transport waits for its broker to come up. */
+fun <T> withRetries(what: String, attempts: Int, delay: Duration, action: () -> T): T {
+    var failures = 0
+    while (true) {
+        try { return action() } catch (e: Exception) {
+            failures++
+            if (failures > attempts) throw e
+            Logger("Microservice").warn("$what failed (${e.message ?: e::class.simpleName}); trying again in ${delay.toMillis()} ms ($failures of $attempts)")
+            Thread.sleep(delay.toMillis())
+        }
+    }
 }
 
 @Module

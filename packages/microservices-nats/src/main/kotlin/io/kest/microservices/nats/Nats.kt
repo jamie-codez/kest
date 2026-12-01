@@ -6,21 +6,43 @@ import io.nats.client.Nats
 import java.time.Duration
 import java.util.concurrent.TimeoutException
 
-/** One subject per pattern; requests use NATS' own request/reply. Give several instances the same [queue] to load-balance requests. */
-class NatsServer @JvmOverloads constructor(private val url: String = "nats://localhost:4222", private val queue: String? = null) : MicroserviceTransport {
+/** The NATS context of a message: the subject it was published on and the queue group it was delivered through (if any). */
+class NatsContext(val subject: String, val queue: String?)
+
+/** NestJS `NatsOptions`: `{ servers, queue }`. NATS reconnects by itself; [retryAttempts] covers the first connection. */
+class NatsOptions @JvmOverloads constructor(
+    val url: String = "nats://localhost:4222", val queue: String? = null,
+    val retryAttempts: Int = 0, val retryDelay: Duration = Duration.ofSeconds(1),
+    override val handlerRetry: HandlerRetry = HandlerRetry.NONE,
+) : MicroserviceOptions {
+    override fun createServer(): MicroserviceTransport = NatsServer(url, queue, retryAttempts, retryDelay)
+    override fun createClient(): ClientTransport = NatsClient(url, retryAttempts, retryDelay)
+}
+
+/**
+ * One subject per pattern; requests use NATS' own request/reply. Give several instances the same [queue] to load-balance requests.
+ * Core NATS does not store messages, so a message that arrives while no instance is listening is lost (use JetStream for that).
+ */
+class NatsServer @JvmOverloads constructor(
+    private val url: String = "nats://localhost:4222", private val queue: String? = null,
+    private val retryAttempts: Int = 0, private val retryDelay: Duration = Duration.ofSeconds(1),
+) : MicroserviceTransport {
     override val name = "nats"
     private var conn: Connection? = null
+    private val log = io.kest.core.Logger("NatsServer")
 
-    override fun listen(patterns: Set<String>, handler: (String) -> String?) {
-        val c = Nats.connect(url); conn = c
+    override fun listen(patterns: Set<String>, handler: (String, MessageMeta) -> String?) {
+        val c = withRetries("connecting to NATS at $url", retryAttempts, retryDelay) { Nats.connect(url) }; conn = c
         val d = c.createDispatcher()
         for (p in patterns) {
             val h = io.nats.client.MessageHandler { msg ->
                 Thread.ofVirtual().start {
                     try {
-                        val resp = handler(String(msg.data, Charsets.UTF_8))
+                        val meta = MessageMeta(name, NatsContext(msg.subject, queue))
+                        val resp = handler(String(msg.data, Charsets.UTF_8), meta)
                         if (resp != null && msg.replyTo != null) c.publish(msg.replyTo, resp.toByteArray(Charsets.UTF_8))
-                    } catch (e: Exception) { io.kest.core.Logger("NatsServer").error("Handler error: $e") }
+                        meta.settle()
+                    } catch (e: Exception) { log.error("Handler error: $e") }
                 }
             }
             if (queue != null) d.subscribe(p, queue, h) else d.subscribe(p, h)
@@ -31,16 +53,24 @@ class NatsServer @JvmOverloads constructor(private val url: String = "nats://loc
     override fun close() { runCatching { conn?.close() } }
 }
 
-class NatsClient @JvmOverloads constructor(private val url: String = "nats://localhost:4222") : ClientTransport {
+class NatsClient @JvmOverloads constructor(
+    private val url: String = "nats://localhost:4222",
+    private val retryAttempts: Int = 0, private val retryDelay: Duration = Duration.ofSeconds(1),
+) : ClientTransport {
     override val name = "nats"
     private var conn: Connection? = null
-    @Synchronized override fun connect() { if (conn == null) conn = Nats.connect(url) }
+    @Synchronized override fun connect() { if (conn == null) conn = withRetries("connecting to NATS at $url", retryAttempts, retryDelay) { Nats.connect(url) } }
 
     override fun request(pattern: String, id: String, dataJson: String, timeout: Duration, headers: Map<String, String>): String {
+        connect()
         val reply = conn!!.request(pattern, Envelope.request(pattern, id, dataJson, null, headers).toByteArray(Charsets.UTF_8), timeout) ?: throw TimeoutException()
         return String(reply.data, Charsets.UTF_8)
     }
 
-    override fun publish(pattern: String, dataJson: String, headers: Map<String, String>) { conn!!.publish(pattern, Envelope.request(pattern, null, dataJson, null, headers).toByteArray(Charsets.UTF_8)); conn!!.flush(Duration.ofSeconds(2)) }
+    override fun publish(pattern: String, dataJson: String, headers: Map<String, String>) {
+        connect()
+        conn!!.publish(pattern, Envelope.request(pattern, null, dataJson, null, headers).toByteArray(Charsets.UTF_8)); conn!!.flush(Duration.ofSeconds(5))
+    }
+
     override fun close() { runCatching { conn?.close() } }
 }

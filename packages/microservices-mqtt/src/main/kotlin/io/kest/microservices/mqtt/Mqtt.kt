@@ -32,20 +32,38 @@ private fun connect(url: String, user: String?, password: String?, prefix: Strin
 
 private fun message(text: String) = MqttMessage(text.toByteArray(Charsets.UTF_8)).apply { qos = 1 }
 
-class MqttServer @JvmOverloads constructor(private val url: String = "tcp://localhost:1883", private val user: String? = null, private val password: String? = null) : MicroserviceTransport {
+/** The MQTT context of a message: its topic, and whether the broker kept it for later subscribers. */
+class MqttContext(val topic: String, val qos: Int, val retained: Boolean)
+
+/** NestJS `MqttOptions`: `{ url, username, password }`. The client reconnects and resubscribes by itself. */
+class MqttOptions @JvmOverloads constructor(
+    val url: String = "tcp://localhost:1883", val username: String? = null, val password: String? = null,
+    val retryAttempts: Int = 0, val retryDelay: Duration = Duration.ofSeconds(1),
+    override val handlerRetry: HandlerRetry = HandlerRetry.NONE,
+) : MicroserviceOptions {
+    override fun createServer(): MicroserviceTransport = MqttServer(url, username, password, retryAttempts, retryDelay)
+    override fun createClient(): ClientTransport = MqttClientTransport(url, username, password, retryAttempts, retryDelay)
+}
+
+class MqttServer @JvmOverloads constructor(
+    private val url: String = "tcp://localhost:1883", private val user: String? = null, private val password: String? = null,
+    private val retryAttempts: Int = 0, private val retryDelay: Duration = Duration.ofSeconds(1),
+) : MicroserviceTransport {
     override val name = "mqtt"
     private var mqtt: ResilientMqtt? = null
     private val client get() = mqtt?.client
 
-    override fun listen(patterns: Set<String>, handler: (String) -> String?) {
-        val m = connect(url, user, password, "kest-srv"); mqtt = m; val c = m.client
-        for (p in patterns) m.subscribe(p) { _, msg ->
+    override fun listen(patterns: Set<String>, handler: (String, MessageMeta) -> String?) {
+        val m = withRetries("connecting to MQTT at $url", retryAttempts, retryDelay) { connect(url, user, password, "kest-srv") }; mqtt = m; val c = m.client
+        for (p in patterns) m.subscribe(p) { topic, msg ->
             Thread.ofVirtual().start {
                 try {
                     val text = String(msg.payload, Charsets.UTF_8)
-                    val resp = handler(text) ?: return@start
-                    val replyTo = Envelope.parse(text).replyTo ?: return@start
-                    c.publish(replyTo, message(resp))
+                    val meta = MessageMeta(name, MqttContext(topic, msg.qos, msg.isRetained))
+                    val resp = handler(text, meta)
+                    val replyTo = Envelope.parse(text).replyTo
+                    if (resp != null && replyTo != null) c.publish(replyTo, message(resp))
+                    meta.settle()
                 } catch (e: Exception) { io.kest.core.Logger("MqttServer").error("Handler error: $e") }
             }
         }
@@ -54,7 +72,10 @@ class MqttServer @JvmOverloads constructor(private val url: String = "tcp://loca
     override fun close() { runCatching { client?.disconnect() }; runCatching { client?.close() } }
 }
 
-class MqttClientTransport @JvmOverloads constructor(private val url: String = "tcp://localhost:1883", private val user: String? = null, private val password: String? = null) : ClientTransport {
+class MqttClientTransport @JvmOverloads constructor(
+    private val url: String = "tcp://localhost:1883", private val user: String? = null, private val password: String? = null,
+    private val retryAttempts: Int = 0, private val retryDelay: Duration = Duration.ofSeconds(1),
+) : ClientTransport {
     override val name = "mqtt"
     private val pending = PendingRequests()
     private val replyTopic = "kest/reply/" + UUID.randomUUID()
@@ -63,7 +84,7 @@ class MqttClientTransport @JvmOverloads constructor(private val url: String = "t
 
     @Synchronized override fun connect() {
         if (mqtt != null) return
-        val m = connect(url, user, password, "kest-cli"); mqtt = m
+        val m = withRetries("connecting to MQTT at $url", retryAttempts, retryDelay) { connect(url, user, password, "kest-cli") }; mqtt = m
         m.subscribe(replyTopic) { _, msg -> String(msg.payload, Charsets.UTF_8).let { t -> pending.complete(Envelope.parse(t).id, t) } }
     }
 

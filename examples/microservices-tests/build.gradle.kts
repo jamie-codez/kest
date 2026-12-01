@@ -20,6 +20,7 @@ dependencies {
     implementation(project(":http-server-netty"))
     ksp(project(":processor"))
     kspTest(project(":processor"))
+    testImplementation(project(":testing"))
     testImplementation(kotlin("test"))
     testImplementation("org.junit.jupiter:junit-jupiter:5.11.3")
     testRuntimeOnly("org.junit.platform:junit-platform-launcher")

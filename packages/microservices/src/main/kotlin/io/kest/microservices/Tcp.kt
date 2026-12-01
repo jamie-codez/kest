@@ -33,59 +33,105 @@ internal object Frames {
     }
 }
 
-/** NestJS `Transport.TCP` server side. */
-class TcpServer @JvmOverloads constructor(private val port: Int, private val host: String = "0.0.0.0") : MicroserviceTransport {
+/** NestJS `Transport.TCP` server side. Each connection is served on its own virtual thread; the accept loop is supervised. */
+class TcpServer @JvmOverloads constructor(
+    private val port: Int,
+    private val host: String = "0.0.0.0",
+    private val retryAttempts: Int = 0,
+    private val retryDelay: Duration = Duration.ofSeconds(1),
+) : MicroserviceTransport {
     override val name = "tcp"
     private var server: ServerSocket? = null
     private val sockets = CopyOnWriteArrayList<Socket>()
+    private val log = io.kest.core.Logger("TcpServer")
+    @Volatile private var supervisor: io.kest.core.Supervisor? = null
     /** The port actually bound (useful with port 0). */
     val boundPort: Int get() = server?.localPort ?: port
 
-    override fun listen(patterns: Set<String>, handler: (String) -> String?) {
-        val ss = ServerSocket(port, 128, InetAddress.getByName(host)); server = ss
-        Thread.ofVirtual().name("kest-tcp-accept").start {
+    override fun listen(patterns: Set<String>, handler: (String, MessageMeta) -> String?) {
+        val ss = withRetries("binding port $port", retryAttempts, retryDelay) { ServerSocket(port, 128, InetAddress.getByName(host)) }
+        server = ss
+        supervisor = io.kest.core.supervisedThread("tcp-accept-$port", maxRestarts = 20, withinSeconds = 60) {
             while (!ss.isClosed) {
-                val s = try { ss.accept() } catch (e: IOException) { break }
-                sockets += s
-                Thread.ofVirtual().start {
-                    try {
-                        val input = BufferedInputStream(s.getInputStream()); val out = s.getOutputStream()
-                        while (true) {
-                            val msg = Frames.read(input) ?: break
-                            Thread.ofVirtual().start { try { handler(msg)?.let { Frames.write(out, it) } } catch (e: IOException) { /* client gone */ } }
-                        }
-                    } catch (e: IOException) { /* connection reset */ } finally { sockets -= s; runCatching { s.close() } }
+                val s = try { ss.accept() } catch (e: IOException) {
+                    if (ss.isClosed) break
+                    // a transient failure (too many open files, an aborted handshake) must not end the server
+                    log.warn("accept failed: ${e.message}; still listening"); Thread.sleep(50); continue
                 }
+                sockets += s
+                Thread.ofVirtual().name("kest-tcp-conn").start { serve(s, handler) }
             }
         }
     }
 
-    override fun close() { runCatching { server?.close() }; sockets.forEach { runCatching { it.close() } } }
+    private fun serve(s: Socket, handler: (String, MessageMeta) -> String?) {
+        try {
+            val input = BufferedInputStream(s.getInputStream()); val out = s.getOutputStream()
+            while (true) {
+                val msg = Frames.read(input) ?: break
+                Thread.ofVirtual().start {
+                    try {
+                        val meta = MessageMeta(name)
+                        handler(msg, meta)?.let { Frames.write(out, it) }
+                    } catch (e: IOException) { /* client gone */ } catch (e: Throwable) { log.error("message failed: $e") }
+                }
+            }
+        } catch (e: IOException) { /* connection reset */ } catch (e: Throwable) { log.error("connection failed: $e") } finally { sockets -= s; runCatching { s.close() } }
+    }
+
+    override fun close() { supervisor?.stop(); runCatching { server?.close() }; sockets.forEach { runCatching { it.close() } } }
 }
 
-/** NestJS `Transport.TCP` client side: one persistent connection, requests matched to answers by id. */
-class TcpClient(private val host: String, private val port: Int) : ClientTransport {
+/**
+ * NestJS `Transport.TCP` client side: one persistent connection, requests matched to answers by id. The connection is opened on first use
+ * and opened again after it drops, so a restarted server is reached again on the next call.
+ */
+class TcpClient @JvmOverloads constructor(
+    private val host: String,
+    private val port: Int,
+    private val retryAttempts: Int = 0,
+    private val retryDelay: Duration = Duration.ofSeconds(1),
+) : ClientTransport {
     override val name = "tcp"
-    private var socket: Socket? = null
+    @Volatile private var socket: Socket? = null
     private val pending = PendingRequests()
+    private val log = io.kest.core.Logger("TcpClient")
 
     @Synchronized override fun connect() {
         if (socket?.isClosed == false) return
-        val s = Socket(host, port).also { it.tcpNoDelay = true }; socket = s
+        socket = withRetries("connecting to $host:$port", retryAttempts, retryDelay) {
+            Socket(if (host == "0.0.0.0") "localhost" else host, port).also { it.tcpNoDelay = true }
+        }.also { s -> startReader(s) }
+    }
+
+    private fun startReader(s: Socket) {
         Thread.ofVirtual().name("kest-tcp-client").start {
             try {
                 val input = BufferedInputStream(s.getInputStream())
                 while (true) { val msg = Frames.read(input) ?: break; Envelope.parse(msg).let { pending.complete(it.id, msg) } }
-            } catch (e: IOException) { /* closed */ } finally { pending.failAll(IOException("connection closed")) }
+            } catch (e: IOException) { /* closed */ } finally {
+                synchronized(this) { if (socket === s) socket = null }
+                pending.failAll(IOException("connection closed"))
+                runCatching { s.close() }
+            }
         }
+    }
+
+    private fun writer(): Socket {
+        socket?.takeIf { !it.isClosed }?.let { return it }
+        connect()
+        return socket ?: throw IOException("not connected to $host:$port")
     }
 
     override fun request(pattern: String, id: String, dataJson: String, timeout: Duration, headers: Map<String, String>): String {
         val f = pending.expect(id)
-        try { Frames.write(socket!!.getOutputStream(), Envelope.request(pattern, id, dataJson, null, headers)) } catch (e: IOException) { throw RpcException("connection failed: ${e.message}", 503) }
+        try { Frames.write(writer().getOutputStream(), Envelope.request(pattern, id, dataJson, null, headers)) } catch (e: IOException) {
+            pending.complete(id, Envelope.error(id, "connection failed: ${e.message}", 503))
+            log.warn("request '$pattern' could not be sent: ${e.message}")
+        }
         return try { pending.await(id, f, timeout) } catch (e: TimeoutException) { throw e } catch (e: java.util.concurrent.ExecutionException) { throw RpcException(e.cause?.message ?: "connection closed", 503) }
     }
 
-    override fun publish(pattern: String, dataJson: String, headers: Map<String, String>) = Frames.write(socket!!.getOutputStream(), Envelope.request(pattern, null, dataJson, null, headers))
+    override fun publish(pattern: String, dataJson: String, headers: Map<String, String>) = Frames.write(writer().getOutputStream(), Envelope.request(pattern, null, dataJson, null, headers))
     override fun close() { runCatching { socket?.close() } }
 }
