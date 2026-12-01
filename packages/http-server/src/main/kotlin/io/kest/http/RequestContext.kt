@@ -1,6 +1,10 @@
 package io.kest.http
 
+import kotlinx.coroutines.ThreadContextElement
+import kotlinx.coroutines.withContext
 import java.util.concurrent.ConcurrentHashMap
+import kotlin.coroutines.AbstractCoroutineContextElement
+import kotlin.coroutines.CoroutineContext
 
 /**
  * Values that follow one request through your code without passing them around: the NestJS `AsyncLocalStorage` recipe. A request id, the signed-in tenant, anything.
@@ -26,9 +30,17 @@ object RequestContext {
         val previous = local.get(); local.set(ConcurrentHashMap<String, Any?>().also { m -> initial.forEach { (k, v) -> if (v != null) m[k] = v } })
         try { return block() } finally { local.set(previous) }
     }
+    /** The coroutine version of [run]. The context follows the coroutine onto whatever thread runs it, so `withContext(Dispatchers.IO)` keeps it. */
     suspend fun <T> runSuspending(initial: Map<String, Any?> = emptyMap(), block: suspend () -> T): T {
-        val previous = local.get(); local.set(ConcurrentHashMap<String, Any?>().also { m -> initial.forEach { (k, v) -> if (v != null) m[k] = v } })
-        try { return block() } finally { local.set(previous) }
+        val values = ConcurrentHashMap<String, Any?>().also { m -> initial.forEach { (k, v) -> if (v != null) m[k] = v } }
+        return withContext(Element(values)) { block() }
+    }
+
+    /** Puts the context on each thread the coroutine runs on, and takes it off again when the coroutine leaves that thread. */
+    private class Element(private val values: MutableMap<String, Any?>) : ThreadContextElement<MutableMap<String, Any?>?>, AbstractCoroutineContextElement(Key) {
+        companion object Key : CoroutineContext.Key<Element>
+        override fun updateThreadContext(context: CoroutineContext): MutableMap<String, Any?>? = local.get().also { local.set(values) }
+        override fun restoreThreadContext(context: CoroutineContext, oldState: MutableMap<String, Any?>?) { local.set(oldState) }
     }
 }
 

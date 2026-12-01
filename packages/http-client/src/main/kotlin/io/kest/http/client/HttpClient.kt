@@ -26,7 +26,9 @@ class ClientResponse(val status: Int, val headers: Map<String, List<String>>, va
     fun ensureOk(): ClientResponse = if (ok) this else throw HttpStatusException(status, text)
 }
 
-class HttpStatusException(val status: Int, val body: String) : RuntimeException("HTTP $status: ${body.take(200)}")
+class HttpStatusException(val status: Int, val body: String) : RuntimeException("HTTP $status: ${body.take(200)}"), io.kest.core.HasStatusCode {
+    override val statusCode: Int get() = status
+}
 
 /** Wraps a call: add headers, log, sign, measure. Call `next(request)` to continue. */
 fun interface ClientInterceptor { fun intercept(request: ClientRequest, next: (ClientRequest) -> ClientResponse): ClientResponse }

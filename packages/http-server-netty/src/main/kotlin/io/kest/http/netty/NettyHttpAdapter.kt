@@ -1,12 +1,14 @@
 package io.kest.http.netty
 
 import io.kest.http.HttpAdapter
+import io.kest.http.InlineRoute
 import io.kest.http.HttpApplication
 import io.kest.http.HttpMethod
 import io.kest.http.HttpRequest
 import io.kest.http.HttpResponse
 import io.kest.http.RunningServer
-import io.kest.core.runSuspend
+import io.kest.core.runSuspendCancellable
+import kotlinx.coroutines.Job
 import io.netty.bootstrap.ServerBootstrap
 import io.netty.buffer.ByteBuf
 import io.netty.channel.*
@@ -83,6 +85,13 @@ class NettyHttpAdapter @JvmOverloads constructor(
         return Transport(NioIoHandler.newFactory(), NioServerSocketChannel::class.java, "nio")
     }
 
+    /** The option that lets several processes listen on one port, which the native transports and NIO each spell differently. */
+    private fun reusePort(transport: String): ChannelOption<Boolean> = when (transport) {
+        "epoll" -> io.netty.channel.epoll.EpollChannelOption.SO_REUSEPORT
+        "kqueue" -> io.netty.channel.kqueue.KQueueChannelOption.SO_REUSEPORT
+        else -> io.netty.channel.socket.nio.NioChannelOption.of(java.net.StandardSocketOptions.SO_REUSEPORT)
+    }
+
     override fun start(app: HttpApplication): RunningServer {
         val t = pickTransport()
         val boss = MultiThreadIoEventLoopGroup(1, t.factory)
@@ -96,6 +105,7 @@ class NettyHttpAdapter @JvmOverloads constructor(
             .channel(t.channel)
             .option(ChannelOption.SO_BACKLOG, backlog)
             .option(ChannelOption.SO_REUSEADDR, true)
+            .apply { if (io.kest.core.Cluster.isWorker) option(reusePort(t.name), true) }   // workers of one application share the port
             .childOption(ChannelOption.TCP_NODELAY, true)
             .childOption(ChannelOption.SO_KEEPALIVE, true)
             .childOption(ChannelOption.ALLOCATOR, PooledByteBufAllocator.DEFAULT)
@@ -181,6 +191,17 @@ internal class NettyRequest(
     }
 }
 
+/** What one client connection is doing: the request running now and the pipelined ones waiting behind it. */
+private class Connection {
+    val lock = Any()
+    var busy = false
+    var running: Job? = null                                  // the coroutine of the request running now; a disconnect cancels it
+    val waiting = ArrayDeque<KestHandler.Pending>()
+}
+
+private val CONNECTION: io.netty.util.AttributeKey<Connection> = io.netty.util.AttributeKey.valueOf("kest.connection")
+private const val MAX_WAITING_REQUESTS = 16
+
 @ChannelHandler.Sharable
 internal class KestHandler(
     private val app: HttpApplication,
@@ -210,27 +231,72 @@ internal class KestHandler(
         val body = if (bodyBuf.readableBytes() == 0) EMPTY else ByteArray(bodyBuf.readableBytes()).also { bodyBuf.readBytes(it) }
         val request = NettyRequest(method, decoder.path(), decoder.parameters(), names, values, body, (ctx.channel().remoteAddress() as? InetSocketAddress)?.address?.hostAddress)
 
-        ctx.channel().config().isAutoRead = false   // one in-flight request per connection keeps pipelined responses ordered
+        // One request runs at a time per connection, so pipelined responses keep their order; later ones wait in line.
+        // Reads stay on while a request runs, so the adapter sees the client leave and cancels the request.
         val inline = if (virtual == null) null else app.inlineRoute(request)
-        if (virtual == null) {
-            run(ctx, request, keepAlive)
-        } else if (inline != null) {          // an @NonBlocking route skips the hand-off to a virtual thread, under a watchdog
-            if (watchdog == null) run(ctx, request, keepAlive)
-            else { val slot = watchdog.enter(inline); try { run(ctx, request, keepAlive) } finally { slot.leave() } }
-        } else {
-            virtual.execute { run(ctx, request, keepAlive) }
+        val pending = Pending(request, keepAlive, inline)
+        val connection = connectionOf(ctx)
+        val start = synchronized(connection.lock) {
+            when {
+                !connection.busy -> { connection.busy = true; true }
+                connection.waiting.size >= MAX_WAITING_REQUESTS -> { ctx.close(); false }
+                else -> { connection.waiting.addLast(pending); false }
+            }
         }
+        if (start) dispatch(ctx, pending)
     }
 
+    class Pending(val request: HttpRequest, val keepAlive: Boolean, val inline: InlineRoute?)
+
+    private fun dispatch(ctx: ChannelHandlerContext, p: Pending) {
+        val work = Runnable {
+            try {
+                if (ctx.channel().isActive) {
+                    val inline = p.inline
+                    if (inline != null && watchdog != null) {        // an @NonBlocking route runs on the I/O thread, under a watchdog
+                        val slot = watchdog.enter(inline); try { run(ctx, p.request, p.keepAlive) } finally { slot.leave() }
+                    } else run(ctx, p.request, p.keepAlive)
+                }
+            } finally { finished(ctx) }
+        }
+        if (virtual == null || p.inline != null) work.run() else virtual.execute(work)
+    }
+
+    /** Starts the next request waiting on this connection, if any. */
+    private fun finished(ctx: ChannelHandlerContext) {
+        val connection = connectionOf(ctx)
+        val next = synchronized(connection.lock) { connection.waiting.removeFirstOrNull().also { if (it == null) connection.busy = false } }
+        if (next != null) dispatch(ctx, next)
+    }
+
+    override fun channelInactive(ctx: ChannelHandlerContext) {
+        // The client is gone: drop what is waiting and cancel what is running.
+        val connection = connectionOf(ctx)
+        val running = synchronized(connection.lock) { connection.waiting.clear(); connection.running }
+        running?.cancel()
+        super.channelInactive(ctx)
+    }
+
+    private fun connectionOf(ctx: ChannelHandlerContext): Connection =
+        ctx.channel().attr(CONNECTION).get() ?: Connection().also { ctx.channel().attr(CONNECTION).set(it) }
+
     private fun run(ctx: ChannelHandlerContext, request: HttpRequest, keepAlive: Boolean) {
+        // The request runs as a coroutine that is cancelled if the client goes away before it is answered.
+        val job = Job()
+        val connection = connectionOf(ctx)
+        synchronized(connection.lock) { connection.running = job }
         val response = try {
-            runSuspend { app.handle(request) }
+            runSuspendCancellable(job) { app.handle(request) }
         } catch (e: Throwable) {
+            if (job.isCancelled || !ctx.channel().isActive) return
             io.kest.core.Logger("NettyHttpAdapter").error("adapter error: $e")
             HttpResponse(500)
+        } finally {
+            synchronized(connection.lock) { connection.running = null }
         }
         respond(ctx, response, keepAlive)
     }
+
 
     /** Completes the WebSocket handshake and hands the connection to [handler]. Messages of one connection run in order on a virtual thread. */
     private fun upgrade(ctx: ChannelHandlerContext, req: FullHttpRequest, handler: io.kest.http.WebSocketHandler) {

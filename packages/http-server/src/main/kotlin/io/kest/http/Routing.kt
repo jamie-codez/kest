@@ -613,6 +613,11 @@ class HttpApplication(
             is View -> (ctx.scope.getOrNull(ViewRenderer::class) ?: throw io.kest.core.KestException("'${result.name}' is a view, but there is no view engine: import ViewsModule.forRoot { ... } from the views package")).render(result, ctx)
             is HttpResponse -> result
             is ResponseStream -> HttpResponse(defaultStatus, mapOf("content-type" to result.contentType) + result.headers, stream = result)
+            is kotlinx.coroutines.flow.Flow<*> -> {
+                val element = def.returnType?.arguments?.firstOrNull()?.type
+                val stream = NdjsonStream(result) { v -> if (v == null) "null".toByteArray() else codec.encode(v, element) }
+                HttpResponse(defaultStatus, mapOf("content-type" to stream.contentType), stream = stream)
+            }
             is String -> HttpResponse(defaultStatus, mapOf("content-type" to "text/plain; charset=utf-8"), result.toByteArray())
             is ByteArray -> HttpResponse(defaultStatus, mapOf("content-type" to "application/octet-stream"), result)
             else -> HttpResponse(defaultStatus, mapOf("content-type" to codec.contentType), codec.encode(result, def.returnType))

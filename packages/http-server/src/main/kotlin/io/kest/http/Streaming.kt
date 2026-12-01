@@ -82,3 +82,27 @@ class SseStream(private val block: (SseEmitter) -> Unit) : ResponseStream {
     /** Java-friendly constructor: `new SseStream(out -> ...)`. */
     constructor(block: java.util.function.Consumer<SseEmitter>) : this({ e: SseEmitter -> block.accept(e) })
 }
+
+/**
+ * A `Flow` returned from a handler: one JSON value per line (`application/x-ndjson`), each sent as soon as the flow produces it.
+ * When the client stops reading, the next write fails and the flow is cancelled.
+ * ```
+ * @Get("/prices") fun prices(): Flow<Price> = flow { while (true) { emit(next()); delay(1_000) } }
+ * ```
+ */
+class NdjsonStream internal constructor(private val items: kotlinx.coroutines.flow.Flow<*>, private val encode: (Any?) -> ByteArray) : ResponseStream {
+    override val contentType = "application/x-ndjson"
+    private val context = RequestContext.snapshot()     // the flow runs after the handler returned; it still sees the request's values
+    private val used = AtomicBoolean()
+
+    override fun writeTo(sink: StreamSink) {
+        check(used.compareAndSet(false, true)) { "an NDJSON stream can be sent once" }
+        RequestContext.run(context) {
+            io.kest.core.runSuspend {
+                items.collect { item -> sink.write(encode(item) + NEWLINE); sink.flush() }
+            }
+        }
+    }
+
+    private companion object { val NEWLINE = "\n".toByteArray() }
+}
