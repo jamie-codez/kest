@@ -65,7 +65,7 @@ cd shop && ./gradlew kest --args="g resource orders"
 
 ## Documentation site
 
-`website/` is a Next.js site (shadcn/ui, Tailwind, JetBrains Mono, Mermaid) with the full docs, search and a [gap analysis](website/content/reference/gaps.mdx). `cd website && pnpm install && pnpm dev`.
+`website/` is the documentation site: guides, a reference page for each package, and the gap list. It is a Next.js app with MDX pages and in-browser search. How to run it, how its pages are generated from `tools/pages/`, and how to add one are in [website/README.md](website/README.md).
 
 ## Adding a package
 
