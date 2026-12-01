@@ -6,7 +6,12 @@ dependencies {
     implementation("com.google.devtools.ksp:symbol-processing-api:2.3.13")
     implementation("com.google.devtools.ksp:symbol-processing-common-deps:2.3.13")
     implementation("com.google.devtools.ksp:symbol-processing-aa-embeddable:2.3.13")
+
+    testImplementation(kotlin("test"))
+    testImplementation("org.junit.jupiter:junit-jupiter:5.11.3")
+    testRuntimeOnly("org.junit.platform:junit-platform-launcher")
 }
+tasks.test { useJUnitPlatform() }
 
 // the plugin descriptor carries the plugin's own version, so Maven can match it to the artifact
 tasks.processResources {

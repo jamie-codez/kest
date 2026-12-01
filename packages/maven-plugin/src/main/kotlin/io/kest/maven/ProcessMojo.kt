@@ -1,10 +1,7 @@
 package io.kest.maven
 
-import com.google.devtools.ksp.impl.KotlinSymbolProcessing
-import com.google.devtools.ksp.processing.KSPJvmConfig
 import com.google.devtools.ksp.processing.KSPLogger
 import com.google.devtools.ksp.symbol.KSNode
-import io.kest.ksp.KestProcessorProvider
 import org.apache.maven.plugin.AbstractMojo
 import org.apache.maven.plugin.MojoFailureException
 import org.apache.maven.project.MavenProject
@@ -31,44 +28,33 @@ class ProcessMojo : AbstractMojo() {
         val kotlin = listOfNotNull(kotlinSources).filter { it.isDirectory }
         val java = listOfNotNull(javaSources).filter { it.isDirectory }
         if (kotlin.isEmpty() && java.isEmpty()) { log.info("Kest: no sources"); return }
-        // generated code is rebuilt from scratch each time, so a renamed or deleted class leaves nothing stale behind
-        File(build, "kest-ksp").deleteRecursively(); out.deleteRecursively()
-        val work = File(build, "kest-ksp").also { it.mkdirs() }
-        out.mkdirs()
-
-        val config = KSPJvmConfig.Builder().apply {
-            moduleName = project.artifactId
-            sourceRoots = kotlin
-            javaSourceRoots = java
-            libraries = project.compileClasspathElements.map(::File).filter { it.exists() && it != File(project.build.outputDirectory) }
-            projectBaseDir = base
-            outputBaseDir = work
-            cachesDir = File(work, "caches")
-            classOutputDir = File(work, "classes")
-            kotlinOutputDir = out
-            javaOutputDir = File(work, "java")
-            resourceOutputDir = File(work, "resources")
-            jdkHome = File(System.getProperty("java.home"))
-            jvmTarget = this@ProcessMojo.jvmTarget ?: "21"
-            languageVersion = this@ProcessMojo.languageVersion ?: "2.3"
-            apiVersion = this@ProcessMojo.languageVersion ?: "2.3"
-            incremental = false
-        }.build()
-
-        var failed = false
-        val logger = object : KSPLogger {
-            private fun at(n: KSNode?) = n?.location?.toString()?.let { "$it: " } ?: ""
-            override fun logging(message: String, symbol: KSNode?) { log.debug(at(symbol) + message) }
-            override fun info(message: String, symbol: KSNode?) { log.info(at(symbol) + message) }
-            override fun warn(message: String, symbol: KSNode?) { log.warn(at(symbol) + message) }
-            override fun error(message: String, symbol: KSNode?) { failed = true; log.error(at(symbol) + message) }
-            override fun exception(e: Throwable) { failed = true; log.error("Kest processor failed", e) }
-        }
+        val libraries = project.compileClasspathElements.map(::File).filter { it.exists() && it != File(project.build.outputDirectory) }
 
         log.info("Kest: processing ${(kotlin + java).joinToString { it.relativeTo(base).path }}")
-        val result = KotlinSymbolProcessing(config, listOf(KestProcessorProvider()), logger).execute()
-        if (failed || result != KotlinSymbolProcessing.ExitCode.OK) throw MojoFailureException("Kest processing failed (see the errors above)")
+        val ok = runKestProcessor(
+            moduleName = project.artifactId,
+            kotlinRoots = kotlin,
+            javaRoots = java,
+            libraries = libraries,
+            projectBaseDir = base,
+            buildDir = build,
+            outputDir = out,
+            jvmTarget = jvmTarget ?: "21",
+            languageVersion = languageVersion ?: "2.3",
+            logger = MojoLogger(),
+        )
+        if (!ok) throw MojoFailureException("Kest processing failed (see the errors above)")
         project.addCompileSourceRoot(out.path)
         log.info("Kest: generated sources in ${out.relativeTo(base).path}")
+    }
+
+    /** Sends the processor's messages to Maven's log, prefixed with the source location when there is one. */
+    private inner class MojoLogger : KSPLogger {
+        private fun at(n: KSNode?) = n?.location?.toString()?.let { "$it: " } ?: ""
+        override fun logging(message: String, symbol: KSNode?) { log.debug(at(symbol) + message) }
+        override fun info(message: String, symbol: KSNode?) { log.info(at(symbol) + message) }
+        override fun warn(message: String, symbol: KSNode?) { log.warn(at(symbol) + message) }
+        override fun error(message: String, symbol: KSNode?) { log.error(at(symbol) + message) }
+        override fun exception(e: Throwable) { log.error("Kest processor failed", e) }
     }
 }
