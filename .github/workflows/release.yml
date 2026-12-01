@@ -1,13 +1,15 @@
 name: release
 
-# On every push to main: build and test, then let semantic-release read the commit messages
+# On every push to prod or dev: build and test, then let semantic-release read the commit messages
 # (Conventional Commits) and, if anything is releasable, work out the next version and:
 #   1. publish every package and the BOM to GitHub Packages (Maven),
 #   2. build the `kest` command line tool (zip and tar) and install.sh,
-#   3. write CHANGELOG.md, tag vX.Y.Z and create the GitHub release with the CLI attached.
+#   3. tag the version and create the GitHub release with the CLI attached. prod also writes CHANGELOG.md.
+# prod publishes stable versions (v0.4.0); dev publishes prereleases (v0.4.0-dev.1). See .releaserc.cjs.
+# main is not released: it is the integration branch, and its pushes are built by ci.yml.
 on:
   push:
-    branches: [main]
+    branches: [prod, dev]
   workflow_dispatch:
 
 permissions:
