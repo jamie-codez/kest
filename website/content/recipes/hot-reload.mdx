@@ -1,22 +1,37 @@
 ---
 title: "Hot reload"
-description: "Restart the application when you save a file."
+description: "Restart the application on every change while you develop, with kest dev or Gradle's continuous build."
 ---
 {/* gen-pages */}
 
-Use Gradle's continuous build: it watches the sources and restarts the application when they change.
+While you develop, you want to see a change without stopping and starting the application by hand. `kest dev` does that. It runs Gradle's continuous build, which watches the sources and restarts the application when they change.
 
 ```
-kest dev                       # ./gradlew -t run
-kest dev --project orders      # in a workspace: ./gradlew -t :orders:run
+kest dev                       # ./gradlew -t run --console=plain
+kest dev --project orders      # in a workspace: ./gradlew -t :orders:run --console=plain
+kest dev --dry-run             # prints the command instead of running it
 ```
 
-A restart takes as long as a build plus a start (a few seconds), because the wiring is generated at compile time. **There is no in-process class reloading**: state in memory is lost on every restart, so keep development data in the database or in files.
+Stop it with Ctrl+C.
 
-Run tests the same way: `./gradlew -t test`.
+## What happens on a change
+
+Gradle notices the change, rebuilds what it needs, and restarts the application. The wiring is generated at compile time, so a restart means a build plus a start. Expect a few seconds, longer for a large project.
+
+**There is no in-process class reloading.** Each restart is a new process, so anything held in memory is lost: an in-memory session, a cache, a counter. Keep development data in the database or in files, so it survives a restart.
+
+## Tests
+
+Gradle's continuous build works for tests too. Run `./gradlew -t test` to re-run the tests on each change. `kest test` runs them once.
+
+## Good practice
+
+- Keep the build fast. A warm Gradle daemon makes each restart quicker, so do not switch it off during development.
+- Use `--console=plain` in logs or CI. `kest dev` passes it already, because the rich console redraws the output.
 
 
 ## Read more
 
 - [CLI scripts](/docs/cli/scripts)
 - [First steps](/docs/getting-started)
+- [Workspaces](/docs/cli/workspaces)

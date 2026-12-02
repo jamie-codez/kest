@@ -56,11 +56,11 @@ The local and in-memory drivers and the request signing (AWS Signature Version 4
 ''' + more(("File upload and streaming", "http/files-streaming"), ("Configuration", "core/configuration")))
 
 # ------------------------------------------------------------------ commander
-page("recipes/commander", "Commander", "Command-line programs that use your services.", '''
-A **command** is a class marked `@Command`, declared like a controller (listed under `controllers` in a module, no `@Injectable`). It gets the same dependency injection as the rest of the application, so a command can use your services and repositories: seed a database, reindex, send a report.
+page("recipes/commander", "Commander", "Command-line jobs that use your services: the @Command annotation, arguments, exit codes and help.", r'''
+A **command** is a class marked `@Command`. It is declared like a controller (listed under `controllers` in a module, with no `@Injectable`), so it gets the same dependency injection as the rest of the application. It can use your services and repositories. Commands suit jobs that run and exit: seed a database, send a report, rotate keys.
 
 ```kotlin
-@Command("greet", "Says hello")
+@Command("greet", "Says hello", aliases = ["hi"])
 class GreetCommand(private val greeter: Greeter) : CommandRunner {
     override fun run(args: CommandArgs): Int {
         println(greeter.hello(args.positional.firstOrNull() ?: "world", shout = args.flag("shout")))
@@ -79,28 +79,84 @@ fun main(argv: Array<String>) {
 ```
 $ shop greet Ann --shout
 HELLO, ANN!
+$ shop hi Ann                # an alias
 $ shop help                  # lists every command
 $ shop greet --help          # one command
 ```
 
-`CommandArgs` understands `--name=value`, `--name value`, `--flag`, `-f`, `-abc` (three flags), plain words, and `--` (everything after it is a word):
+## Arguments
 
-| | |
+`CommandArgs` reads the words after the command name:
+
+| Written | Means |
 |---|---|
-| `args.positional` | the words that are not options |
-| `args.flag("shout")` | `true` when `--shout` is given |
-| `args.option("to")` / `option("to", "default")` | a value or `null` / the default |
-| `args.int("limit")` | a whole number, or a clear error |
-| `args.required("token")` | the value, or the message `--token is required` |
+| `--name=value` | the option `name` with the value `value` |
+| `--name value` | the option `name`, when the next word does not start with `-` |
+| `--flag` | the option `flag` with the value `true`, when no value follows it |
+| `-f` | the option `f`, the same as `--f` |
+| `-abc` | three options: `a`, `b` and `c` |
+| `--` | ends the options. Everything after it is a plain word, even if it starts with `-` |
+| any other word | a positional word |
 
-An exception thrown by a command prints its message and exits with code 1. An unknown command prints the list.
+**A short option never takes a value.** `-o out.txt` makes `out.txt` a positional word. Write `--out out.txt` or `--out=out.txt` instead.
 
-The container is created without starting an HTTP server, so a command starts fast. Use the same `AppModule` for the server and the commands, or a smaller module for a worker.
-''' + more(("First steps", "getting-started"), ("Standalone applications", "fundamentals/standalone-applications")))
+| Call | Returns |
+|---|---|
+| `args.positional` | the words that are not options, in order |
+| `args.flag("shout")` | `true` when the option is given and its value is not `false`. `--shout=false` gives `false` |
+| `args.option("to")` | the value, or `null` when it is not given |
+| `args.option("to", "default")` | the value, or `"default"` when it is not given |
+| `args.int("limit")` | the whole number, or `null` when not given. A value that is not a number is a command error: `--limit must be a whole number, was 'x'` |
+| `args.required("token")` | the value. When it is missing the command fails with `--token is required` |
+
+## Exit codes and error output
+
+| What happens | Output | Exit code |
+|---|---|---|
+| the command returns `n` | nothing extra | `n` |
+| a `CommandException` is thrown (by `required`, `int`, or your own `throw CommandException("...")`) | its message on stderr | `2` |
+| any other exception is thrown | `greet failed: <message>` on stderr | `1` |
+| no command is given | the command list on stderr | `2` |
+| `help`, `--help` or `-h` | the command list on stdout | `0` |
+| the command name is unknown | `Unknown command 'x'.`, then the list on stderr | `2` |
+| `<command> --help` or `-h` | the command's name and description on stdout | `0` |
+
+The list looks like this:
+
+```
+Usage: shop <command> [options]
+
+Commands:
+  greet (hi)              Says hello
+
+Run 'shop greet --help' for a command.
+```
+
+## Dependencies and the container
+
+`Kest.create<AppModule>()` builds the container without starting an HTTP server, so a command starts quickly. Use the same `AppModule` for the server and the commands, or a smaller module for a worker that only needs some of the providers.
+
+## Testing a command
+
+`Commander` takes its output streams, so a test can capture what a command prints without starting a process:
+
+```kotlin
+val out = ByteArrayOutputStream()
+val code = Commander(app, PrintStream(out), PrintStream(ByteArrayOutputStream()), program = "shop").run(listOf("greet", "Ann"))
+assertEquals(0, code)
+assertEquals("Hello, Ann\n", out.toString())
+```
+
+## Good practice
+
+- Return an exit code. A non-zero code tells a script or CI job that the work failed.
+- Throw `CommandException` for a mistake the user made, and let other exceptions carry the real error.
+- Keep a command thin: parse arguments, call a service, print the result. The service is what you test.
+''' + more(("First steps", "getting-started"), ("Standalone applications", "fundamentals/standalone-applications"), ("REPL", "recipes/repl"), ("CLI scripts", "cli/scripts")))
 
 # ------------------------------------------------------------------ router module
-page("recipes/router-module", "Router module", "Put a whole module's routes under a path.", '''
-`routeModule` serves every controller of a module below a path, without touching the controllers:
+page("recipes/router-module", "Router module", "Serve a module's controllers under a path, nested, without changing the controllers.", r'''
+`routeModule` serves every controller of a module below a path. The controllers do not change. Mount it on the server:
 
 ```kotlin
 app.http(adapter) {
@@ -111,12 +167,28 @@ app.http(adapter) {
 }
 ```
 
-With `UsersController` at `@Controller("/list")` that gives `GET /api/dashboard/users/list`. The global prefix still comes first.
+With `UsersController` at `@Controller("/list")`, the route is `GET /api/dashboard/users/list`. The global prefix comes first, then the module paths, then the controller's own path.
 
-This lets two modules use the same controller paths: `AdminModule` and `PublicModule` can each have `@Controller("/items")` if they are mounted under `/admin` and `/public`. Duplicate routes are still refused, but the check is per module path (at build time within one module, at start-up across the whole application).
+## Why use it
 
-The API reference (`useDocs`), the devtools route list and error messages all show the **served** path, prefix and module path included.
-''' + more(("Controllers", "http/controllers"), ("Versioning", "http/versioning")))
+Two modules can use the same controller paths, because they are mounted at different paths. `AdminModule` and `PublicModule` can each have `@Controller("/items")`, mounted under `/admin` and `/public`. A public site and an admin area can share one application without renaming anything.
+
+## Rules
+
+- **A module is mounted once.** The path is stored per module class, so a second `routeModule` for the same module replaces the first. To serve a module under two paths, you need two module classes.
+- **Nested paths add up.** `routeModule(UsersModule::class, "/users")` inside `routeModule(AdminModule::class, "/admin")` serves at `/admin/users`.
+- **Duplicate routes are refused.** At build time, two controllers in one module with the same route fail the build. At start-up, two routes with the same method and path anywhere in the application fail with `Duplicate route: GET /x`. Mounting two modules at the same path makes their routes collide at start-up.
+
+## Where the path shows
+
+Everything that describes your routes shows the **served** path, with the global prefix and the module path included: the API reference (`useDocs`), the devtools route list, and error messages.
+
+## Read more
+
+- [Controllers](/docs/http/controllers)
+- [Versioning](/docs/http/versioning)
+- [Global path prefix](/docs/faq/global-path-prefix)
+''' + more(("Controllers", "http/controllers"), ("Versioning", "http/versioning"), ("Global path prefix", "faq/global-path-prefix")))
 
 # ------------------------------------------------------------------ async local storage
 page("recipes/async-local-storage", "Async local storage", "Values that follow a request without being passed around.", '''
@@ -166,13 +238,13 @@ Supported events: API Gateway REST API (v1), HTTP API (v2) and function URLs. Qu
 ''' + more(("HTTP adapters", "http/http-adapters"), ("Going to production", "reference/production")))
 
 # ------------------------------------------------------------------ REPL
-page("recipes/repl", "REPL", "Try your services from a console.", '''
-`Repl` is an interactive console on the running container: call a service method without writing a request or a test.
+page("recipes/repl", "REPL", "An interactive console on the running container: call a service method without writing a request or a test.", r'''
+`Repl` is an interactive console on the container. It lets you call a service method, or inspect a provider, without writing a request or a test.
 
 ```kotlin
 fun main(args: Array<String>) {
     val app = Kest.create<AppModule>()
-    Repl(app).run()
+    Repl(app).run()                            // reads commands from the keyboard until you type exit
 }
 ```
 
@@ -190,28 +262,72 @@ UserService@3b9a45b3
 > exit
 ```
 
-| Command | |
-|---|---|
-| `providers` | the providers in the container |
-| `get <Type>` | the instance |
-| `call <Type>.<method> [json arguments]` | calls a method; arguments are a JSON array, converted to the parameter types (numbers, strings, enums) |
+## Commands
 
-A method that throws prints `threw ...` and the console carries on. `suspend` functions are not called, and methods are found by name and number of arguments. For anything more, `jshell` or a Kotlin script with `Kest.create<AppModule>()` still works.
+| Command | What it does |
+|---|---|
+| `help` | a one-line summary of the commands |
+| `providers` | the provider class names, sorted, one per line |
+| `get <Type>` | the provider instance, printed with its `toString` |
+| `call <Type>.<method> [arguments]` | calls the method. The arguments are a JSON array |
+| `exit` or `quit` | leaves the console |
+
+Results print as follows: `null` prints `null`, a method that returns nothing prints `ok`, a `String` prints in quotes, and anything else prints its `toString`.
+
+## Arguments
+
+The arguments of `call` are a JSON array, such as `["42", 3]`. Each value is converted to the parameter's type:
+
+- numbers become `Int`, `Long`, `Double`, `Float` or `Short` when the parameter asks for one;
+- an enum parameter takes the constant's name, in any case;
+- any other parameter gets the JSON value as it is, so a string parameter takes `"42"` and a number parameter takes `42`. A mismatch prints `error: ...`.
+
+## How methods are found
+
+`call` uses the first method with that name and that number of arguments. Overloads with the same count are not told apart. `suspend` functions are skipped, because the console cannot await them. If a method throws, the console prints `threw <exception>` and carries on. A missing provider or method prints a message such as `No provider 'X'. Type providers to list them.`
+
+## Running it without a keyboard
+
+`Repl` takes its input and output streams, so a test or a script can drive it:
+
+```kotlin
+val out = ByteArrayOutputStream()
+Repl(app, "call UserService.count\nexit\n".byteInputStream(), PrintStream(out)).run()
+```
+
+## Good practice
+
+- Run it from a local `main` for development. Do not start it from a server's `main` in production: anyone who can type into that process can call your services.
+- Keep the methods you want to try public and simple (a query with a few arguments). Complex objects are hard to type as JSON.
 ''' + more(("Commander", "recipes/commander"), ("Testing", "platform/testing")))
 
 # ------------------------------------------------------------------ hot reload
-page("recipes/hot-reload", "Hot reload", "Restart the application when you save a file.", '''
-Use Gradle's continuous build: it watches the sources and restarts the application when they change.
+page("recipes/hot-reload", "Hot reload", "Restart the application on every change while you develop, with kest dev or Gradle's continuous build.", r'''
+While you develop, you want to see a change without stopping and starting the application by hand. `kest dev` does that. It runs Gradle's continuous build, which watches the sources and restarts the application when they change.
 
 ```
-kest dev                       # ./gradlew -t run
-kest dev --project orders      # in a workspace: ./gradlew -t :orders:run
+kest dev                       # ./gradlew -t run --console=plain
+kest dev --project orders      # in a workspace: ./gradlew -t :orders:run --console=plain
+kest dev --dry-run             # prints the command instead of running it
 ```
 
-A restart takes as long as a build plus a start (a few seconds), because the wiring is generated at compile time. **There is no in-process class reloading**: state in memory is lost on every restart, so keep development data in the database or in files.
+Stop it with Ctrl+C.
 
-Run tests the same way: `./gradlew -t test`.
-''' + more(("CLI scripts", "cli/scripts"), ("First steps", "getting-started")))
+## What happens on a change
+
+Gradle notices the change, rebuilds what it needs, and restarts the application. The wiring is generated at compile time, so a restart means a build plus a start. Expect a few seconds, longer for a large project.
+
+**There is no in-process class reloading.** Each restart is a new process, so anything held in memory is lost: an in-memory session, a cache, a counter. Keep development data in the database or in files, so it survives a restart.
+
+## Tests
+
+Gradle's continuous build works for tests too. Run `./gradlew -t test` to re-run the tests on each change. `kest test` runs them once.
+
+## Good practice
+
+- Keep the build fast. A warm Gradle daemon makes each restart quicker, so do not switch it off during development.
+- Use `--console=plain` in logs or CI. `kest dev` passes it already, because the rich console redraws the output.
+''' + more(("CLI scripts", "cli/scripts"), ("First steps", "getting-started"), ("Workspaces", "cli/workspaces")))
 
 # ------------------------------------------------------------------ cli scripts / workspaces
 page("cli/scripts", "Scripts", "Short commands for build, run and test.", '''
