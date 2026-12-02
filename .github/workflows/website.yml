@@ -1,6 +1,6 @@
 name: website
 
-# Builds the documentation site with OpenNext and deploys it to Cloudflare Workers at https://kest.rokenite.com.
+# Builds the documentation site as a static export and deploys it to Cloudflare Workers static assets at https://kest.rokenite.com.
 # Every change to website/ is built, so a broken site fails here first. Only prod deploys: dev and main build but do not publish.
 # Secrets and variables: CLOUDFLARE_API_TOKEN (secret) and CLOUDFLARE_ACCOUNT_ID (variable).
 on:
@@ -34,10 +34,8 @@ jobs:
         with:
           package_json_file: website/package.json
       - run: pnpm install --frozen-lockfile
-      # The OpenNext build does not run the prebuild hook, so the search index is rebuilt here.
-      - run: node scripts/search-index.mjs
-      - name: Build for Cloudflare Workers
-        run: pnpm cf:build
+      - name: Build the static site
+        run: pnpm build
       - name: Deploy to kest.rokenite.com
         if: github.ref == 'refs/heads/prod' || github.event_name == 'workflow_dispatch'
         run: pnpm exec wrangler deploy
