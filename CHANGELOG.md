@@ -1,3 +1,12 @@
+## [0.5.0](https://github.com/jamie-codez/kest/compare/v0.4.0...v0.5.0) (2026-12-02)
+
+### Features
+
+* **http-client:** forRoot and forRootAsync on the HTTP client modules ([a48f13b](https://github.com/jamie-codez/kest/commit/a48f13b4dd506d331ec2428db4bfa14734ce3465))
+* **http-client:** several named HTTP clients in one application ([820f7b8](https://github.com/jamie-codez/kest/commit/820f7b87b9894b39f0b194e881644ece18122b89))
+* **security:** JwtModule.forRoot and forRootAsync, and JWKS creation and publishing ([dd2c9e0](https://github.com/jamie-codez/kest/commit/dd2c9e00b1146cf6da62f37112369575698cd3ce))
+* **website:** sitemap, robots, structured data and per-page metadata for search engines ([876f287](https://github.com/jamie-codez/kest/commit/876f2873c98c6c3ed07405e3d10516dbec4995de))
+
 ## [0.4.0](https://github.com/jamie-codez/kest/compare/v0.3.0...v0.4.0) (2026-12-01)
 
 ### Features
