@@ -73,6 +73,8 @@ fun export(@Request req: HttpRequest, @Response res: RawResponse) {
 
 `@HttpCode`, `@SetHeader` and `@Redirect` (or returning `RedirectTo`) work as in NestJS. Return an `HttpResponse` for complete control. A POST answers 201 by default, a `Unit` handler 204. Exceptions such as `NotFoundException` or `BadRequestException` become the NestJS error shape `{statusCode, message, error}`.
 
+Headers can be set in five places, and the response object you return wins over the rest. The full list, the precedence rules and the error-response behaviour are in [Response headers](/docs/http/response-headers). To read what the client sent, including required and defaulted headers, see [Request headers](/docs/http/request-headers).
+
 ## Sub-domain routing
 
 A controller can serve only requests to a given host, and read parts of the host with `@HostParam`:

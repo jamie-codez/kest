@@ -1,0 +1,108 @@
+---
+title: "Request headers"
+description: "Read the headers a client sends, require or default them, and pass values on to the handler."
+---
+{/* gen-pages */}
+
+Clients send headers with every request: `Authorization`, `Accept-Language`, `User-Agent`, and your own such as `X-Tenant-Id`. Kest gives you three ways to read them.
+
+```kotlin
+@Controller("/orders")
+class OrderController {
+    @Get
+    fun list(
+        @Header("x-tenant-id") tenant: String,                 // required: 400 when missing
+        @Header("accept-language") language: String?,          // optional: null when missing
+        @Header("x-page-size", defaultValue = "20") size: Int, // a default, converted to Int
+        ctx: HttpContext,                                      // the whole request, when you need more
+    ): List<Order> {
+        val agent = ctx.request.header("user-agent")           // the first value, any case
+        return orders.forTenant(tenant, size, language, agent)
+    }
+}
+```
+
+## Required, optional and defaulted
+
+- A **non-null** parameter is required. When the header is missing the response is `400` with `Missing header 'x-tenant-id'`.
+- A **nullable** parameter is optional. It is `null` when the header is missing.
+- A **`defaultValue`** is used when the header is missing. The value is converted to the parameter's type, as query values are.
+
+Pipes see header values too. A pipe that checks or transforms a header runs before the handler (see [Pipes](/docs/concepts/pipes)).
+
+## Name the header
+
+Header names are matched case-insensitively, so `X-Tenant-Id` in the request matches `@Header("x-tenant-id")`. Always pass the name. Without one, Kest uses the parameter's name, and a parameter called `tenantId` looks for the header `tenantId`, which is not `x-tenant-id`.
+
+## Every header
+
+`ctx.request.headers` is a map from each header name (lowercase) to its list of values. `ctx.request.header(name)` returns the first value. There is no parameter that receives every header at once, so take the `HttpContext` and read the map.
+
+```kotlin
+@Get("/debug")
+fun debug(ctx: HttpContext): Map<String, List<String>> = ctx.request.headers
+```
+
+## The client's address
+
+`@Ip ip: String?` or `ctx.ip` gives the caller's address. It is the first `X-Forwarded-For` entry when one is present, otherwise the socket address. `ctx.request.remoteAddress` is always the socket address.
+
+**Only trust `X-Forwarded-For` behind a proxy you control that overwrites it.** A client can send that header itself, so an address taken from it may be fake unless your proxy replaces the value.
+
+## Cookies
+
+Cookies arrive in the `cookie` header. Read one with `@Cookie("theme")`. See [Cookies](/docs/http/cookies).
+
+## Changing the request before the handler
+
+A request's headers cannot be changed in place. There are two ways to get a value to the handler.
+
+**Pass a value, not a header.** A middleware can store a value in `request.attributes`. Later steps read it through `ctx.request.attributes`.
+
+```kotlin
+class TenantMiddleware : Middleware {
+    override suspend fun handle(request: HttpRequest, next: suspend (HttpRequest) -> HttpResponse): HttpResponse {
+        request.attributes["tenant"] = request.header("x-tenant-id")
+        return next(request)
+    }
+}
+
+@Get("/orders")
+fun list(ctx: HttpContext): List<Order> {
+    val tenant = ctx.request.attributes["tenant"] as? String ?: throw BadRequestException("No tenant")
+    return orders.forTenant(tenant)
+}
+```
+
+**Add a header the controller should see.** A middleware can build a new `HttpRequest` with the extra header and pass that on. Controllers then read it like any other header.
+
+```kotlin
+useMiddleware(Middleware { request, next ->
+    next(HttpRequest(
+        request.method, request.path, request.query,
+        request.headers + ("x-resolved-tenant" to listOf("acme")),   // lowercase names, list values
+        request.body, request.remoteAddress,
+    ))
+})
+```
+
+Two notes on this form:
+
+- The new request starts with an empty `attributes` map, so values stored in `request.attributes` before `next` are lost. Do the rewrite first, or use the attributes pattern above.
+- Header keys must be lowercase, because the plain adapters store them that way.
+
+## Good practice
+
+- Name every header you read, and use the lowercase spelling in your docs.
+- Mark a header `String?` only when the endpoint works without it.
+- Use `defaultValue` for settings with an obvious default, such as a page size, instead of checking for null in the handler.
+- Never trust `ctx.ip` for security decisions unless a proxy you control sets `X-Forwarded-For`.
+
+
+## Read more
+
+- [Response headers](/docs/http/response-headers)
+- [Request context](/docs/concepts/request-context)
+- [Cookies](/docs/http/cookies)
+- [Pipes](/docs/concepts/pipes)
+- [Controllers](/docs/http/controllers)
