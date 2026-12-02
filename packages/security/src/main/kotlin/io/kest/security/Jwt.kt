@@ -199,7 +199,7 @@ class JwtAuthGuard(private val jwt: JwtService) : Guard, Authenticator {
         return try { jwt.principal(jwt.verify(header.substring(7).trim())) } catch (e: JwtException) { throw UnauthorizedException(e.message ?: "Invalid token") }
     }
     override suspend fun canActivate(ctx: ExecutionContext): Boolean {
-        if (ctx.annotation<Public>() != null) return true
+        if (ctx.isPublicRoute()) return true
         val header = ctx.request.header("authorization") ?: throw UnauthorizedException("Missing Authorization header")
         if (!header.startsWith("Bearer ", ignoreCase = true)) throw UnauthorizedException("Expected a Bearer token")
         try { ctx.principal = jwt.principal(jwt.verify(header.substring(7).trim())) } catch (e: JwtException) { throw UnauthorizedException(e.message ?: "Invalid token") }
