@@ -105,15 +105,65 @@ page("fundamentals/injection-scopes", "Injection scopes", "One instance for the 
 page("fundamentals/module-reference", "Module reference", "Create and resolve providers by hand when you need to.", ext("core/providers", "Creating and resolving by hand") + more(("Lazy-loading modules", "fundamentals/lazy-loading-modules"), ("Discovery service", "fundamentals/discovery-service")))
 page("fundamentals/lazy-loading-modules", "Lazy-loading modules", "Load a module after start-up, when it is first needed.", ext("platform/reliability", "Lazy-loaded modules") + more(("Dynamic modules", "fundamentals/dynamic-modules"), ("Module reference", "fundamentals/module-reference")))
 
-page("fundamentals/circular-dependency", "Circular dependency", "Two providers that need each other.", '''
-Constructor injection cannot build two classes that each need the other: A needs B to be constructed, and B needs A. Kest reports this at **build time** (the processor finds the cycle) or at start-up, naming the path (`A -> B -> A`).
+page('fundamentals/circular-dependency', 'Circular dependency', 'Two classes that need each other.', r'''**Constructor injection builds a class by first building what it needs.** If `A` needs `B` and `B` needs `A`, neither can be built first. This is a **circular dependency**.
 
-The fix is to break the cycle on one side with a **lazy** property that is resolved on first use:
+```mermaid
+flowchart LR
+  A[OrderService] -- needs --> B[InvoiceService]
+  B -- needs --> A
+```
+
+Kest finds it for you: the **processor reports it at build time**, naming the path:
+
+```
+Circular constructor dependency: OrderService -> InvoiceService -> OrderService. Break it with `by inject()` on one side.
+```
+
+(If it is hidden behind a dynamic provider it is reported at start-up, with the same path.)
+
+## First: is the design wrong?
+
+Most cycles are a sign that **a third class is hiding**. If orders and invoices both need to "calculate the total", move that logic into its own provider that both depend on:
+
+```mermaid
+flowchart LR
+  A[OrderService] --> C[PricingService]
+  B[InvoiceService] --> C
+```
+
+No cycle, and each class does one thing. Try this first.
+
+## When the cycle is real: three ways to break it
+
+Sometimes two classes really do call each other. Break the cycle on **one** side with something **lazy**, resolved the first time it is used instead of when the class is built. Kest has the same tools NestJS has, and the build still checks that the other class exists and is visible, so you keep the build-time safety.
+
+### 1. `ForwardRef<T>` (NestJS `@Inject(forwardRef(() => B))`)
+
+Declare the constructor parameter as `ForwardRef<InvoiceService>`:
 
 ```kotlin
 @Injectable
-class OrderService(private val invoices: InvoiceService) { ... }
+class OrderService(private val invoices: ForwardRef<InvoiceService>) {
+    fun total(id: String) = invoices.get().forOrder(id)           // resolved on the first call
+}
 
+@Injectable
+class InvoiceService(private val orders: OrderService)            // a normal dependency: OrderService -> InvoiceService -> OrderService
+```
+
+The processor allows this cycle because one edge is a `ForwardRef`, and the container hands `OrderService` a handle that looks up `InvoiceService` when `get()` is first called (once; later calls reuse it). You can also use the handle as a property delegate:
+
+```kotlin
+@Injectable
+class OrderService(private val invoicesRef: ForwardRef<InvoiceService>) {
+    private val invoices by invoicesRef                           // reads like an ordinary property
+    fun total(id: String) = invoices.forOrder(id)
+}
+```
+
+### 2. `by inject()` (a property instead of a parameter)
+
+```kotlin
 @Injectable
 class InvoiceService {
     private val orders: OrderService by inject()          // resolved when first read, not when constructed
@@ -121,10 +171,36 @@ class InvoiceService {
 }
 ```
 
-`by inject()` is the equivalent of NestJS `forwardRef()` and `@Inject(forwardRef(...))`. Do not read the property while constructing (in `init` or a property initializer): the other side may not exist yet.
+Same effect, written as a property of the class that does **not** take the other in its constructor. Use whichever reads better; `ForwardRef` keeps the dependency visible in the constructor.
 
-Often a cycle is a sign that a third class is hiding: move the shared logic into its own provider that both depend on, and the cycle disappears.
-''' + more(("Providers and injection", "core/providers"), ("Injection scopes", "fundamentals/injection-scopes")))
+A plain constructor parameter cannot close a cycle. One object has to exist before the other, and a constructor parameter is final, so the container cannot fill it in later. That is why one side must be a `ForwardRef<T>` or a `by inject()` property.
+
+### 3. The container (NestJS `ModuleRef`)
+
+Inject `Container` and ask for the provider when you need it: `container.get(OrderService::class)` ([Module reference](/docs/fundamentals/module-reference)). It is the most flexible and the least checked: nothing verifies at build time that the provider exists.
+
+**One rule for all three:** do not use the other side while constructing (in `init` or a property initialiser): it may not exist yet. Use it inside a method.
+
+## Cycles between modules (NestJS `forwardRef` in `imports`)
+
+Two modules that import each other are refused at build time (`Circular module import: A -> B -> A`). The best fix is to extract what they share into a third module that both import. When the modules genuinely belong together, mark **one** side with `forwardImports`:
+
+```kotlin
+@Module(imports = [BillingModule::class], providers = [OrderService::class], exports = [OrderService::class])
+class OrdersModule
+
+@Module(providers = [InvoiceService::class], exports = [InvoiceService::class],
+        forwardImports = [OrdersModule::class])             // BillingModule uses OrdersModule's exports, although OrdersModule imports BillingModule
+class BillingModule
+```
+
+A forward import behaves like a normal import (the other module's exports are visible, and the module is loaded), but it is not counted when the build looks for circular imports, and the generated code reads it lazily so the two descriptors can refer to each other. Only the **module** cycle is allowed: the providers inside must not form a constructor cycle (use `ForwardRef<T>` above for that).
+
+
+## Read more
+
+- [Providers and injection](/docs/core/providers)
+- [Modules](/docs/core/modules)''')
 
 page("fundamentals/execution-context", "Execution context", "What a guard, interceptor or filter can see about the call it is part of.", '''
 Guards, interceptors and exception filters receive an `ExecutionContext`:

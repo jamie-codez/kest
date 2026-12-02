@@ -24,8 +24,13 @@ for slug, text in pages.items():
     for a in re.findall(r"\]\(#([^)\s]+)\)", text):
         if a not in heads: bad.append(f"{slug}: link to missing anchor #{a}")
 for slug in sorted(in_nav - set(pages)): bad.append(f"sidebar entry without a page: {slug}")
+# A page outside the sidebar is allowed only when a generator in tools/pages reads it (its text is split into other pages).
+generator_text = "".join(open(os.path.join(os.path.dirname(__file__), "pages", f)).read() for f in os.listdir(os.path.join(os.path.dirname(__file__), "pages")) if f.endswith(".py"))
 orphans = sorted(set(pages) - in_nav)
-print(f"{len(pages)} pages, {len(in_nav)} sidebar entries, {len(bad)} problems, {len(orphans)} pages not in the sidebar")
+sources = [o for o in orphans if f'"{o}"' in generator_text]
+unexplained = [o for o in orphans if o not in sources]
+for o in unexplained: bad.append(f"page not in the sidebar and not read by any generator: {o} (publish it in tools/nav_table.py, or delete it)")
+print(f"{len(pages)} pages, {len(in_nav)} sidebar entries, {len(bad)} problems, {len(sources)} unpublished source pages read by generators")
 for b in bad[:60]: print("  ", b)
-for o in orphans: print("   orphan:", o)
+for o in sources: print("   source (not published):", o)
 sys.exit(1 if bad else 0)

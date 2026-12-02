@@ -46,6 +46,7 @@ export const NAV: NavSection[] = [
     { title: "Multiple HTTP clients", slug: "http/multiple-clients", status: "done" },
     { title: "Internationalization", slug: "platform/i18n", status: "done" },
     { title: "Mail", slug: "platform/mailer", status: "done" },
+    { title: "Firebase", slug: "platform/firebase", status: "done" },
     { title: "File storage", slug: "application/file-storage", status: "done" },
     { title: "Commander", slug: "recipes/commander", status: "done" },
   ] },

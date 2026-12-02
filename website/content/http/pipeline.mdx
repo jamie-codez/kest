@@ -29,7 +29,7 @@ Your own annotations can attach any of these, carry several of them at once (`ap
 
 ## The same pipeline everywhere
 
-Guards, roles, interceptors, filters and pipes also run on [microservice](/docs/messaging/microservices), [WebSocket](/docs/messaging/websockets) and [gRPC](/docs/messaging/grpc) handlers. For those, message headers or gRPC metadata appear as request headers.
+Guards, roles, interceptors, filters and pipes also run on [microservice](/docs/messaging/microservices), [WebSocket](/docs/websockets/gateways) and [gRPC](/docs/messaging/grpc) handlers. For those, message headers or gRPC metadata appear as request headers.
 
 ## Dispatch
 
@@ -84,7 +84,7 @@ List the filter in a module's `providers`. Three ways to attach it:
 - Return `null` to **decline**: the next filter is tried, and if none answers, the default JSON error (an `HttpException` keeps its status; anything else is a logged 500) is sent.
 - Order: handler filters, controller filters, global filters (`useFilters` first, then `@Catch(global = true)`), [controller advice](#controller-advice-one-place-for-error-handling), then the default.
 - The `ExecutionContext` gives the request, the principal and the handler's annotations, so a filter can answer differently for different routes.
-- Filters run for HTTP, and also for [microservice](/docs/messaging/microservices#the-pipeline-applies), [WebSocket](/docs/messaging/websockets) and gRPC handlers. GraphQL resolvers report errors as GraphQL errors with `extensions.code` instead (see [GraphQL](/docs/platform/graphql)).
+- Filters run for HTTP, and also for [microservice](/docs/messaging/microservices#the-pipeline-applies), [WebSocket](/docs/websockets/gateways) and gRPC handlers. GraphQL resolvers report errors as GraphQL errors with `extensions.code` instead (see [GraphQL](/docs/platform/graphql)).
 
 **Filters or controller advice?** They do the same job: turn an exception into a response. Use whichever reads better, and mix them freely.
 - **Filters** (NestJS style): one class per exception type, attached to a route, a controller, or globally with `@Catch(global = true)`.

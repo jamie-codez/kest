@@ -33,6 +33,24 @@ flowchart LR
   V1 & V2 --> S[(UserService: one shared implementation)]
 ```
 
+## Version a controller with `version`
+
+For the common case, put the version on the controller. It is added in front of every route of that controller, and it needs no configuration:
+
+```kotlin
+@Controller("users", version = "v1")
+class UsersV1Controller(private val users: UsersService) {
+    @Get fun list() = users.list()                  // GET /v1/users
+}
+
+@Controller("users", version = "v2")
+class UsersV2Controller(private val users: UsersService) {
+    @Get fun list() = users.page()                  // GET /v2/users, with a different shape
+}
+```
+
+The version is used as written, so `version = "v1"` gives `/v1/users` and `version = "1"` gives `/1/users`. A request to `GET /users`, without a version, is a `404`. The `@Version` decorator and `enableVersioning` below choose the version from a header or the media type, and are the right tool when one controller answers several versions.
+
 ## Which type should I use?
 
 | | URI | Header / media type |

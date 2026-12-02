@@ -22,7 +22,7 @@ sequenceDiagram
   participant B as Browser
   participant S as Kest
   B->>S: POST /prefs?theme=dark
-  S-->>B: 200  + Set-Cookie: theme=dark; Max-Age=31536000; Secure; SameSite=Lax
+  S-->>B: 200  + Set-Cookie: theme=dark#59; Max-Age=31536000#59; Secure#59; SameSite=Lax
   B->>S: GET /prefs   Cookie: theme=dark
   S-->>B: "dark"
 ```

@@ -7,51 +7,44 @@ An application often calls more than one remote API: Google for sign-in, Twitter
 
 ## Register the clients
 
-```kotlin
-@Module(imports = [HttpClientsModule.forRoot {
-    defaults {
-        timeout = Duration.ofSeconds(10)           // every client starts from these settings
-        header("accept", "application/json")
-    }
-    client("google") {
-        baseUrl = "https://www.googleapis.com"
-        header("authorization", "Bearer ${System.getenv("GOOGLE_TOKEN")}")
-    }
-    client("twitter") {
-        baseUrl = "https://api.x.com/2"
-        header("authorization", "Bearer ${System.getenv("TWITTER_TOKEN")}")
-        retries = 2                                // a client's own setting wins over the default
-    }
-}])
-class ExternalApisModule
-```
-
-Each `client` takes the same settings as the single `HttpClientModule`: `baseUrl`, `timeout`, `connectTimeout`, `header(...)`, `retries`, `retryDelay` and `interceptor(...)`.
-
-The clients can also come from configuration, which keeps secrets out of the code:
+Register them when the application starts, with `import(...)` in `Kest.run`. Read the URLs and tokens from configuration, so no secret is in the code:
 
 ```kotlin
-HttpClientsModule.forRootAsync<ConfigService> { config ->
-    client("google") {
-        baseUrl = config.getOrThrow("google.base-url")
-        header("authorization", "Bearer ${config.getOrThrow<String>("google.token")}")
-    }
-    client("twitter") {
-        baseUrl = config.getOrThrow("twitter.base-url")
-        header("authorization", "Bearer ${config.getOrThrow<String>("twitter.token")}")
-    }
+Kest.run<AppModule> {
+    import(ConfigModule.forRoot { })
+    import(HttpClientsModule.forRootAsync<ConfigService> { config ->
+        defaults {
+            timeout = Duration.ofSeconds(10)              // every client starts from these settings
+            header("accept", "application/json")
+        }
+        client("google") {
+            baseUrl = config.getOrThrow("google.base-url")
+            header("authorization", "Bearer ${config.getOrThrow<String>("google.token")}")
+        }
+        client("twitter") {
+            baseUrl = config.getOrThrow("twitter.base-url")
+            header("authorization", "Bearer ${config.getOrThrow<String>("twitter.token")}")
+            retries = 2                                   // a client's own setting wins over the default
+        }
+    })
 }
 ```
 
+`HttpClientsModule.forRoot { ... }` takes the same block with literal values, which suits tests and examples.
+
+Each `client` takes the same settings as the single `HttpClientModule`: `baseUrl`, `timeout`, `connectTimeout`, `header(...)`, `retries`, `retryDelay` and `interceptor(...)`.
+
+### Why not in `@Module(imports = [...])`
+
+`imports` takes module classes only. The processor reads the annotation when the code compiles, so `@Module(imports = [HttpClientsModule.forRoot { ... }])` does not compile: the compiler reports `Annotation argument must be a compile-time constant`. Register the module in `Kest.run`, as above.
+
 ## Use them
 
-Inject the registry, and ask for the client by name:
+Inject the registry, and ask for the client by name. `HttpClients` is `@Provided`, so a constructor can take it:
 
 ```kotlin
 @Injectable
-class SocialService {
-    private val clients by inject<HttpClients>()
-
+class SocialService(private val clients: HttpClients) {
     fun profile(token: String): Profile =
         clients["google"].get("/oauth2/v3/userinfo").ensureOk().json<Profile>()
 
@@ -59,6 +52,8 @@ class SocialService {
         clients["twitter"].post("/tweets", mapOf("text" to text)).ensureOk()
 }
 ```
+
+`by inject<HttpClients>()` in a class body works the same way.
 
 - `clients["google"]` returns the client registered under that name. It is the same object for the whole application, so its connections are reused.
 - An unknown name fails at the call, and the error lists the names that exist. A typo cannot quietly call the wrong API.

@@ -65,6 +65,10 @@ import(ViewsModule.forRoot { engine = ThymeleafEngine("templates") })
 
 Any `ViewEngine` can be plugged in: it has `render(name, model)` and optionally `renderString(source, model)`. The same engines render [mail templates](/docs/platform/mailer).
 
+## Static files and injected data
+
+The layout above links `/static/site.css`. Serve it with `serveStatic` as [Serve static](/docs/recipes/serve-static) shows, and that page has a complete example of a controller that injects a service, returns a model and renders it.
+
 <Callout type="note" title="Not built">
-There are no static-asset conventions beyond `serveStatic`, no view helpers or i18n, and no live reload.
+There are no view helpers and no i18n for templates, and no asset pipeline (fingerprinting or bundling). A `directory(...)` engine re-reads its templates on every request, so edits show without a restart, but browsers are not reloaded.
 </Callout>
