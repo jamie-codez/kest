@@ -111,7 +111,7 @@ sequenceDiagram
   A->>T: find("1042")
   T-->>A: Order(shipped, tracking ABC)
   A->>M: the result
-  M-->>A: "Order 1042 shipped; tracking ABC"
+  M-->>A: "Order 1042 shipped#59; tracking ABC"
   A-->>U: the answer
 ```
 

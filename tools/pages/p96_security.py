@@ -101,11 +101,40 @@ Google, GitHub, Microsoft, Facebook, X, Apple and any OpenID Connect provider: s
 - Test the refusals: no token, wrong token, expired token, wrong role.
 ''' + more(("Authorization", "security/authorization"), ("Social login", "security/social-login"), ("Encryption and hashing", "security/hashing")))
 
-page("security/authorization", "Authorization", "Decide what a signed-in caller may do: roles and your own rules.", '''
-Once you know **who** is calling ([authentication](/docs/security/authentication)), **authorization** decides **what they may do**. There are two levels, and a real application needs both:
+page('security/authorization', 'Authorization', 'Decide what a signed-in caller may do: roles and your own rules.', r'''Once you know **who** is calling ([authentication](/docs/security/authentication)), **authorization** decides **what they may do**. There are two levels, and a real application needs both:
 
 1. **Coarse: roles.** "Only admins may delete users."
 2. **Fine: ownership and rules.** "A customer may read *their own* orders, not others'."
+
+## Public by default
+
+Every route is **public** unless you protect it. A decorator makes a class or a method private, and `@Public` opens a method again. The table shows what each placement protects:
+
+| You write | What is protected |
+|---|---|
+| nothing | every route in the controller, which stays public |
+| `@Private` (or `@Authenticated`) on the class | every method, except those marked `@Public` |
+| `@Private` on one method | that method only |
+| `@UseGuards(JwtAuthGuard::class)` on the class | every method, except those marked `@Public` |
+| `@Public` on the class, `@Private` on some methods | only the marked methods |
+
+`@Private` is the same annotation as `@Authenticated`; use whichever reads better. A method marked `@Public` stays public even inside a private class.
+
+```kotlin
+@Private @Controller("reports")                         // the whole controller needs a caller
+class ReportsController {
+    @Public @Get("health") fun health() = "ok"          // except this one
+    @Get("monthly") fun monthly() = ...
+}
+
+@UseGuards(JwtAuthGuard::class) @Controller("admin")     // the guard checks every method ...
+class AdminController {
+    @Public @Get("status") fun status() = "ok"          // ... except this one
+    @Role("admin") @Delete("{id}") fun remove(@Param id: String) = ...
+}
+```
+
+For the signed-in caller use the `JwtPrincipal` parameter (see [JWT](/docs/security/jwt)). The rule is evaluated per route when the request arrives, so the same controller can be public in some methods and private in others.
 
 ## Roles
 
@@ -175,7 +204,12 @@ There is no CASL-style policy engine: rules are ordinary Kotlin in guards, which
 ## Testing
 
 For each protected endpoint test four calls: no credentials (401), a user without the role (403), the right role (200), and a user acting on someone else's data (403 or 404).
-''' + more(("Guards", "concepts/guards"), ("Authentication", "security/authentication")))
+
+
+## Read more
+
+- [Guards](/docs/concepts/guards)
+- [Authentication](/docs/security/authentication)''')
 
 page("security/hashing", "Encryption and hashing", "Store passwords so a leaked database is not a disaster, and encrypt what you must read back.", '''
 Two different tools protect stored secrets, and mixing them up is a classic mistake:

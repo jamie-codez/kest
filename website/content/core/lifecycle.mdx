@@ -45,9 +45,20 @@ Shutdown runs in **reverse creation order**: what was created last (usually the 
 
 ## Graceful shutdown
 
-`Kest.run` registers a JVM shutdown hook: when the process gets **SIGTERM** (what Kubernetes and `docker stop` send), the container closes and the hooks above run with `signal = "SIGTERM"`. The web server stops accepting new connections and lets running requests finish. Do your final work in `BeforeApplicationShutdown` and `OnApplicationShutdown`. Keep it short: the orchestrator kills the process after a grace period (30 s by default in Kubernetes).
+`Kest.run` listens for the stop signals. When the process receives **SIGINT** (Ctrl+C) or **SIGTERM** (`kill`, `docker stop`, Kubernetes), it logs the signal, closes the container, and runs the hooks above with that name as `signal`:
 
-In tests, `module.close()` (or `container.close()`) runs the same hooks.
+```text
+[KestApplication] Received SIGINT
+[KestApplication] Shutting down (SIGINT)
+[ShutdownLogger] Stopping accepting work
+[ShutdownLogger] Application shutdown complete (signal: SIGINT)
+```
+
+The web server stops accepting new connections and lets running requests finish. A process that ends without a signal (its `main` returns, or the program calls `exit`) logs `Shutting down` and passes `null` as the signal.
+
+A **second signal** while the shutdown is in progress stops the process at once. Do your final work in `BeforeApplicationShutdown` and `OnApplicationShutdown`, and keep it short: the orchestrator stops the process after its grace period (30 seconds by default in Kubernetes).
+
+In tests, `module.close()` (or `container.close()`) runs the same hooks, with `signal = null`.
 
 ## Good practice
 

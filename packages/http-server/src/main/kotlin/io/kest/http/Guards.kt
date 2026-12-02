@@ -128,9 +128,40 @@ fun interface Authenticator { suspend fun authenticate(request: HttpRequest): Pr
 @Target(AnnotationTarget.CLASS, AnnotationTarget.FUNCTION, AnnotationTarget.ANNOTATION_CLASS) @Retention(AnnotationRetention.RUNTIME)
 annotation class Authenticated
 
+/**
+ * The same as [Authenticated], under the name you read next to `@Public`. On a class it makes every route private; on a method, only that route.
+ * ```
+ * @Controller("reports") @Private class ReportsController { @Public @Get("health") fun health() = "ok" }   // all private except health
+ * @Controller("feed") @Public class FeedController { @Private @Get("drafts") fun drafts() = ... }        // all public except drafts
+ * ```
+ */
+@Guarded(AuthenticatedGuard::class)
+@Target(AnnotationTarget.CLASS, AnnotationTarget.FUNCTION, AnnotationTarget.ANNOTATION_CLASS) @Retention(AnnotationRetention.RUNTIME)
+annotation class Private
+
+/**
+ * Whether a route is public, for the guards that enforce `@Public`, `@Private` and `@Authenticated`. The nearest decorator decides:
+ * a `@Public` on the handler opens it; otherwise a `@Private` or `@Authenticated` on the handler closes it; otherwise the controller's
+ * `@Private` or `@Authenticated` closes it; otherwise the controller's `@Public` opens it. A route with none of these is not public, so a guard
+ * on it asks for a caller. (A route with no guard at all is always reachable: routes are public by default.)
+ */
+fun ExecutionContext.isPublicRoute(): Boolean =
+    publicRoute(handlerMetadata.map { it.annotationClass.simpleName }, classMetadata.map { it.annotationClass.simpleName })
+
+/** The rule of [isPublicRoute], over the simple names of the handler's and the controller's annotations. */
+internal fun publicRoute(handler: List<String?>, controller: List<String?>): Boolean {
+    val closing = setOf("Private", "Authenticated")
+    return when {
+        "Public" in handler -> true
+        handler.any { it in closing } -> false
+        controller.any { it in closing } -> false
+        else -> "Public" in controller
+    }
+}
+
 class AuthenticatedGuard(private val authenticators: () -> List<Authenticator> = { emptyList() }) : Guard {
     override suspend fun canActivate(ctx: ExecutionContext): Boolean {
-        if (ctx.handlerMetadata.any { it.annotationClass.simpleName == "Public" }) return true
+        if (ctx.isPublicRoute()) return true
         if (ctx.principal != null) return true
         for (a in authenticators()) { a.authenticate(ctx.request)?.let { ctx.principal = it; return true } }
         throw UnauthorizedException("Authentication required")

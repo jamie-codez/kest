@@ -44,6 +44,8 @@ annotation class Controller(
     val value: String = "",
     /** Serve this controller only for requests to this host, like NestJS sub-domain routing: `host = ":tenant.example.com"`. A `:name` label matches any one label and is read with `@HostParam("name")`. */
     val host: String = "",
+    /** Puts a version in front of every route of the controller: `@Controller("users", version = "v1")` serves `/v1/users`. Unlike `enableVersioning`, it needs no configuration. */
+    val version: String = "",
 )
 
 /**

@@ -116,13 +116,77 @@ page("graphql/other-features", "Data loaders", "Stop N+1 queries: one batch call
 
 # ---- CLI
 page("cli/usage", "Usage", "Install the CLI and create a project.", ext("cli", "Install") + "\n\n## Create a project\n\n" + ext("cli", "kest new") + more(("Generating code", "recipes/crud-generator"), ("Libraries", "cli/libraries")))
-page("cli/libraries", "Libraries", "Split code into reusable Gradle subprojects.", '''
+page('cli/libraries', 'Libraries', 'Split code into reusable Gradle subprojects, and import them into an application as modules.', r'''As an application grows, parts of it are reused: a billing module used by the API and by a worker, shared data models, an internal client. A **library** is a Gradle subproject that holds such code. An application in the same build imports it the way it imports any module.
+
 ```bash
-kest g library billing-core        # creates libs/billing-core, includes it in settings.gradle.kts, adds it to your build
+kest g library notify        # creates libs/notify, includes it in the build and adds it to the application
 ```
 
-A library is a Gradle subproject under `libs/` with its own `build.gradle.kts` and sources. Put shared modules, entities and providers there and depend on them from any application in the repository (`implementation(project(":libs:billing-core"))`). The Kotlin Symbol Processing plugin runs in each subproject, so a library's `@Module` classes are checked and wired where they are declared. This is the Gradle form of NestJS libraries and workspaces.
-''' + more(("Workspaces", "cli/workspaces"), ("Usage", "cli/usage")))
+The command prints what it did:
+
+```
+CREATE libs/notify/build.gradle.kts
+CREATE libs/notify/src/main/kotlin/notify/NotifyService.kt
+CREATE libs/notify/src/main/kotlin/notify/NotifyModule.kt
+UPDATE settings.gradle.kts
+UPDATE build.gradle.kts
+Add NotifyModule::class to the imports of your AppModule (import notify.NotifyModule).
+```
+
+## What it writes
+
+```
+shop/
+  settings.gradle.kts              include(":libs:notify")
+  build.gradle.kts                 implementation(project(":libs:notify"))
+  libs/notify/
+    build.gradle.kts              the Kest version and repositories of the application
+    src/main/kotlin/notify/
+      NotifyModule.kt             @Module(providers = [NotifyService::class], exports = [NotifyService::class])
+      NotifyService.kt            @Injectable
+```
+
+The library's build file takes its **Kest version** (the `bom` line) and its **repositories** from the application's `build.gradle.kts`. The library therefore builds against the same framework and resolves the same artifacts. If the application gets Kest from `mavenLocal()` or from a private repository, so does the library.
+
+## Use it from the application
+
+Import the library's module the way you import any module, then inject what it exports:
+
+```kotlin
+@Module(imports = [NotifyModule::class], controllers = [OrdersController::class])
+class AppModule
+
+@Controller("orders")
+class OrdersController(private val notify: NotifyService) {     // exported by NotifyModule, so it can be injected here
+    @Post fun create(@Body order: Order) = ...
+}
+```
+
+A library can only be used through what it **exports**. `NotifyService` is visible here because `NotifyModule` lists it in `exports`. A class that is not exported cannot be injected into the application, and the build reports it.
+
+## Write the library
+
+Put shared modules, entities and services in the library, and mark what other code may use. A library can depend on another library in the same way the application does:
+
+```kotlin
+// libs/notify/build.gradle.kts, when it needs another library (here a hypothetical libs/templates)
+dependencies {
+    implementation(project(":libs:templates"))
+}
+```
+
+Add the services to the library's module, and export the ones the application needs:
+
+```kotlin
+@Module(imports = [TemplatesModule::class], providers = [NotifyService::class], exports = [NotifyService::class])   // TemplatesModule from libs/templates
+class NotifyModule
+```
+
+## Read more
+
+- [Workspaces](/docs/cli/workspaces)
+- [Usage](/docs/cli/usage)
+- [Modules](/docs/core/modules)''')
 page("recipes/crud-generator", "CRUD generator", "Generate a whole resource with one command.", ext("cli", "kest generate") + "\n\n" + '''
 `kest g resource orders` writes a module, controller, service, model and Create/Update DTOs, wired together: a CRUD API you can run immediately.
 ''' + more(("Usage", "cli/usage")))
@@ -173,13 +237,90 @@ page("openapi/decorators", "Decorators", "Mark endpoints as secured or hidden.",
 page("openapi/grpc-docs", "gRPC docs", "The same kind of reference site for gRPC services.", ext("messaging/grpc", "gRPC docs: a reference site and sandbox from your .proto files") + more(("gRPC", "messaging/grpc"), ("Introduction", "platform/api-docs")))
 
 # ---- Recipes
-page("recipes/serve-static", "Serve static", "Serve a directory of files, such as a front end build.", '''
+page('recipes/serve-static', 'Serve static', 'Serve a directory of files, and use it with routes, templates and injected services.', r'''Static files are the stylesheets, images, scripts and built front end that your pages link to. `serveStatic` serves a directory, and the same application can render pages, serve an API and inject services into both.
+
+## Serve a directory
+
 ```kotlin
-app.http(adapter) { serveStatic("/assets", "public", index = "index.html", maxAgeSeconds = 3600) }
+app.http(adapter) {
+    serveStatic("/static", config.get("static.dir", "public"), index = "index.html", maxAgeSeconds = 3600)
+}
 ```
 
-Files under `public/` are served below `/assets` with an `ETag` and `Cache-Control`; a directory request returns its `index.html`. Paths cannot escape the directory. Static files are served before routing, so they do not pass through guards: do not put private files there. For a single-page app put the build output in the directory and serve `index.html` for client-side routes with a catch-all controller.
-''' + more(("File upload and streaming", "http/files-streaming"), ("Compression", "http/compression")))
+- **`prefix`**: where the files appear. With `/static`, `public/site.css` is served at `/static/site.css`.
+- **`directory`**: a folder on disk, relative to the directory the application starts in. Read it from configuration rather than hard-coding it.
+- **`index`**: the file served for a folder (`/static/` gives `index.html`). Pass `null` to switch this off.
+- **`maxAgeSeconds`**: the `Cache-Control: max-age` sent with the file. Every file also gets an `ETag`, so a browser that already has it gets `304 Not Modified`.
+
+A path cannot leave the directory, and a file that does not exist is an ordinary `404`.
+
+## Static files and routes
+
+Static files are answered **before routing**. A request that matches a file never reaches a controller and does not pass through guards. Two consequences follow:
+
+- Do not put private files in the directory. Everything under it is public.
+- Choose a prefix that your routes do not use. `/static` for files and `/shop` or `/api` for controllers keeps them apart.
+
+## Templates and injected data
+
+A server-rendered page puts the pieces together. The controller gets the services it needs through its constructor, loads the data, and returns a model. The template renders the model and links to the static files.
+
+```kotlin
+data class Product(val slug: String, val name: String, val price: Double)
+
+@Injectable
+class CatalogService {
+    private val products = listOf(Product("kettle", "Kettle", 24.0), Product("mug", "Mug", 6.5))
+    fun all(): List<Product> = products
+    fun find(slug: String): Product? = products.firstOrNull { it.slug == slug }
+}
+
+@Controller("shop")                                                       // pages, not an API
+class ShopPages(private val catalog: CatalogService, private val config: ConfigService) {
+    @Get("/") @Render("shop")                                             // templates/shop.mustache, with this map as its model
+    fun index(): Map<String, Any?> = mapOf(
+        "title" to "Shop",
+        "items" to catalog.all(),
+        "currency" to config.get("shop.currency", "GBP"),
+    )
+
+    @Get("/{slug}")
+    fun product(@Param slug: String): View {
+        val product = catalog.find(slug)
+            ?: return View("not-found", mapOf("title" to "Not found", "slug" to slug), status = 404)
+        return View("product", mapOf("title" to product.name, "product" to product, "currency" to config.get("shop.currency", "GBP")))
+    }
+}
+```
+
+```html
+<!-- templates/shop.mustache -->
+<h1>{{title}}</h1>
+<ul class="products">
+{{#items}}<li><a href="/shop/{{slug}}">{{name}}</a> {{currency}} {{price}}</li>{{/items}}
+</ul>
+{{^items}}<p>Nothing for sale yet.</p>{{/items}}
+```
+
+```html
+<!-- templates/layout.mustache: wraps every page (ViewsModule.forRoot { layout = "layout" }) -->
+<!doctype html>
+<html>
+<head><title>{{title}} · {{site}}</title><link rel="stylesheet" href="/static/site.css"></head>
+<body><main>{{{body}}}</main></body>
+</html>
+```
+
+`GET /shop/` renders the list, `GET /shop/mug` renders one product, and `GET /shop/nope` renders the not-found template with status `404`. `CatalogService` is injected like any other provider: the build checks that a module provides it and that the controller can see it.
+
+Both classes must be listed in a module (`providers` and `controllers`) before they are served. The [Views](/docs/http/views) page covers the template engines, layouts and globals; the `kest-example-server` project runs this page alongside an HTTPS server and an admin port.
+
+## Read more
+
+- [Views (MVC)](/docs/http/views)
+- [File upload and streaming](/docs/http/files-streaming)
+- [HTTPS & multiple servers](/docs/faq/https-and-multiple-servers)
+- [Compression](/docs/http/compression)''')
 
 # ---- Data
 page("data/pagination", "Pagination", "Page, slice and sort results safely.", ext("data/orm", "Pagination") + more(("TypeORM (ORM basics)", "data/orm"), ("Going to production", "reference/production")))

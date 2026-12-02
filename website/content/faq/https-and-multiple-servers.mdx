@@ -1,48 +1,91 @@
 ---
 title: "HTTPS & multiple servers"
-description: "TLS, and several servers in one application."
+description: "TLS in the application, several servers in one process, and an admin port."
 ---
 {/* gen-pages */}
 
-**The questions:** *How do I serve HTTPS? Can I also listen on a plain port? Can one app run several servers?*
+**The questions:** *How do I serve HTTPS? Can I also listen on a plain port? Can one application run several servers, such as a public API and an admin port?*
+
+Yes to all three. Every `app.http(...)` call starts one server on the same container, so the servers share the services, the database pools and the shutdown.
 
 ## HTTPS in the application
 
-```kotlin
-val tls = SslContextBuilder.forServer(File("fullchain.pem"), File("privkey.pem")).build()
-app.http(NettyHttpAdapter(8443, sslContext = tls))                      // HTTPS
-```
-
-`fullchain.pem` is your certificate (with the chain) and `privkey.pem` its private key, for example from Let's Encrypt. For **HTTP/2 over TLS** build the context with `http2TlsContext(cert, key)` and pass `http2 = true`.
-
-## Multiple servers
-
-`app.http(...)` can be called more than once: each call starts another server on the same container, sharing every provider:
+Give the Netty adapter an SSL context, and it serves HTTPS on its port. Read the file names from configuration:
 
 ```kotlin
-app.http(NettyHttpAdapter(8443, sslContext = tls))                       // the real API
-app.http(NettyHttpAdapter(8080)) { useMiddleware(redirectToHttps) }      // a plain port whose only job is to redirect
+val tls = SslContextBuilder.forServer(
+    File(config.getOrThrow("tls.cert")),          // the certificate, with its chain (PEM)
+    File(config.getOrThrow("tls.key")),           // its private key (PEM)
+).build()
+
+app.http(NettyHttpAdapter(port = config.get("https.port", 8443), sslContext = tls), configure = shared)
 ```
 
-The second server needs a middleware of **your own** that answers every request with a redirect to the `https://` address. Another use: an **admin or metrics server** on a private port, away from the public one:
+Keep both files out of the code: put their paths in `.env` or in your platform's secret store. For **HTTP/2 over TLS** build the context with `http2TlsContext(cert, key)` and set `http2 = true`.
+
+For a local trial, `scripts/dev-cert.sh` (in the example application) creates a self-signed certificate for `localhost` with `openssl`. Browsers and `curl` do not trust it, so use `curl -k https://localhost:8443/shop/`. A certificate from Let's Encrypt or your own CA works the same way.
+
+## Several servers in one application
+
+Each `app.http(...)` call has its own adapter, port, middleware and settings. Put the settings you share in one value:
 
 ```kotlin
-app.http(NettyHttpAdapter(9090)) { useMetrics(); useHealth("/health") { } }       // internal only
+val shared: HttpConfig.() -> Unit = {
+    usePipes(ValidationPipe::class)
+    useJwks(container.get(JwtService::class))
+    serveStatic("/static", config.get("static.dir", "public"))
+}
+
+app.http(NettyHttpAdapter(port = 8080), configure = shared)                              // plain HTTP
+app.http(NettyHttpAdapter(port = 8443, sslContext = tls), configure = shared)            // HTTPS, the same routes
 ```
 
-## Or terminate TLS outside (usual in production)
+Both servers answer with the same controllers and the same providers. A request to either port is handled by the same code.
 
-Most deployments put a **load balancer, ingress or reverse proxy** in front (nginx, Caddy, a cloud load balancer): it holds the certificates, renews them and speaks HTTPS to the world, while Kest listens on plain HTTP inside the private network. This is simpler to operate (one place for certificates) and is the common choice. Make sure the proxy forwards the original host and scheme (`X-Forwarded-Host`, `X-Forwarded-Proto`) and that Kest's idle timeout is longer than the proxy's ([Keep-Alive connections](/docs/faq/keep-alive-connections)).
+### An admin port
+
+Every server gets **every controller**, so a server cannot be limited to some routes by configuration alone. To give a port only a few paths, restrict it with a middleware that answers `404` for everything else:
+
+```kotlin
+val adminPaths = setOf("/", "/admin/status")
+
+app.http(NettyHttpAdapter(port = config.get("admin.port", 9090))) {
+    useMiddleware(Middleware { request, next ->
+        if (request.path in adminPaths) next(request)
+        else throw HttpException(HttpStatus.NOT_FOUND, "Not on the admin port")
+    })
+}
+```
+
+A request for `/shop/` on the admin port gets `404`, as if the route did not exist. The port is still the same application, so keep it on a private network or behind a firewall as well.
+
+### A plain port that redirects to HTTPS
+
+A second server whose only job is to send people to HTTPS answers every request with a redirect:
+
+```kotlin
+app.http(NettyHttpAdapter(port = 8080)) {
+    useMiddleware(Middleware { request, _ ->
+        val host = (request.header("host") ?: "localhost").substringBefore(":")
+        HttpResponse(301, mapOf("location" to "https://$host:8443${request.path}"))
+    })
+}
+```
+
+## Or terminate TLS outside the application
+
+Most deployments put a **load balancer, ingress or reverse proxy** in front (nginx, Caddy, a cloud load balancer). It holds the certificates, renews them and speaks HTTPS to the world, while Kest listens on plain HTTP inside the private network. This is simpler to operate, with one place for certificates, and is the common choice. Make sure the proxy forwards the original host and scheme (`X-Forwarded-Host`, `X-Forwarded-Proto`), and that Kest's idle timeout is longer than the proxy's ([Keep-Alive connections](/docs/faq/keep-alive-connections)).
 
 ## Checklist
 
-- Certificates expire: automate renewal (and a reload or restart on renewal).
-- Send [security headers](/docs/security/security-headers) including HSTS.
+- Certificates expire: automate renewal, and reload or restart after it.
+- Send [security headers](/docs/security/security-headers), including HSTS.
 - Never serve cookies with `secure = false` on a public site.
-
+- Keep an admin port off the public network.
 
 ## Read more
 
+- [Static files](/docs/recipes/serve-static)
 - [Security headers](/docs/security/security-headers)
 - [HTTP adapters](/docs/http/http-adapters)
 - [Going to production](/docs/reference/production)
