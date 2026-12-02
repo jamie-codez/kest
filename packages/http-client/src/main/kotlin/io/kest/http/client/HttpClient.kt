@@ -118,6 +118,7 @@ class HttpClientModule {
  * clients["google"].get("/oauth2/v3/userinfo")
  * ```
  */
+@io.kest.core.Provided   // registered by HttpClientsModule, so a constructor can take it
 class HttpClients internal constructor(private val clients: Map<String, HttpClientService>) {
     /** The client registered under [name]. An unknown name fails with the names that exist, rather than returning nothing. */
     operator fun get(name: String): HttpClientService =
