@@ -42,8 +42,10 @@ jobs:
         if: failure()
         uses: actions/upload-artifact@v6
         with:
-          name: test-reports
-          path: "**/build/reports/tests/test/"
+          name: test-reports-and-generated-code
+          path: |
+            **/build/reports/tests/test/
+            **/build/generated/ksp/**
           retention-days: 7
 
   maven-examples:
