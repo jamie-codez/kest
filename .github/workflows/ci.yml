@@ -73,10 +73,10 @@ jobs:
         working-directory: website
     steps:
       - uses: actions/checkout@v5
-      - uses: actions/setup-node@v5
+      - uses: actions/setup-node@v6
         with:
           node-version: 24
-      - uses: pnpm/action-setup@v5
+      - uses: pnpm/action-setup@v6
         with:
           # no version here: website/package.json pins it (packageManager), and setting both makes the action fail
           package_json_file: website/package.json
