@@ -12,10 +12,21 @@ import com.squareup.wire.schema.SchemaProtoAdapterFactory;
 public final class WireAdapters {
     private final SchemaProtoAdapterFactory factory;
 
+    /**
+     * Builds the adapter factory for every message and enum in the schema.
+     *
+     * @param schema the parsed .proto files
+     */
     public WireAdapters(Schema schema) {
         this.factory = new SchemaProtoAdapterFactory(schema, false);
     }
 
+    /**
+     * The adapter that encodes and decodes a message or enum.
+     *
+     * @param type the message or enum type
+     * @return the adapter for that type
+     */
     public ProtoAdapter<Object> adapter(ProtoType type) {
         return factory.get(type);
     }
