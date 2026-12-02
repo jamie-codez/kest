@@ -65,7 +65,7 @@ cd shop && ./gradlew kest --args="g resource orders"
 
 ## Documentation site
 
-`website/` is the documentation site: guides, a reference page for each package, and the gap list. It is a Next.js app with MDX pages and in-browser search. How to run it, how its pages are generated from `tools/pages/`, and how to add one are in [website/README.md](website/README.md).
+The documentation is published at **https://kest.rokenite.com**. `website/` is the documentation site: guides, a reference page for each package, and the gap list. It is a Next.js app with MDX pages and in-browser search. How to run it, how its pages are generated from `tools/pages/`, and how to add one are in [website/README.md](website/README.md).
 
 ## Adding a package
 

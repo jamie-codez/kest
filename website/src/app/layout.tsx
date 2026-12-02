@@ -7,6 +7,7 @@ const inter = Inter({ variable: "--font-inter", subsets: ["latin"] });
 const mono = JetBrains_Mono({ variable: "--font-jetbrains", subsets: ["latin"] });
 
 export const metadata: Metadata = {
+  metadataBase: new URL("https://kest.rokenite.com"),
   title: { default: "Kest", template: "%s · Kest" },
   description: "A NestJS-style framework for the JVM: modules, dependency injection and controllers wired at compile time instead of through reflection.",
 };

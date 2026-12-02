@@ -1,5 +1,7 @@
 # Kest documentation site
 
+Live at **https://kest.rokenite.com**, deployed to Cloudflare Workers from the `prod` branch.
+
 The documentation for Kest: the guides, the reference for every package, the gap analysis and the release notes. It is a Next.js 16 app with MDX pages, Tailwind CSS and shadcn-style components, with in-browser search and Mermaid diagrams.
 
 It documents the framework. It is not the API reference that a Kest application serves for its own endpoints; that is `packages/api-docs/ui`, a separate app that is bundled into the framework.
