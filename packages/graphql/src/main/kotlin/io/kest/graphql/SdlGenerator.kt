@@ -4,8 +4,6 @@ import io.kest.core.Container
 import io.kest.core.methodsWith
 import kotlin.reflect.KClass
 import kotlin.reflect.KType
-import kotlin.reflect.full.primaryConstructor
-import kotlin.reflect.full.memberProperties
 
 /**
  * Code-first: builds the schema (SDL) from your resolvers and the classes they use, so the same Kotlin classes serve REST, validation and GraphQL. Leave `schema` blank and
@@ -17,9 +15,15 @@ import kotlin.reflect.full.memberProperties
  * Interfaces and unions are not generated: write those in an SDL schema.
  */
 object SdlGenerator {
-    fun generate(container: Container): String {
+    /**
+     * The schema for [container]'s resolvers. Pass [resolvers] to build it from only those resolver classes (NestJS `GraphQLSchemaFactory.create([...])`);
+     * the types they use are included, and nothing else. Empty means every resolver in the container.
+     */
+    fun generate(container: Container, resolvers: Collection<KClass<*>> = emptyList()): String {
         val b = Builder()
-        val queries = container.methodsWith<Query>(); val mutations = container.methodsWith<Mutation>(); val subscriptions = container.methodsWith<Subscription>(); val fields = container.methodsWith<ResolveField>()
+        fun owned(m: io.kest.core.BoundMethod<*>) = resolvers.isEmpty() || m.owner in resolvers
+        val queries = container.methodsWith<Query>().filter { owned(it) }; val mutations = container.methodsWith<Mutation>().filter { owned(it) }
+        val subscriptions = container.methodsWith<Subscription>().filter { owned(it) }; val fields = container.methodsWith<ResolveField>().filter { owned(it) }
         fun root(name: String, ms: List<io.kest.core.BoundMethod<*>>, nameOf: (io.kest.core.BoundMethod<*>) -> String, unwrap: Boolean = false): String? {
             if (ms.isEmpty()) return null
             return "type $name {\n" + ms.joinToString("\n") { m -> "  " + b.field(nameOf(m), m.method.params.filter { p -> p.type.classifier != graphql.schema.DataFetchingEnvironment::class && p.type.classifier != org.dataloader.DataLoader::class }, m.method.returnType, unwrap) } + "\n}"
@@ -51,15 +55,17 @@ object SdlGenerator {
         val implements = HashMap<String, MutableList<String>>(); val descriptions = HashMap<String, String>()
         private val pending = ArrayDeque<Triple<KClass<*>, String, String>>()     // class, type name, kind: object | input | interface | union
 
+        /** The arguments of a field: each named by its `@GqlArg` if it has one. */
+        private fun args(params: List<io.kest.core.ParamRef>): String =
+            if (params.isEmpty()) "" else "(" + params.joinToString(", ") { val n = gqlArgName(it); "$n: ${ref(it.type, input = true, name = n)}" } + ")"
+
         fun field(name: String, params: List<io.kest.core.ParamRef>, ret: KType?, unwrapPublisher: Boolean): String {
-            val args = if (params.isEmpty()) "" else "(" + params.joinToString(", ") { "${it.name}: ${ref(it.type, input = true, name = it.name)}" } + ")"
             val r = ret ?: throw IllegalArgumentException("Cannot generate the schema: $name has no return type")
             val rt = if (unwrapPublisher && (r.classifier as? KClass<*>)?.java?.name == "org.reactivestreams.Publisher") r.arguments.first().type!! else r
-            return "$name$args: ${ref(rt, input = false, name = name)}".also { drain() }
+            return "$name${args(params)}: ${ref(rt, input = false, name = name)}".also { drain() }
         }
         fun addField(type: String, name: String, params: List<io.kest.core.ParamRef>, ret: KType?) {
-            val args = if (params.isEmpty()) "" else "(" + params.joinToString(", ") { "${it.name}: ${ref(it.type, input = true, name = it.name)}" } + ")"
-            objects.getOrPut(type) { LinkedHashMap() }.putIfAbsent(name, "$name$args: ${ref(ret!!, false, name)}"); drain()
+            objects.getOrPut(type) { LinkedHashMap() }.putIfAbsent(name, "$name${args(params)}: ${ref(ret!!, false, name)}"); drain()
         }
         private fun drain() { while (pending.isNotEmpty()) { val (c, n, kind) = pending.removeFirst(); define(c, n, kind) } }
 
@@ -91,24 +97,18 @@ object SdlGenerator {
             return n
         }
 
-        /** The members of a property or constructor parameter, honouring @GqlIgnore / @GqlField. */
-        private fun props(c: KClass<*>): List<Triple<String, KType, List<Annotation>>> {
-            val ctor = c.primaryConstructor
-            val fromCtor = ctor?.parameters?.mapNotNull { p -> p.name?.let { n -> val prop = c.memberProperties.firstOrNull { it.name == n }; Triple(n, p.type, p.annotations + (prop?.annotations ?: emptyList())) } }
-            val list = fromCtor ?: c.memberProperties.map { Triple(it.name, it.returnType, it.annotations) }
-            return list.filter { (_, _, a) -> a.none { it is GqlIgnore } }
-        }
-        private fun fieldSdl(n: String, t: KType, a: List<Annotation>, input: Boolean): String {
-            val f = a.firstNotNullOfOrNull { it as? GqlField }
-            return (f?.description?.takeIf { it.isNotEmpty() }?.let { quote(it) + " " } ?: "") + "$n: ${ref(t, input, n)}" + (if (!input) f?.deprecated?.takeIf { it.isNotEmpty() }?.let { " @deprecated(reason: ${quote(it)})" } ?: "" else "")
+        /** One field of an object or input type, named by its `@GqlField(name)` if it has one. */
+        private fun fieldSdl(p: GqlProp, input: Boolean): String {
+            val f = p.annotations.firstNotNullOfOrNull { it as? GqlField }; val n = p.sdlName
+            return (f?.description?.takeIf { it.isNotEmpty() }?.let { quote(it) + " " } ?: "") + "$n: ${ref(p.type, input, n)}" + (if (!input) f?.deprecated?.takeIf { it.isNotEmpty() }?.let { " @deprecated(reason: ${quote(it)})" } ?: "" else "")
         }
         private fun define(c: KClass<*>, name: String, kind: String) {
             val d = (c.java.getAnnotation(GqlType::class.java)?.description ?: c.java.getAnnotation(GqlInterface::class.java)?.description ?: c.java.getAnnotation(GqlUnion::class.java)?.description)?.takeIf { it.isNotEmpty() }
             if (d != null) descriptions[name] = d
             when (kind) {
-                "input" -> inputs[name] = props(c).map { (n, t, a) -> fieldSdl(n, t, a, true) }
+                "input" -> inputs[name] = gqlProps(c).map { fieldSdl(it, true) }
                 "interface" -> {
-                    interfaces[name] = LinkedHashMap<String, String>().also { m -> props(c).forEach { (n, t, a) -> m[n] = fieldSdl(n, t, a, false) } }
+                    interfaces[name] = LinkedHashMap<String, String>().also { m -> gqlProps(c).forEach { m[it.sdlName] = fieldSdl(it, false) } }
                     val impls = c.java.getAnnotation(GqlInterface::class.java)!!.implementations.toList().ifEmpty { c.sealedSubclasses }
                     impls.forEach { k -> need(k, gqlName(k), "object", objects.containsKey(gqlName(k))) }
                 }
@@ -118,7 +118,7 @@ object SdlGenerator {
                     unions[name] = members.map { gqlName(it) }; members.forEach { k -> need(k, gqlName(k), "object", objects.containsKey(gqlName(k))) }
                 }
                 else -> {
-                    val m = objects.getOrPut(name) { LinkedHashMap() }; props(c).forEach { (n, t, a) -> m.putIfAbsent(n, fieldSdl(n, t, a, false)) }
+                    val m = objects.getOrPut(name) { LinkedHashMap() }; gqlProps(c).forEach { m.putIfAbsent(it.sdlName, fieldSdl(it, false)) }
                     // interfaces this class implements
                     val ifaces = generateSequence(c.supertypes) { it.flatMap { s -> (s.classifier as? KClass<*>)?.supertypes ?: emptyList() }.takeIf { x -> x.isNotEmpty() } }.flatten().mapNotNull { it.classifier as? KClass<*> }.filter { it.java.isAnnotationPresent(GqlInterface::class.java) }.distinct().toList()
                     for (i in ifaces) { val iname = gqlName(i); implements.getOrPut(name) { ArrayList() }.let { if (iname !in it) it += iname }; need(i, iname, "interface", interfaces.containsKey(iname)) }

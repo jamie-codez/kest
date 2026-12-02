@@ -74,6 +74,13 @@ class GraphQLOptions {
     var maxDepth: Int = 12
     /** Highest total of the fields a query selects (each field counts 1) before it is refused (0 = no limit). */
     var maxComplexity: Int = 1000
+    /**
+     * Build the generated schema from only these resolver classes, like NestJS `GraphQLSchemaFactory.create([...])`. Empty (the default) uses every resolver.
+     * Only used when no [schema] is written.
+     */
+    var resolvers: List<kotlin.reflect.KClass<*>> = emptyList()
+    /** Write the generated schema to this file when the app starts, like NestJS `autoSchemaFile`, so it can be reviewed or committed. Empty (the default) writes nothing. */
+    var autoSchemaFile: String = ""
     internal val customScalars = LinkedHashMap<String, graphql.schema.GraphQLScalarType>()
     internal val middleware = ArrayList<(graphql.schema.DataFetchingEnvironment, () -> Any?) -> Any?>()
     internal val plugins = ArrayList<graphql.execution.instrumentation.Instrumentation>()
@@ -105,7 +112,12 @@ class GraphQLOptions {
 fun HttpConfig.useGraphQL(configure: GraphQLOptions.() -> Unit) {
     val o = GraphQLOptions().apply(configure)
     // no schema written: generate it from the resolvers and the classes they use (code-first)
-    val sdl = o.schema.ifBlank { SdlGenerator.generate(container).also { require(it.isNotBlank()) { "No schema given and no @Query, @Mutation or @Subscription methods found to generate one from" } } }
+    val sdl = o.schema.ifBlank {
+        SdlGenerator.generate(container, o.resolvers).also {
+            require(it.isNotBlank()) { "No schema given and no @Query, @Mutation or @Subscription methods found to generate one from" }
+            if (o.autoSchemaFile.isNotBlank()) java.io.File(o.autoSchemaFile).also { f -> f.absoluteFile.parentFile?.mkdirs() }.writeText(it)
+        }
+    }
     val codec = container.get(Codec::class)
     val log = Logger("GraphQL")
 
@@ -118,9 +130,9 @@ fun HttpConfig.useGraphQL(configure: GraphQLOptions.() -> Unit) {
                 parentFirst && i == 0 -> env.getSource<Any?>()
                 p.type.classifier == graphql.schema.DataFetchingEnvironment::class -> env
                 p.type.classifier == org.dataloader.DataLoader::class -> env.getDataLoader<Any, Any?>(p.name) ?: throw IllegalStateException("No @BatchLoader named '${p.name}'. Declared: ${loaders.joinToString { it.annotation.value }.ifEmpty { "none" }}")
-                else -> if (env.containsArgument(p.name)) env.getArgument<Any?>(p.name).let { v ->
-                    if (v == null) null else codec.decode(Json.stringify(v).toByteArray(), p.type)
-                } else null
+                else -> gqlArgName(p).let { argName -> if (env.containsArgument(argName)) env.getArgument<Any?>(argName).let { v ->
+                    if (v == null) null else codec.decode(Json.stringify(toKotlinInput(v, p.type)).toByteArray(), p.type)
+                } else null }
             }
         }
         return out
@@ -141,6 +153,11 @@ fun HttpConfig.useGraphQL(configure: GraphQLOptions.() -> Unit) {
     }
 
     val wiring = RuntimeWiring.newRuntimeWiring()
+    // a field named differently from its property (`@GqlField(name = "full_name")`) reads that property; every other field reads its own name, as before
+    wiring.codeRegistry(graphql.schema.GraphQLCodeRegistry.newCodeRegistry().defaultDataFetcher(graphql.schema.DataFetcherFactory<Any?> { factoryEnv ->
+        val field = factoryEnv.fieldDefinition.name; val byName = graphql.schema.PropertyDataFetcher<Any?>(field)
+        DataFetcher<Any?> { env -> val property = renamedProperty(env.getSource(), field); if (property != null) graphql.schema.PropertyDataFetcher<Any?>(property).get(env) else byName.get(env) }
+    }))
     val guardCache = java.util.concurrent.ConcurrentHashMap<kotlin.reflect.KClass<*>, Guard>()
     @Suppress("UNCHECKED_CAST")
     fun guardOf(t: kotlin.reflect.KClass<*>): Guard = guardCache.getOrPut(t) { (container.getOrNull(t as kotlin.reflect.KClass<Any>) ?: builtinFor(t, container)) as? Guard ?: throw KestException("Guard ${t.qualifiedName} is not a provider") }
