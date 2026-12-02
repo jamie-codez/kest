@@ -7,33 +7,39 @@ description: "Sign and verify JSON Web Tokens with JwtModule.forRoot or forRootA
 
 ## Register the module
 
-```kotlin
-@Module(imports = [JwtModule.forRoot {
-    algorithm = "RS256"
-    privateKeyPem = System.getenv("JWT_PRIVATE_KEY")      // PKCS#8 PEM
-    publicKeyPem = System.getenv("JWT_PUBLIC_KEY")        // X.509 PEM
-    keyId = "2026-12"                                     // written into every token's header as "kid"
-    issuer = "https://auth.acme.com"
-    audience = "shop-api"
-    expiresIn = Duration.ofHours(1)
-})])
-class AuthModule
-```
-
-Read the keys from configuration instead, with `forRootAsync`, so that nothing sensitive is in the code:
+Register JWT when the application starts, with `import(...)` in `Kest.run`, next to the other dynamic modules. Read the keys from configuration, so nothing sensitive is in the code:
 
 ```kotlin
-JwtModule.forRootAsync<ConfigService> { config ->
-    algorithm = "RS256"
-    privateKeyPem = config.getOrThrow("jwt.private-key")
-    publicKeyPem = config.getOrThrow("jwt.public-key")
-    keyId = config.getOrThrow("jwt.key-id")
+Kest.run<AppModule> {
+    import(ConfigModule.forRoot { })
+    import(JwtModule.forRootAsync<ConfigService> { config ->
+        algorithm = "RS256"
+        privateKeyPem = config.getOrThrow("jwt.private-key")     // PKCS#8 PEM
+        publicKeyPem = config.getOrThrow("jwt.public-key")       // X.509 PEM
+        keyId = config.getOrThrow("jwt.key-id")                  // written into every token's header as "kid"
+        issuer = "https://auth.acme.com"
+        audience = "shop-api"
+        expiresIn = Duration.ofHours(1)
+    })
 }
 ```
 
-The untyped form, `JwtModule.forRootAsync { resolver -> ... }`, gives you the container itself, if you need something other than configuration.
+`ConfigService` reads `.env` and the environment, so `jwt.private-key` comes from `JWT_PRIVATE_KEY`. `JwtModule.forRoot { ... }` takes the same options with literal values, which suits tests and examples.
 
 `JwtModule.register` and `registerAsync` are the same modules under the NestJS names, and they keep working.
+
+### Why not in `@Module(imports = [...])`
+
+`imports` takes module classes only. The processor reads the annotation when the code compiles, so its arguments must be constants. `@Module(imports = [JwtModule.forRoot { ... }])` does not compile: the compiler reports `Annotation argument must be a compile-time constant`. Dynamic modules are registered at start-up, as above.
+
+A feature module that needs JWT does not import it. It asks for `JwtService` in its constructor:
+
+```kotlin
+@Injectable
+class SessionService(private val jwt: JwtService) { ... }
+```
+
+`JwtService` is `@Provided`, so the processor accepts it, and the instance the application registered is injected. To write your own module that configures something like this, see [Dynamic modules](/docs/fundamentals/dynamic-modules).
 
 ## Sign and verify
 

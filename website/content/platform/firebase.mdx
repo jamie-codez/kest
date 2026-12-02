@@ -1,0 +1,201 @@
+---
+title: "Firebase"
+description: "Firebase Admin for Kest: sign-in with Firebase ID tokens, roles, Firestore, Storage, messaging, the Realtime Database and user management."
+---
+{/* gen-pages */}
+
+Firebase handles sign-in for many apps: people sign in with Google, email or phone in your client, and your server has to check who they are. The `firebase` package does that check for Kest, and wraps the Firebase Admin SDK for the rest of the server work: data, files, push notifications and user accounts.
+
+## Set it up
+
+There are two ways to give the service account. Both are optional alternatives: pick one.
+
+### From environment variables
+
+The same shape as the Firebase Admin `ServiceAccount` in TypeScript, read from the environment:
+
+```kotlin
+// the TypeScript:
+//   const accountConfig: admin.ServiceAccount = {
+//     projectId: process.env.FIREBASE_PROJECT_ID,
+//     privateKey: process.env.FIREBASE_PRIVATE_KEY.replace(/\\n/g, '\n'),
+//     clientEmail: process.env.FIREBASE_CLIENT_EMAIL,
+//   };
+
+Kest.run<AppModule> {
+    import(FirebaseModule.forRoot {
+        cert(FirebaseServiceAccount(
+            projectId = System.getenv("FIREBASE_PROJECT_ID"),
+            clientEmail = requireNotNull(System.getenv("FIREBASE_CLIENT_EMAIL")),
+            // env files hold the key on one line, with the escape backslash-n where the newlines were: put them back
+            privateKey = requireNotNull(System.getenv("FIREBASE_PRIVATE_KEY")).replace("\\n", "\n"),
+        ))
+        storageBucket = "my-project.appspot.com"                        // the default bucket for Storage
+        databaseUrl = "https://my-project-default-rtdb.firebaseio.com"  // only if you use the Realtime Database
+    })
+}
+```
+
+`cert` sets the credentials and, when `projectId` is not set separately, the project. No file is read, so the key can come from a secret store.
+
+### From the JSON key file
+
+Download the key from the Firebase console (Project settings, Service accounts) and point the module at the file. Keep the file out of version control:
+
+```kotlin
+Kest.run<AppModule> {
+    import(FirebaseModule.forRoot {
+        serviceAccountPath = System.getenv("FIREBASE_SERVICE_ACCOUNT_PATH")   // e.g. /run/secrets/firebase-admin.json
+        storageBucket = "my-project.appspot.com"
+    })
+}
+```
+
+The file's `project_id` sets the project. `serviceAccountJson` takes the JSON text instead, when the file lives in a secret store rather than on disk.
+
+### Order and defaults
+
+Credentials are chosen in this order: `options`, then `cert` or `credentials`, then `serviceAccountPath`, then `serviceAccountJson`. With none of them, the module uses Google application default credentials, which is what you want on Google Cloud. `FirebaseCredentials.cert(...)` builds the credentials yourself, if you want to assign them to `credentials`. `forRootAsync` reads the settings from the container, like `JwtModule.forRootAsync`.
+
+## Sign-in: check the Firebase ID token
+
+Your client signs the person in with the Firebase SDK and sends the ID token with each request:
+
+```
+Authorization: Bearer <Firebase ID token>
+```
+
+`FirebaseAuthGuard` verifies that token and makes the caller the request's principal. It is also an authenticator, so `@Authenticated` and `@Private` work with it: put them on a controller or a route, and mark open routes `@Public` (import it from `io.kest.security`, in the `security` package).
+
+```kotlin
+app.http(adapter) { useGuards(FirebaseAuthGuard::class) }     // every route needs a valid token, except @Public
+
+@Controller("orders") @Authenticated
+class OrdersController {
+    @Get("mine") fun mine(@FirebaseUser user: FirebasePrincipal) = "orders of ${user.id}"
+    @Public @Get("health") fun health() = "ok"
+}
+```
+
+`@FirebaseUser` gives the principal to a parameter. `@FirebaseUser("email") email: String?` gives one claim. The value is null when nobody is signed in.
+
+## Roles
+
+Roles are the `roles` custom claim on the account. Set them with `FirebaseUsersService` (below). Then guard routes with the Firebase decorators:
+
+```kotlin
+@Controller("admin") @FirebaseAdmin                  // every route: admin
+class AdminController {
+    @Get("users") fun users() = ...
+    @FirebaseModerator @Get("reports") fun reports() = ...          // moderator or admin
+    @FirebaseRoles("billing") @Get("invoices") fun invoices() = ...  // billing
+}
+```
+
+`@FirebaseRoles` reads the roles from Firebase on each request, so a change applies at once, at the cost of one Admin call per request. Kest's `@Role("admin")` reads the roles from the ID token instead: it costs nothing extra, but a change applies only when the token is renewed (about an hour). Use `@FirebaseRoles` for anything that must stop at once.
+
+## Users
+
+`FirebaseUsersService` keeps the Auth account, its roles and the profile document in the `users` collection in step:
+
+```kotlin
+@Injectable
+class Accounts(private val users: FirebaseUsersService) {
+    suspend fun join(email: String, password: String) =
+        users.createUser(CreateUserDto(email = email, password = password, roles = listOf("customer")))    // 409 if the email exists
+    suspend fun promote(uid: String) = users.assignRole(uid, "moderator")
+    suspend fun block(uid: String) = users.disableUser(uid)
+    suspend fun stats() = users.getUserStats()                                                             // totals, new today, this week, this month
+    suspend fun resetLink(email: String) = users.resetPassword(email)                                      // the app sends the link
+}
+```
+
+It also lists users a page at a time (`listUsers`), searches (`searchUsers`), finds users by role (`getUsersByRole`), revokes sessions (`revokeSessions`), and runs bulk creates and updates, which report each failure instead of stopping.
+
+## Firestore
+
+```kotlin
+@Injectable
+class Orders(private val db: FirebaseFirestoreService) {
+    suspend fun recent(customerId: String) = db.find("orders", FirestoreQuery(
+        where = listOf(FirestoreWhere("customer", FirestoreOp.EQUAL, customerId)),
+        orderBy = listOf(FirestoreOrder("createdAt", descending = true)),
+        limit = 20,
+    ))
+    suspend fun add(order: Map<String, Any?>) = db.create("orders", order)         // adds createdAt and updatedAt
+    suspend fun update(id: String, changes: Map<String, Any?>) = db.update("orders", id, changes)
+    fun watch(customerId: String, onChange: (List<Map<String, Any?>>) -> Unit) =
+        db.onSnapshot("orders", FirestoreQuery(where = listOf(FirestoreWhere("customer", FirestoreOp.EQUAL, customerId)))) { onChange(it) }
+}
+```
+
+Documents come back as maps with their id under `"id"`. `watch` returns a function that stops listening. Transactions run through `runTransaction`, and batches through `batch()`.
+
+## Storage
+
+```kotlin
+@Injectable
+class Files(private val storage: FirebaseStorageService) {
+    suspend fun saveAvatar(uid: String, png: ByteArray) =
+        storage.upload("avatars/$uid.png", png, StorageUploadOptions(contentType = "image/png", public = true))   // publicUrl is set
+    suspend fun invoiceLink(path: String) = storage.getSignedUrl(path, expiresInMinutes = 10)                    // private, expiring
+    suspend fun download(path: String) = storage.download(path)
+}
+```
+
+A public file is readable by anyone with its URL. A signed URL needs a service account key: application default credentials on Google Cloud cannot sign.
+
+## Messaging
+
+```kotlin
+@Injectable
+class Notify(private val messaging: FirebaseMessagingService) {
+    suspend fun shipped(token: String, orderId: String) = messaging.sendToDevice(token, FcmMessage(
+        notification = FcmNotification(title = "Order shipped", body = "It is on its way"),
+        data = mapOf("orderId" to orderId),
+        android = FcmAndroid(priority = FcmPriority.HIGH, channelId = "orders"),
+        apns = FcmApns(sound = "default", badge = 1),
+    ))
+    suspend fun news(tokens: List<String>) = messaging.sendToDevices(tokens, FcmMessage(notification = FcmNotification(title = "New today")))
+}
+```
+
+Each send names one target: `sendToDevice`, `sendToDevices` (a list of tokens, sent as one batch of up to 500 messages), `sendToTopic`, or `sendToCondition`. `sendToDevices` reports per device which messages succeeded, and `sendAll` sends a list of separate messages the same way.
+
+## Realtime Database
+
+```kotlin
+@Injectable
+class Presence(private val rtdb: FirebaseDatabaseService) {
+    suspend fun online(uid: String) = rtdb.set("status/$uid", mapOf("online" to true, "at" to rtdb.serverTimestamp()))
+    suspend fun say(room: String, text: String) = rtdb.push("messages/$room", mapOf("text" to text))   // returns the new key
+    suspend fun visit(page: String) = rtdb.increment("counters/$page", 1)                             // atomic, via a transaction
+    suspend fun latest(room: String) = rtdb.query("messages/$room", RtdbQuery(orderByChild = "at", limitToLast = 50))
+}
+```
+
+Listeners (`onValue`, `onChildAdded`, `onChildChanged`, `onChildRemoved`) return a function that removes them.
+
+The database opens on first use, so an app without a `databaseUrl` starts normally and fails only if it reads or writes the database.
+
+## What this covers, and what it does not
+
+This package wraps the Firebase products a server most often needs: Auth, Firestore, Storage, Cloud Messaging, the Realtime Database and user management. Other Firebase products (Remote Config, App Check, Cloud Functions and the rest) are not wrapped. Use the Admin SDK for them directly: `FirebaseApp` is a provider, so `app.getOptions()` and the SDK's own classes are one injection away.
+
+Differences from the NestJS package:
+
+- `FirebaseUsersService.searchUsers` and `getUsersByRole` look only at the first 1,000 accounts, as before. For larger sets, query Firestore.
+- Statistics are read from Auth alone and cover every account, so they stay cheap.
+- A duplicate email is a 409 on create. The NestJS version never detected one, because its lookup throws on a miss.
+- `find` applies its query options. The NestJS `getMany` ignored them.
+- `cert` takes the key as an object only. Use `serviceAccountPath` for a key file; the NestJS `cert` accepts either a path or an object.
+- The Realtime Database has no server-side increment in the Admin SDK, so `increment` runs a transaction.
+- A list of files does not carry a signed URL for each file, because signing each one costs a call. Call `getSignedUrl` for the ones you need.
+
+
+## Read more
+
+- [Authentication](/docs/security/authentication)
+- [Guards](/docs/concepts/guards)
+- [Roles](/docs/security/authorization)
+- [Mail](/docs/platform/mailer)

@@ -255,8 +255,7 @@ If you only need to carry a request id or the current user to deep code, you oft
 - A request-scoped provider is closed (`AutoCloseable`) when the request ends.
 ''' + more(("Providers and injection", "core/providers"), ("Async local storage", "recipes/async-local-storage"), ("Circular dependency", "fundamentals/circular-dependency")))
 
-page("fundamentals/circular-dependency", "Circular dependency", "Two classes that need each other.", '''
-**Constructor injection builds a class by first building what it needs.** If `A` needs `B` and `B` needs `A`, neither can be built first. This is a **circular dependency**.
+page('fundamentals/circular-dependency', 'Circular dependency', 'Two classes that need each other.', r'''**Constructor injection builds a class by first building what it needs.** If `A` needs `B` and `B` needs `A`, neither can be built first. This is a **circular dependency**.
 
 ```mermaid
 flowchart LR
@@ -324,6 +323,8 @@ class InvoiceService {
 
 Same effect, written as a property of the class that does **not** take the other in its constructor. Use whichever reads better; `ForwardRef` keeps the dependency visible in the constructor.
 
+A plain constructor parameter cannot close a cycle. One object has to exist before the other, and a constructor parameter is final, so the container cannot fill it in later. That is why one side must be a `ForwardRef<T>` or a `by inject()` property.
+
 ### 3. The container (NestJS `ModuleRef`)
 
 Inject `Container` and ask for the provider when you need it: `container.get(OrderService::class)` ([Module reference](/docs/fundamentals/module-reference)). It is the most flexible and the least checked: nothing verifies at build time that the provider exists.
@@ -344,7 +345,12 @@ class BillingModule
 ```
 
 A forward import behaves like a normal import (the other module's exports are visible, and the module is loaded), but it is not counted when the build looks for circular imports, and the generated code reads it lazily so the two descriptors can refer to each other. Only the **module** cycle is allowed: the providers inside must not form a constructor cycle (use `ForwardRef<T>` above for that).
-''' + more(("Providers and injection", "core/providers"), ("Modules", "core/modules")))
+
+
+## Read more
+
+- [Providers and injection](/docs/core/providers)
+- [Modules](/docs/core/modules)''')
 
 page("fundamentals/module-reference", "Module reference", "Look up and create providers by hand.", '''
 Normally a class gets what it needs in its constructor. Sometimes you must get a provider **dynamically**, by type chosen at run time, or **create an object** that is not registered. NestJS calls this `ModuleRef`; in Kest you inject the `Container`:
@@ -477,8 +483,7 @@ ctx.principal = SimplePrincipal("u-1", setOf("admin"))      // after you authent
 ```
 ''' + more(("Guards", "concepts/guards"), ("Custom decorators", "core/decorators")))
 
-page("core/lifecycle", "Lifecycle events", "Run code when the application starts and stops.", '''
-An application has a life: it **starts** (providers are created), **runs**, and **stops** (connections must close, work must finish). A **lifecycle hook** is a method the container calls at a moment you choose. You opt in by implementing an interface:
+page('core/lifecycle', 'Lifecycle events', 'Run code when the application starts and stops.', r'''An application has a life: it **starts** (providers are created), **runs**, and **stops** (connections must close, work must finish). A **lifecycle hook** is a method the container calls at a moment you choose. You opt in by implementing an interface:
 
 | Hook | Called | Typical use |
 |---|---|---|
@@ -519,9 +524,20 @@ Shutdown runs in **reverse creation order**: what was created last (usually the 
 
 ## Graceful shutdown
 
-`Kest.run` registers a JVM shutdown hook: when the process gets **SIGTERM** (what Kubernetes and `docker stop` send), the container closes and the hooks above run with `signal = "SIGTERM"`. The web server stops accepting new connections and lets running requests finish. Do your final work in `BeforeApplicationShutdown` and `OnApplicationShutdown`. Keep it short: the orchestrator kills the process after a grace period (30 s by default in Kubernetes).
+`Kest.run` listens for the stop signals. When the process receives **SIGINT** (Ctrl+C) or **SIGTERM** (`kill`, `docker stop`, Kubernetes), it logs the signal, closes the container, and runs the hooks above with that name as `signal`:
 
-In tests, `module.close()` (or `container.close()`) runs the same hooks.
+```text
+[KestApplication] Received SIGINT
+[KestApplication] Shutting down (SIGINT)
+[ShutdownLogger] Stopping accepting work
+[ShutdownLogger] Application shutdown complete (signal: SIGINT)
+```
+
+The web server stops accepting new connections and lets running requests finish. A process that ends without a signal (its `main` returns, or the program calls `exit`) logs `Shutting down` and passes `null` as the signal.
+
+A **second signal** while the shutdown is in progress stops the process at once. Do your final work in `BeforeApplicationShutdown` and `OnApplicationShutdown`, and keep it short: the orchestrator stops the process after its grace period (30 seconds by default in Kubernetes).
+
+In tests, `module.close()` (or `container.close()`) runs the same hooks, with `signal = null`.
 
 ## Good practice
 
@@ -529,7 +545,13 @@ In tests, `module.close()` (or `container.close()`) runs the same hooks.
 - Start threads and schedulers in `OnApplicationBootstrap`, stop them in `OnModuleDestroy`, so nothing runs against half-started parts.
 - Do not rely on hook order **between** providers; rely on dependencies (a provider is created after what it needs).
 - For slow essential setup before the first request see [Asynchronous providers](/docs/fundamentals/async-providers).
-''' + more(("Logging", "application/logging"), ("Asynchronous providers", "fundamentals/async-providers"), ("Health checks", "platform/health")))
+
+
+## Read more
+
+- [Logging](/docs/application/logging)
+- [Asynchronous providers](/docs/fundamentals/async-providers)
+- [Health checks](/docs/platform/health)''')
 
 page("application/logging", "Logging", "A built-in logger in the NestJS format, with colours, levels and a JSON mode.", '''
 Logging is how an application tells you **what it is doing**. Kest has a logger built in (`Logger`, in `core`), so every package logs the same way and you can redirect all of it in one place.

@@ -1,17 +1,90 @@
 ---
 title: "Serve static"
-description: "Serve a directory of files, such as a front end build."
+description: "Serve a directory of files, and use it with routes, templates and injected services."
 ---
 {/* gen-pages */}
 
+Static files are the stylesheets, images, scripts and built front end that your pages link to. `serveStatic` serves a directory, and the same application can render pages, serve an API and inject services into both.
+
+## Serve a directory
+
 ```kotlin
-app.http(adapter) { serveStatic("/assets", "public", index = "index.html", maxAgeSeconds = 3600) }
+app.http(adapter) {
+    serveStatic("/static", config.get("static.dir", "public"), index = "index.html", maxAgeSeconds = 3600)
+}
 ```
 
-Files under `public/` are served below `/assets` with an `ETag` and `Cache-Control`; a directory request returns its `index.html`. Paths cannot escape the directory. Static files are served before routing, so they do not pass through guards: do not put private files there. For a single-page app put the build output in the directory and serve `index.html` for client-side routes with a catch-all controller.
+- **`prefix`**: where the files appear. With `/static`, `public/site.css` is served at `/static/site.css`.
+- **`directory`**: a folder on disk, relative to the directory the application starts in. Read it from configuration rather than hard-coding it.
+- **`index`**: the file served for a folder (`/static/` gives `index.html`). Pass `null` to switch this off.
+- **`maxAgeSeconds`**: the `Cache-Control: max-age` sent with the file. Every file also gets an `ETag`, so a browser that already has it gets `304 Not Modified`.
 
+A path cannot leave the directory, and a file that does not exist is an ordinary `404`.
+
+## Static files and routes
+
+Static files are answered **before routing**. A request that matches a file never reaches a controller and does not pass through guards. Two consequences follow:
+
+- Do not put private files in the directory. Everything under it is public.
+- Choose a prefix that your routes do not use. `/static` for files and `/shop` or `/api` for controllers keeps them apart.
+
+## Templates and injected data
+
+A server-rendered page puts the pieces together. The controller gets the services it needs through its constructor, loads the data, and returns a model. The template renders the model and links to the static files.
+
+```kotlin
+data class Product(val slug: String, val name: String, val price: Double)
+
+@Injectable
+class CatalogService {
+    private val products = listOf(Product("kettle", "Kettle", 24.0), Product("mug", "Mug", 6.5))
+    fun all(): List<Product> = products
+    fun find(slug: String): Product? = products.firstOrNull { it.slug == slug }
+}
+
+@Controller("shop")                                                       // pages, not an API
+class ShopPages(private val catalog: CatalogService, private val config: ConfigService) {
+    @Get("/") @Render("shop")                                             // templates/shop.mustache, with this map as its model
+    fun index(): Map<String, Any?> = mapOf(
+        "title" to "Shop",
+        "items" to catalog.all(),
+        "currency" to config.get("shop.currency", "GBP"),
+    )
+
+    @Get("/{slug}")
+    fun product(@Param slug: String): View {
+        val product = catalog.find(slug)
+            ?: return View("not-found", mapOf("title" to "Not found", "slug" to slug), status = 404)
+        return View("product", mapOf("title" to product.name, "product" to product, "currency" to config.get("shop.currency", "GBP")))
+    }
+}
+```
+
+```html
+<!-- templates/shop.mustache -->
+<h1>{{title}}</h1>
+<ul class="products">
+{{#items}}<li><a href="/shop/{{slug}}">{{name}}</a> {{currency}} {{price}}</li>{{/items}}
+</ul>
+{{^items}}<p>Nothing for sale yet.</p>{{/items}}
+```
+
+```html
+<!-- templates/layout.mustache: wraps every page (ViewsModule.forRoot { layout = "layout" }) -->
+<!doctype html>
+<html>
+<head><title>{{title}} · {{site}}</title><link rel="stylesheet" href="/static/site.css"></head>
+<body><main>{{{body}}}</main></body>
+</html>
+```
+
+`GET /shop/` renders the list, `GET /shop/mug` renders one product, and `GET /shop/nope` renders the not-found template with status `404`. `CatalogService` is injected like any other provider: the build checks that a module provides it and that the controller can see it.
+
+Both classes must be listed in a module (`providers` and `controllers`) before they are served. The [Views](/docs/http/views) page covers the template engines, layouts and globals; the `kest-example-server` project runs this page alongside an HTTPS server and an admin port.
 
 ## Read more
 
+- [Views (MVC)](/docs/http/views)
 - [File upload and streaming](/docs/http/files-streaming)
+- [HTTPS & multiple servers](/docs/faq/https-and-multiple-servers)
 - [Compression](/docs/http/compression)

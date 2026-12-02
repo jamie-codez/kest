@@ -111,7 +111,7 @@ class NettyHttpAdapter @JvmOverloads constructor(
             .childOption(ChannelOption.ALLOCATOR, PooledByteBufAllocator.DEFAULT)
             .childHandler(object : ChannelInitializer<SocketChannel>() {
                 private fun http1(p: io.netty.channel.ChannelPipeline, codec: Boolean = true) {
-                    if (codec) p.addLast(HttpServerCodec())
+                    if (codec) { p.addLast(HttpServerCodec()); p.addLast(Http10KeepAlive()) }
                     p.addLast(HttpObjectAggregator(maxBodyBytes))
                     if (idleTimeoutSeconds > 0) p.addLast(IdleStateHandler(0, 0, idleTimeoutSeconds))
                     p.addLast(FlushConsolidationHandler(256, true))
@@ -447,3 +447,21 @@ fun http2TlsContext(certChain: java.io.File, privateKey: java.io.File): SslConte
         io.netty.handler.ssl.ApplicationProtocolConfig.SelectorFailureBehavior.NO_ADVERTISE, io.netty.handler.ssl.ApplicationProtocolConfig.SelectedListenerFailureBehavior.ACCEPT,
         io.netty.handler.ssl.ApplicationProtocolNames.HTTP_2, io.netty.handler.ssl.ApplicationProtocolNames.HTTP_1_1))
     .build()
+/**
+ * An HTTP/1.0 client keeps its connection open only if the response says `Connection: keep-alive` (RFC 7230, appendix A.1.2).
+ * Our responses are always HTTP/1.1, so this handler adds that header when the request being answered asked for it. Without it,
+ * `ab -k` and other 1.0 clients wait for a close that never comes.
+ */
+internal class Http10KeepAlive : io.netty.channel.ChannelDuplexHandler() {
+    private var wantsKeepAlive = false
+    override fun channelRead(ctx: ChannelHandlerContext, msg: Any) {
+        if (msg is io.netty.handler.codec.http.HttpRequest) wantsKeepAlive = msg.protocolVersion() == HttpVersion.HTTP_1_0 && HttpUtil.isKeepAlive(msg)
+        ctx.fireChannelRead(msg)
+    }
+    override fun write(ctx: ChannelHandlerContext, msg: Any, promise: io.netty.channel.ChannelPromise) {
+        if (msg is io.netty.handler.codec.http.HttpResponse && wantsKeepAlive && HttpUtil.isKeepAlive(msg)) {
+            msg.headers().set(HttpHeaderNames.CONNECTION, HttpHeaderValues.KEEP_ALIVE)
+        }
+        ctx.write(msg, promise)
+    }
+}

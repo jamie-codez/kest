@@ -74,7 +74,7 @@ ${if (orm != null && orm != "mongo") """
             listOf("generate", "run", "revert").forEach { action ->
                 tasks.register<JavaExec>("migration${'$'}{action.replaceFirstChar { it.uppercase() }}") {
                     group = "kest"; classpath = sourceSets["main"].runtimeClasspath; mainClass.set("$pkg.MigrationsKt")
-                    args = listOf(action, (findProperty("name") as String?) ?: "migration")
+                    args = listOf(action, providers.gradleProperty("name").orNull ?: "migration")   // -Pname=..., not the project name
                 }
             }
 """ else ""}""".trimIndent() + "\n"
