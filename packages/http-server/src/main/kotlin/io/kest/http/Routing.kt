@@ -179,12 +179,15 @@ class HttpContext(
         return piped(decoded, kind, name, type)
     }
 
-    /** `@Body("email") email: String`: one property of the JSON body (the codec reads the body as a map, so use Jackson). */
+    /**
+     * `@Body("email") email: String` takes one part of the JSON body: a property, a nested path such as `user.address` or `items.0.name`,
+     * or a whole object (`@Body("address") address: Address`). See [BodySelection]. The codec reads the body as a map, so use Jackson.
+     */
     @Suppress("UNCHECKED_CAST")
     inline fun <reified T> bodyField(field: String): T {
         val map = try { codec.decode(request.body, typeOf<Map<String, Any?>>()) as? Map<String, Any?> } catch (e: Exception) { throw BadRequestException("Malformed request body") }
             ?: throw BadRequestException("Missing request body")
-        val v = map[field]
+        val v = BodySelection.select(map, field)
         if (v == null) { if (typeOf<T>().isMarkedNullable) return null as T; throw BadRequestException("Missing body field '$field'") }
         val converted = if (v is T) v else codec.decode(codec.encode(v, null), typeOf<T>())
         return piped(converted, ParamKind.BODY, field, typeOf<T>()) as T

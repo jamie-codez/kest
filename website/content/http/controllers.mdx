@@ -47,6 +47,23 @@ data class SearchDto(@NotBlank val q: String?, @Min(1) val page: Int = 1, val ta
 
 Several `@Body("field")` parameters are allowed together; a missing non-nullable field is a 400. Only **one** whole `@Body` is allowed.
 
+### A nested part, or one item of a list
+
+The name is a path. Each dot goes one level deeper, and a number picks an item of a list:
+
+```kotlin
+@Post("/shipping")
+fun ship(
+    @Body("user.address") address: Address,     // { "user": { "address": { ... } } }
+    @Body("items.0.sku") firstSku: String,      // { "items": [ { "sku": "A1" }, ... ] }
+    @Body("discount.code") code: String?,       // optional: null when absent
+) = ...
+```
+
+A key that literally contains a dot (`{"a.b": 1}`) is matched first, so existing bodies keep working. A missing part is named in the 400: `Missing body field 'user.address'`.
+
+The API reference documents the selection as it is read. `user.address` appears as an object with a `user` property, whose `address` is an `Address`, not as an `Address` on its own.
+
 ## The raw request and response
 
 Most handlers just return a value. When you need the objects themselves, as NestJS's `@Req()` and `@Res()` do:
