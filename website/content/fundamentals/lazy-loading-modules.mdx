@@ -1,10 +1,10 @@
 ---
 title: "Lazy-loading modules"
-description: "Load a module after start-up, when it is first needed."
+description: "Load a module after start-up, when it is first needed, and what loading does in order."
 ---
 {/* gen-pages */}
 
-By default every module is loaded when the application starts. A rarely used part (an admin report, an import tool) can instead be loaded **on demand**, which keeps start-up fast and memory small.
+By default every module is loaded when the application starts. A rarely used part, such as an admin report or an import tool, can instead be loaded **on demand**. That keeps start-up fast and memory small.
 
 ```kotlin
 @Injectable
@@ -12,13 +12,11 @@ class ReportController(private val loader: LazyModuleLoader, private val contain
 
     @Get("/reports/{id}")
     fun report(@Param id: String): String {
-        loader.load(ReportsModule::class)                        // registers the module and its imports, runs their lifecycle hooks
+        loader.load(ReportsModule::class)                       // registers the module and its imports, then runs their start-up hooks
         return container.get(ReportService::class).build(id)
     }
 }
 ```
-
-`LazyModuleLoader.load(ReportsModule::class)` (or `container.load(...)`) registers the module **and its imports** after start-up and runs their lifecycle hooks (`onModuleInit`...). Loading twice does nothing, so it is safe to call on every request.
 
 ```mermaid
 sequenceDiagram
@@ -31,22 +29,57 @@ sequenceDiagram
   Note over R,C: later requests: load() does nothing
 ```
 
+## What `load` does, in order
+
+1. It collects the module and its imports (including forward imports) that are not loaded yet.
+2. It fails with `DuplicateProviderException` when one of their providers has a key that is already registered.
+3. It registers their providers and controllers.
+4. It creates the new **singleton** providers now. A **request-scoped** provider cannot be created before a request exists, so it is created on first use.
+5. For each provider it creates, it calls `onInit`, then `onModuleInit`. After all of them, it calls `onApplicationBootstrap`.
+
+It returns the modules it loaded, or an empty list when they were all loaded already.
+
+## Loading the same thing twice
+
+| What you load | Second load |
+|---|---|
+| a module class (`ReportsModule::class`) | does nothing and returns an empty list. Safe to call on every request |
+| a dynamic module (`SearchModule.forRoot { ... }`) | **throws** `DuplicateProviderException`, because its providers are registered again. Load it once, for example behind a flag, or in a `lazy` holder |
+
+Loading is synchronised. When several requests call `load` at the same moment, one loads the module and the others wait, then find it loaded.
+
+## Dynamic modules
+
+A dynamic module with settings is loaded the same way:
+
+```kotlin
+container.load(SearchModule.forRoot { index = "orders"; url = "http://search:9200" })
+```
+
 ## What works, and what does not
 
 | Works | Does **not** happen automatically |
 |---|---|
-| the module's **providers** become available and are created | **HTTP routes** of its controllers: routes are read when the server starts |
-| lifecycle hooks run | handlers found at start-up: `@OnEvent`, `@Cron`, `@MessagePattern`, `@Processor` |
+| the module's **providers** become available, and its singletons are created | **HTTP routes** of its controllers: routes are read when the server starts |
+| `onInit`, `onModuleInit` and `onApplicationBootstrap` run for what was created | handlers found at start-up: `@OnEvent`, `@Cron`, `@MessagePattern`, `@Processor` |
 
-So a lazily loaded module is for **services and logic** you call from code that exists already (as above), not for adding endpoints. A module that must serve routes or listen for events belongs in the normal `imports`.
+So a lazily loaded module is for **services and logic** you call from code that exists already, as above. A module that must serve routes or listen for events belongs in the normal `imports`.
 
 ## Practical advice
 
-- Measure first. JVM start-up is rarely dominated by module loading; lazy loading mostly helps rarely used, heavy modules (big libraries, large caches).
-- Do not use it to hide missing imports: the build-time checks do not cover lazily loaded modules, so a wrong wiring shows up when the module is first loaded.
+- Measure first. JVM start-up is rarely dominated by module loading. Lazy loading mostly helps rarely used, heavy modules, such as large libraries or big caches.
+- Do not use it to hide missing imports. The build-time checks do not see lazily loaded modules, so a wrong wiring shows up the first time the module is loaded.
+- Load in one place. A module loaded from several call sites is easier to reason about when all the calls go through one service.
+
+## Read more
+
+- [Dynamic modules](/docs/fundamentals/dynamic-modules)
+- [Module reference](/docs/fundamentals/module-reference)
+- [Injection scopes](/docs/fundamentals/injection-scopes)
 
 
 ## Read more
 
 - [Dynamic modules](/docs/fundamentals/dynamic-modules)
 - [Module reference](/docs/fundamentals/module-reference)
+- [Injection scopes](/docs/fundamentals/injection-scopes)
