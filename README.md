@@ -91,7 +91,7 @@ Promote changes with merges: `main` → `dev` → `prod`. The version comes from
 
 Where the artifacts are:
 
-- **GitHub Packages** (Maven): every package and the BOM. GitHub needs a token with `read:packages` even to read them.
+- **GitHub Packages** (Maven): every package and the BOM. GitHub Packages still returns an error to anonymous requests, so it needs a token with `read:packages`. The token steps are commented out in the installation docs. **JitPack** (`https://jitpack.io/#jamie-codez/kest`) needs no token.
 - **JitPack**: `https://jitpack.io/#jamie-codez/kest` builds a tag when someone asks for it, using `jitpack.yml`. It only works while the repository is public.
 - **Maven Central**: not yet. It needs artifact signing, the Central Portal publishing flow and real javadocs (Dokka).
 - **The `kest` CLI**: zip and tar on every GitHub release, plus `install.sh`.

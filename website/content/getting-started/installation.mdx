@@ -64,6 +64,9 @@ Kest publishes to two places. Choose one.
 
 ### Option A: GitHub Packages (the default in generated projects)
 
+GitHub Packages returns an error to anonymous requests, so this option needs a token, even though the repository is public. The token steps are commented out below. Use [Option B](#option-b-jitpack-no-token) unless the generated project needs GitHub Packages.
+
+{/*
 GitHub Packages needs a token to download packages, even for public ones. The generated build reads the token from `~/.gradle/gradle.properties`, so it never sits in the project:
 
 1. Create a GitHub personal access token (classic) with the `read:packages` scope.
@@ -75,7 +78,7 @@ gpr.token=ghp_yourtoken
 ```
 
 Or set the `GITHUB_ACTOR` and `GITHUB_TOKEN` environment variables for one shell session.
-
+*/}
 ### Option B: JitPack (no token)
 
 [JitPack](https://jitpack.io/#jamie-codez/kest) builds Kest from its release tag on first request. The release `v0.4.0` is already built. In `build.gradle.kts`, add the JitPack repository and use JitPack's coordinates, which are the group `com.github.jamie-codez.kest`, the module name, and the tag:

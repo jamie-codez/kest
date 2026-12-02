@@ -28,8 +28,13 @@ curl -fsSL https://raw.githubusercontent.com/jamie-codez/kest/main/install.sh | 
 
 The script checks that Java 21+, `curl` and `unzip` exist and tells you what is missing. Read it first if you like: it is [`install.sh`](https://github.com/jamie-codez/kest/blob/main/install.sh) in the repository.
 
+{/*
 <Callout type="note" title="Private repository">
 While the repository is private, the script cannot download anonymously. Use `GITHUB_TOKEN=<a token with repo read access> bash install.sh` (it sends the token), or download the zip by hand as below.
+</Callout>
+*/}
+<Callout type="note" title="Public repository">
+The repository is public, so the install script downloads without a token. Pin a release with `KEST_VERSION=0.4.0 bash install.sh`.
 </Callout>
 
 ## Option 2: download by hand

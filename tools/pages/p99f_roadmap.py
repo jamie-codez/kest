@@ -89,7 +89,11 @@ Kest aims to be a framework you can build a production backend on, with the voca
 
 1. **Maven builds.** Build Kotlin and Java projects without Gradle (Scala, Groovy and Clojure already need no processor).
 2. **Load testing.** Run the framework under load, publish honest numbers, and fix what they show.
+3. **Publishing under `dev.rokenite.kest.framework`** with the code packages renamed to match. The repository is public. Packages are on JitPack (no token) and GitHub Packages (a token is needed to read them). Maven Central needs a verified group id and signed artifacts.
+
+{/*
 3. **Public repository**, then **publishing under `dev.rokenite.kest.framework`** with the code packages renamed to match. Today packages are on GitHub Packages, which needs a token to read; Maven Central needs a verified group id and signed artifacts.
+*/}
 
 Done recently: **Scala, Groovy and Clojure** applications (wired at start-up; the ORM and other processor-generated parts stay Kotlin and Java for now). See [JVM languages](/docs/getting-started/jvm-languages).
 

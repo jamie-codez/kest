@@ -25,8 +25,13 @@ curl -fsSL https://raw.githubusercontent.com/jamie-codez/kest/main/install.sh | 
 
 The script checks that Java 21+, `curl` and `unzip` exist and tells you what is missing. Read it first if you like: it is [`install.sh`](https://github.com/jamie-codez/kest/blob/main/install.sh) in the repository.
 
+{/*
 <Callout type="note" title="Private repository">
 While the repository is private, the script cannot download anonymously. Use `GITHUB_TOKEN=<a token with repo read access> bash install.sh` (it sends the token), or download the zip by hand as below.
+</Callout>
+*/}
+<Callout type="note" title="Public repository">
+The repository is public, so the install script downloads without a token. Pin a release with `KEST_VERSION=0.4.0 bash install.sh`.
 </Callout>
 
 ## Option 2: download by hand
@@ -81,11 +86,11 @@ You need **JDK 21** and **Gradle** (`brew install gradle`, or use a project's `.
 
 ## Where the Kest packages come from
 
-Kest packages are published to **GitHub Packages** (Maven). GitHub requires a token even to read them: create a *personal access token (classic)* with the `read:packages` scope, and put it in `~/.gradle/gradle.properties` (not in your project). Prereleases come from the `dev` branch (`0.4.0-dev.1`); stable versions come from `prod`. JitPack also builds tags, once the repository is public:
+Kest packages are published to **GitHub Packages** (Maven) and **JitPack**. **JitPack needs no token**, and the setup is on the [installation page](/docs/getting-started/installation). **GitHub Packages still returns an error to anonymous requests**, so it needs a token, which is commented out below. Prereleases come from the `dev` branch (`0.4.0-dev.1`); stable versions come from `prod`. JitPack also builds tags, once the repository is public:
 
 ```properties
-gpr.user=your-github-username
-gpr.token=ghp_yourtoken
+# gpr.user=your-github-username     (commented out: needed only for GitHub Packages)
+# gpr.token=ghp_yourtoken
 ```
 
 Or, to try Kest without a token, publish it to your own machine from a checkout: `./gradlew publishToMavenLocal` in the Kest repository, then use `mavenLocal()` below.
@@ -120,10 +125,11 @@ repositories {
     mavenLocal()                                       // only if you published Kest locally
     maven {
         url = uri("https://maven.pkg.github.com/jamie-codez/kest")
-        credentials {
-            username = providers.gradleProperty("gpr.user").orNull ?: System.getenv("GITHUB_ACTOR")
-            password = providers.gradleProperty("gpr.token").orNull ?: System.getenv("GITHUB_TOKEN")
-        }
+        // credentials are needed for GitHub Packages, which returns 401 to anonymous requests (commented out):
+        // credentials {
+        //     username = providers.gradleProperty("gpr.user").orNull ?: System.getenv("GITHUB_ACTOR")
+        //     password = providers.gradleProperty("gpr.token").orNull ?: System.getenv("GITHUB_TOKEN")
+        // }
     }
 }
 
