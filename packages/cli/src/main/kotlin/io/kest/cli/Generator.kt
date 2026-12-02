@@ -89,6 +89,47 @@ class Generator(private val root: File) {
         return app?.let { Regex("^package\\s+([\\w.]+)", RegexOption.MULTILINE).find(it.readText())?.groupValues?.get(1) } ?: "app"
     }
 
+    /**
+     * A library's build file. It takes the Kest version and the repositories from the application's build file, so the library resolves
+     * exactly what the application resolves (a `mavenLocal()` or a private repository included).
+     */
+    private fun libraryBuild(appBuild: String): String {
+        val version = Regex("io\\.kest\\.framework:bom:([^\"\\s)]+)").find(appBuild)?.groupValues?.get(1)
+            ?: (Main::class.java.`package`.implementationVersion ?: "0.1.0-SNAPSHOT")
+        val repositories = repositoriesBlock(appBuild) ?: "repositories {\n    mavenCentral()\n}"
+        return listOf(
+            "plugins {",
+            "    kotlin(\"jvm\")",
+            "    id(\"com.google.devtools.ksp\")",
+            "}",
+            "",
+            repositories,
+            "",
+            "kotlin { jvmToolchain(21) }",
+            "",
+            "dependencies {",
+            "    implementation(platform(\"io.kest.framework:bom:$version\"))",
+            "    implementation(\"io.kest.framework:core\")",
+            "    ksp(platform(\"io.kest.framework:bom:$version\"))   // the BOM must be applied to ksp as well",
+            "    ksp(\"io.kest.framework:processor\")",
+            "}",
+            "",
+        ).joinToString("\n")
+    }
+
+    /** The first top-level `repositories { … }` block of a build file, with its braces, or null. */
+    private fun repositoriesBlock(build: String): String? {
+        val start = Regex("^repositories\\s*\\{", RegexOption.MULTILINE).find(build) ?: return null
+        var depth = 0
+        for (i in start.range.last until build.length) {
+            when (build[i]) {
+                '{' -> depth++
+                '}' -> { depth--; if (depth == 0) return build.substring(start.range.first, i + 1) }
+            }
+        }
+        return null
+    }
+
     fun generate(schematicName: String, rawName: String, path: String?, update: Boolean = true): List<String> {
         val s = Schematics.find(schematicName) ?: fail("no schematic '$schematicName'. Available: ${Schematics.all.joinToString { it.name }}")
         val n = Names(rawName)
@@ -97,7 +138,11 @@ class Generator(private val root: File) {
         if (s.name == "library") {
             val dir = File(root, "libs/${n.kebab}")
             if (dir.exists()) fail("libs/${n.kebab} already exists")
-            s.files(n, "").forEach { (f, src) -> File(dir, f).also { it.parentFile.mkdirs() }.writeText(src); log += "CREATE libs/${n.kebab}/$f" }
+            val appBuild = File(root, "build.gradle.kts").takeIf { it.isFile }?.readText().orEmpty()
+            s.files(n, "").forEach { (f, src) ->
+                val text = if (f == "build.gradle.kts") libraryBuild(appBuild) else src
+                File(dir, f).also { it.parentFile.mkdirs() }.writeText(text); log += "CREATE libs/${n.kebab}/$f"
+            }
             val settings = File(root, "settings.gradle.kts")
             if (settings.isFile) { settings.appendText("\ninclude(\":libs:${n.kebab}\")\n"); log += "UPDATE settings.gradle.kts" }
             // the application uses it
