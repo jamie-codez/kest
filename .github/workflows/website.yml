@@ -1,0 +1,46 @@
+name: website
+
+# Builds the documentation site with OpenNext and deploys it to Cloudflare Workers at https://kest.rokenite.com.
+# Every change to website/ is built, so a broken site fails here first. Only prod deploys: dev and main build but do not publish.
+# Secrets and variables: CLOUDFLARE_API_TOKEN (secret) and CLOUDFLARE_ACCOUNT_ID (variable).
+on:
+  push:
+    branches: [prod, main, dev]
+    paths:
+      - "website/**"
+      - ".github/workflows/website.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: website-deploy
+  cancel-in-progress: false
+
+jobs:
+  website:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: website
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24
+      - uses: pnpm/action-setup@v6
+        with:
+          package_json_file: website/package.json
+      - run: pnpm install --frozen-lockfile
+      # The OpenNext build does not run the prebuild hook, so the search index is rebuilt here.
+      - run: node scripts/search-index.mjs
+      - name: Build for Cloudflare Workers
+        run: pnpm cf:build
+      - name: Deploy to kest.rokenite.com
+        if: github.ref == 'refs/heads/prod' || github.event_name == 'workflow_dispatch'
+        run: pnpm exec wrangler deploy
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
