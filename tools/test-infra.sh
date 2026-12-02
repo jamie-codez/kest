@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Starts (or removes) throwaway servers for the integration tests, in Docker, on high ports:
 #   PostgreSQL 55432   MySQL 53306   MongoDB 57017 (replica set)
-#   Redis 56379        NATS 54222    RabbitMQ 55672   MQTT (Mosquitto) 51883   Kafka 59092   MinIO (S3) 59000   Mailpit SMTP 51025 / API 58025
+#   Redis 56379        NATS 54222    RabbitMQ 55672   MQTT (Mosquitto) 51883   Kafka 59092   RustFS (S3) 59000   Mailpit SMTP 51025 / API 58025
 #   Loki 53100   Prometheus 59090 (OTLP write receiver on)   Tempo 53200 (OTLP gRPC 54317, HTTP 54318)   Grafana 53000 (anonymous admin)
 #   tools/test-infra.sh up [db|brokers|obs|all]     start (default: all) and wait until ready
 #   tools/test-infra.sh down                    remove everything
@@ -15,7 +15,7 @@ up_db() {
 up_brokers() {
   docker run -d --name kest-test-redis -p 56379:6379 redis:7-alpine >/dev/null
   docker run -d --name kest-test-memcached -p 51211:11211 memcached:1.6-alpine >/dev/null
-  docker run -d --name kest-test-minio -p 59000:9000 -e MINIO_ROOT_USER=kestkest -e MINIO_ROOT_PASSWORD=kestkest123 quay.io/minio/minio server /data >/dev/null   # S3-compatible storage
+  docker run -d --name kest-test-rustfs -p 59000:9000 -e RUSTFS_ACCESS_KEY=kestkest -e RUSTFS_SECRET_KEY=kestkest123 rustfs/rustfs:1.0.7 >/dev/null   # S3-compatible storage
   docker run -d --name kest-test-mail -p 51025:1025 -p 58025:8025 axllent/mailpit >/dev/null
   docker run -d --name kest-test-nats -p 54222:4222 nats:2.10-alpine >/dev/null
   docker run -d --name kest-test-rabbit -p 55672:5672 rabbitmq:3.13-alpine >/dev/null

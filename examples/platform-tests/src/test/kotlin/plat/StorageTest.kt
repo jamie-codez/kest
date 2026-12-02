@@ -36,8 +36,8 @@ class StorageTest {
         val mem = StorageService(InMemoryStorage()); mem.put("a/b", "x".toByteArray(), "text/plain"); assertEquals("x", String(mem.get("a/b")!!.readBytes())); assertEquals(1, mem.list("a/").size); assertNull(mem.signedUrl("a/b"))
     }
 
-    @Test fun `S3-compatible storage against a real MinIO server`() {
-        assumeTrue(runCatching { Socket().use { it.connect(InetSocketAddress("localhost", 59000), 400) }; true }.getOrDefault(false), "MinIO is not running (tools/test-infra.sh up storage)")
+    @Test fun `S3-compatible storage against a real RustFS server`() {
+        assumeTrue(runCatching { Socket().use { it.connect(InetSocketAddress("localhost", 59000), 400) }; true }.getOrDefault(false), "RustFS is not running (tools/test-infra.sh up storage)")
         val s3 = S3Storage("http://localhost:59000", "us-east-1", "kest-test", "kestkest", "kestkest123", pathStyle = true)
         s3.createBucket(); val st = StorageService(s3)
         val key = "t/${System.nanoTime()}/a b+c.txt"                        // spaces and plus signs in a key are encoded correctly
