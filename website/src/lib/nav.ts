@@ -6,6 +6,7 @@ export const NAV: NavSection[] = [
   { title: "Introduction", items: [
     { title: "Introduction", slug: "introduction", status: "done" },
     { title: "First steps", slug: "getting-started", status: "done" },
+    { title: "Install the framework", slug: "getting-started/installation", status: "done" },
     { title: "Start with Gradle", slug: "getting-started/gradle", status: "done" },
     { title: "JVM languages", slug: "getting-started/jvm-languages", status: "done" },
     { title: "Scala, Groovy, Clojure", slug: "guides/other-jvm-languages", status: "done" },
@@ -42,6 +43,7 @@ export const NAV: NavSection[] = [
     { title: "Task scheduling", slug: "application/task-scheduling", status: "done" },
     { title: "Queues", slug: "messaging/queues", status: "done" },
     { title: "HTTP client", slug: "http/client", status: "done" },
+    { title: "Multiple HTTP clients", slug: "http/multiple-clients", status: "done" },
     { title: "Internationalization", slug: "platform/i18n", status: "done" },
     { title: "Mail", slug: "platform/mailer", status: "done" },
     { title: "File storage", slug: "application/file-storage", status: "done" },
@@ -63,6 +65,7 @@ export const NAV: NavSection[] = [
   ] },
   { title: "Security", items: [
     { title: "Authentication", slug: "security/authentication", status: "done" },
+    { title: "JWT and JWKS", slug: "security/jwt", status: "done" },
     { title: "Social login", slug: "security/social-login", status: "done" },
     { title: "Authorization", slug: "security/authorization", status: "done" },
     { title: "Encryption and hashing", slug: "security/hashing", status: "done" },
@@ -99,6 +102,7 @@ export const NAV: NavSection[] = [
   ] },
   { title: "Reliability", items: [
     { title: "Resilience", slug: "reliability/resilience", status: "done" },
+    { title: "Retry", slug: "reliability/retry", status: "done" },
     { title: "Idempotency keys", slug: "reliability/idempotency-keys", status: "done" },
     { title: "Transactional outbox", slug: "reliability/transactional-outbox", status: "done" },
     { title: "Supervision", slug: "reliability/supervision", status: "done" },

@@ -22,7 +22,7 @@ java { toolchain { languageVersion.set(JavaLanguageVersion.of(21)) } }
 kotlin { jvmToolchain(21) }
 
 dependencies {
-    implementation(platform("io.kest.framework:bom:0.1.0-SNAPSHOT"))
+    implementation(platform("io.kest.framework:bom:0.4.0"))
     implementation("io.kest.framework:core")
     implementation("io.kest.framework:http-server")
     implementation("io.kest.framework:http-server-netty")
@@ -30,7 +30,7 @@ dependencies {
     implementation("io.kest.framework:validation")
     implementation("io.kest.framework:orm")
     implementation("io.kest.framework:orm-postgres")
-    ksp(platform("io.kest.framework:bom:0.1.0-SNAPSHOT"))        // the BOM must be applied to ksp too
+    ksp(platform("io.kest.framework:bom:0.4.0"))        // the BOM must be applied to ksp too
     ksp("io.kest.framework:processor")
 }
 application { mainClass.set("shop.Application") }

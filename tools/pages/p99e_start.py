@@ -130,13 +130,13 @@ repositories {
 kotlin { jvmToolchain(21) }
 
 dependencies {
-    implementation(platform("io.kest.framework:bom:0.1.0"))     // one version for every Kest package: use the latest release
+    implementation(platform("io.kest.framework:bom:0.4.0"))     // one version for every Kest package: use the latest release
     implementation("io.kest.framework:core")
     implementation("io.kest.framework:http-server")
     implementation("io.kest.framework:http-server-netty")        // the web server engine
     implementation("io.kest.framework:json-jackson")             // JSON
     implementation("io.kest.framework:validation")
-    ksp(platform("io.kest.framework:bom:0.1.0"))        // the BOM must be applied to ksp too
+    ksp(platform("io.kest.framework:bom:0.4.0"))        // the BOM must be applied to ksp too
     ksp("io.kest.framework:processor")                           // once; it serves every package
     testImplementation(kotlin("test"))
     testImplementation("io.kest.framework:testing")
@@ -193,12 +193,12 @@ java { toolchain { languageVersion.set(JavaLanguageVersion.of(21)) } }
 kotlin { jvmToolchain(21) }
 
 dependencies {
-    implementation(platform("io.kest.framework:bom:0.1.0"))
+    implementation(platform("io.kest.framework:bom:0.4.0"))
     implementation("io.kest.framework:core")
     implementation("io.kest.framework:http-server")
     implementation("io.kest.framework:http-server-netty")
     implementation("io.kest.framework:json-jackson")
-    ksp(platform("io.kest.framework:bom:0.1.0"))        // the BOM must be applied to ksp too
+    ksp(platform("io.kest.framework:bom:0.4.0"))        // the BOM must be applied to ksp too
     ksp("io.kest.framework:processor")
 }
 application { mainClass.set("demo.Application") }
