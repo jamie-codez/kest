@@ -99,6 +99,8 @@ class HttpClientModule {
             return DynamicModule(HttpClientModule::class, listOf(ProviderDef(type = HttpClientService::class, factory = { r -> HttpClientService(o) { r.getOrNull(Codec::class) } })))
         }
         @JvmStatic fun register(configure: java.util.function.Consumer<HttpClientOptions>): DynamicModule = register { configure.accept(this) }
+        /** The name the other Kest modules use for [register]: `HttpClientModule.forRoot { baseUrl = "..." }`. */
+        @JvmStatic fun forRoot(configure: HttpClientOptions.() -> Unit): DynamicModule = register(configure)
     }
 }
 
@@ -156,5 +158,15 @@ class HttpClientsModule {
             })))
 
         @JvmStatic fun register(configure: java.util.function.Consumer<HttpClientsOptions>): DynamicModule = register { configure.accept(this) }
+
+        /** The name the other Kest modules use for [register]: `HttpClientsModule.forRoot { client("google") { ... } }`. */
+        @JvmStatic fun forRoot(configure: HttpClientsOptions.() -> Unit): DynamicModule = register(configure)
+        /** The name the other Kest modules use for [registerAsync]. */
+        @JvmStatic fun forRootAsync(configure: (io.kest.core.Resolver) -> HttpClientsOptions): DynamicModule = registerAsync(configure)
+        /** The typed form: `HttpClientsModule.forRootAsync<ConfigService> { config -> client("google") { ... } }`. */
+        @kotlin.jvm.JvmName("typedForRootAsync")
+        inline fun <reified A : Any> forRootAsync(crossinline configure: HttpClientsOptions.(A) -> Unit): DynamicModule =
+            registerAsync { r -> HttpClientsOptions().apply { configure(r.get(A::class)) } }
+        @JvmStatic fun forRoot(configure: java.util.function.Consumer<HttpClientsOptions>): DynamicModule = register(configure)
     }
 }
