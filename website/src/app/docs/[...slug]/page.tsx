@@ -18,8 +18,21 @@ export function generateStaticParams() {
 
 export async function generateMetadata({ params }: { params: Promise<{ slug: string[] }> }): Promise<Metadata> {
   const { slug } = await params;
-  const doc = readDoc(slug.join("/"));
-  return doc ? { title: doc.title, description: doc.description } : {};
+  const key = slug.join("/");
+  const doc = readDoc(key);
+  if (!doc) return {};
+  const item = FLAT.find((p) => p.slug === key);
+  const path = `/docs/${key}`;
+  // A page still on the to-do list is a status page: it stays out of search results.
+  const stub = item?.status === "todo" || item?.status === "na";
+  return {
+    title: doc.title,
+    description: doc.description,
+    alternates: { canonical: path },
+    robots: stub ? { index: false, follow: true } : { index: true, follow: true },
+    openGraph: { type: "article", title: doc.title, description: doc.description, url: path, siteName: "Kest" },
+    twitter: { card: "summary", title: doc.title, description: doc.description },
+  };
 }
 
 export default async function DocPage({ params }: { params: Promise<{ slug: string[] }> }) {

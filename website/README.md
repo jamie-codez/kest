@@ -77,3 +77,10 @@ Link to other pages with absolute paths such as `/docs/data/orm`, and to a headi
 ## Next.js notes
 
 This is Next.js 16, which has changes from earlier versions. Read the relevant guide in `node_modules/next/dist/docs/` before you change routing or configuration. `AGENTS.md` has the detail.
+
+## Search engines
+
+- `src/lib/site.ts` holds the site's name, address and description. `layout.tsx` turns them into the default title, Open Graph and Twitter tags, robots settings, and JSON-LD structured data (a `WebSite` and a `SoftwareApplication`).
+- Each docs page gets its title and description from its frontmatter, plus a canonical URL. Pages still marked `todo` or `na` in `tools/nav_table.py` are `noindex` and left out of the sitemap.
+- `src/app/sitemap.ts` writes `/sitemap.xml` and `src/app/robots.ts` writes `/robots.txt` at build time.
+- To verify the site with Google Search Console, set `NEXT_PUBLIC_GOOGLE_SITE_VERIFICATION` to the token it gives you when the build runs. Then submit `https://kest.rokenite.com/sitemap.xml`.

@@ -1,0 +1,22 @@
+// The site's identity for search engines and social previews. Keep the URL in sync with the domain in wrangler.jsonc.
+export const SITE = {
+  name: "Kest",
+  url: "https://kest.rokenite.com",
+  title: "Kest: a NestJS-style framework for the JVM",
+  description:
+    "Kest is a NestJS-style framework for Kotlin and Java: modules, dependency injection and controllers wired at compile time, with REST, GraphQL, WebSockets, gRPC, an ORM, security and observability built in.",
+  locale: "en_US",
+  keywords: [
+    "Kest", "Kotlin framework", "Java framework", "JVM framework", "NestJS for Kotlin", "NestJS for Java",
+    "dependency injection", "compile-time dependency injection", "KSP", "REST API", "GraphQL", "gRPC", "WebSockets",
+    "microservices", "ORM", "backend framework", "API documentation",
+  ],
+  repository: "https://github.com/jamie-codez/kest",
+  license: "Apache-2.0",
+  version: "0.4.0",
+} as const;
+
+/** The absolute address of a path on this site. */
+export function absoluteUrl(path: string): string {
+  return new URL(path, SITE.url).toString();
+}
