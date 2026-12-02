@@ -11,6 +11,11 @@ on:
   push:
     branches: [prod, dev]
   workflow_dispatch:
+    inputs:
+      recover_version:
+        description: "Finish a release that was cut but not completed, for example 0.5.0: publish the missing packages and the CLI, and create the GitHub release for the existing tag. Run it from prod."
+        required: false
+        default: ""
 
 permissions:
   contents: write        # tag, changelog commit, GitHub release
@@ -24,8 +29,10 @@ concurrency:
 
 jobs:
   release:
+    # Publishing about 70 packages takes over an hour; the job used to hit its limit in the middle of publishing.
+    if: github.event_name == 'push'
     runs-on: ubuntu-latest
-    timeout-minutes: 90
+    timeout-minutes: 180
     steps:
       - uses: actions/checkout@v5
         with:
@@ -52,3 +59,40 @@ jobs:
           -p @semantic-release/git@11
           -p conventional-changelog-conventionalcommits@9
           semantic-release
+
+  # Finishes a release whose publish step was cut short: publishes whatever is missing for an existing tag, builds the CLI and creates the GitHub release.
+  recover:
+    if: github.event_name == 'workflow_dispatch' && inputs.recover_version != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    env:
+      VERSION: ${{ inputs.recover_version }}
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+          ref: v${{ inputs.recover_version }}
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: 21
+      - uses: gradle/actions/setup-gradle@v5
+      # Packages that already exist for this version are refused by GitHub Packages; --continue publishes the rest.
+      - name: Publish the missing packages
+        continue-on-error: true
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GITHUB_ACTOR: ${{ github.actor }}
+        run: ./gradlew --no-daemon --console=plain --parallel --continue publish -Pversion=$VERSION
+      - name: Build the CLI
+        run: |
+          ./gradlew --no-daemon --console=plain :cli:distZip :cli:distTar -Pversion=$VERSION
+          cp install.sh packages/cli/build/distributions/install.sh
+      - name: Create the GitHub release
+        run: |
+          if gh release view "v$VERSION" >/dev/null 2>&1; then
+            gh release upload "v$VERSION" packages/cli/build/distributions/kest-*.zip packages/cli/build/distributions/kest-*.tar packages/cli/build/distributions/install.sh --clobber
+          else
+            gh release create "v$VERSION" packages/cli/build/distributions/kest-*.zip packages/cli/build/distributions/kest-*.tar packages/cli/build/distributions/install.sh --title "v$VERSION" --generate-notes
+          fi

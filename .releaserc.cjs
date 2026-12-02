@@ -21,7 +21,7 @@ const plugins = [
   ...(stable ? [["@semantic-release/changelog", { changelogFile: "CHANGELOG.md" }]] : []),
   ["@semantic-release/exec", {
     prepareCmd: "rm -rf packages/cli/build/distributions && ./gradlew --no-daemon --console=plain :cli:distZip :cli:distTar -Pversion=${nextRelease.version} && cp install.sh packages/cli/build/distributions/install.sh",
-    publishCmd: "./gradlew --no-daemon --console=plain publish -Pversion=${nextRelease.version}",
+    publishCmd: "./gradlew --no-daemon --console=plain --parallel publish -Pversion=${nextRelease.version}",
   }],
   ["@semantic-release/git", {
     assets: ["CHANGELOG.md"],
