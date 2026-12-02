@@ -75,12 +75,12 @@ configure(subprojects.filter { it.name in packageNames }) {
     }
     extensions.configure<JavaPluginExtension> { withSourcesJar(); withJavadocJar() }
 
-    if (name !in noCoreDependency) dependencies.add("api", project(":core"))
+    if (name !in noCoreDependency) dependencies.add("api", dependencies.project(mapOf("path" to ":core")))
     // Any package that applies KSP (because it declares @Module classes, entities, DTOs...) gets the Kest processor.
     // Test sources are processed too, so a test can declare its own @Module and @Controller classes.
     pluginManager.withPlugin("com.google.devtools.ksp") {
-        dependencies.add("ksp", project(":processor"))
-        dependencies.add("kspTest", project(":processor"))
+        dependencies.add("ksp", dependencies.project(mapOf("path" to ":processor")))
+        dependencies.add("kspTest", dependencies.project(mapOf("path" to ":processor")))
     }
 
     // Every package may carry unit tests under src/test; the ones that need real servers skip themselves when they are absent.
