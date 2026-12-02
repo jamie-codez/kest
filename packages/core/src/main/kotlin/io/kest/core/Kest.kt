@@ -110,10 +110,15 @@ object Kest {
         val processes = Cluster.processesFrom(args)
         if (processes > 1 && !Cluster.isWorker) kotlin.system.exitProcess(Cluster.supervise(processes, args))
         ProcessSafety.install()
+        ShutdownSignals.install()
         val started = System.nanoTime()
         Logger("KestFactory").log("Starting Kest application...")
         val container = create(root, configure)
-        Runtime.getRuntime().addShutdownHook(Thread { Logger("KestApplication").log("Shutting down"); container.close("SIGTERM") })
+        Runtime.getRuntime().addShutdownHook(Thread {
+            val signal = ShutdownSignals.received()
+            Logger("KestApplication").log(if (signal == null) "Shutting down" else "Shutting down ($signal)")
+            container.close(signal)
+        })
         // like NestJS' InstanceLoader lines: one per module, in the order they were built
         container.modules.asReversed().forEach { Logger("InstanceLoader").log("${it.type.simpleName} dependencies initialized") }
         val ms = (System.nanoTime() - started) / 1_000_000

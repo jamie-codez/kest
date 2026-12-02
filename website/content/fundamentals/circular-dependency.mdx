@@ -72,6 +72,8 @@ class InvoiceService {
 
 Same effect, written as a property of the class that does **not** take the other in its constructor. Use whichever reads better; `ForwardRef` keeps the dependency visible in the constructor.
 
+A plain constructor parameter cannot close a cycle. One object has to exist before the other, and a constructor parameter is final, so the container cannot fill it in later. That is why one side must be a `ForwardRef<T>` or a `by inject()` property.
+
 ### 3. The container (NestJS `ModuleRef`)
 
 Inject `Container` and ask for the provider when you need it: `container.get(OrderService::class)` ([Module reference](/docs/fundamentals/module-reference)). It is the most flexible and the least checked: nothing verifies at build time that the provider exists.

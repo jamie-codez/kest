@@ -94,7 +94,7 @@ fun <T : Any> registerAs(namespace: String, build: (ConfigService) -> T): Config
  * Typed access to configuration. Priority, highest first: process environment, `.env` files, loaders.
  * Keys are matched exactly; nested loader values use dotted keys (`database.port`).
  */
-@io.kest.core.Provided
+@io.kest.core.Provided   // registered by ConfigModule.forRoot at start-up, so a constructor can take it like NestJS's ConfigService
 class ConfigService(private val values: Map<String, String>, private val prefix: String = "") {
     private fun k(key: String) = prefix + key
     /** An environment-style name wins: `app.port` is overridden by `APP_PORT`, the usual way to configure a deployed app. */

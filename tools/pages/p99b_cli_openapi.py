@@ -79,42 +79,77 @@ cd shop && gradle wrapper
 ```
 ''' + more(("Generating code", "recipes/crud-generator"), ("Scripts", "cli/scripts"), ("Libraries", "cli/libraries")))
 
-page("cli/libraries", "Libraries", "Split code into reusable Gradle subprojects.", '''
-As an application grows, parts of it become **reusable**: a billing module used by the API and by a worker, shared data models, an internal client. A **library** is a Gradle subproject that holds such code, so several applications in the same repository depend on it.
+page('cli/libraries', 'Libraries', 'Split code into reusable Gradle subprojects, and import them into an application as modules.', r'''As an application grows, parts of it are reused: a billing module used by the API and by a worker, shared data models, an internal client. A **library** is a Gradle subproject that holds such code. An application in the same build imports it the way it imports any module.
 
 ```bash
-kest g library billing-core        # creates libs/billing-core, includes it in settings.gradle.kts, adds it to your build
+kest g library notify        # creates libs/notify, includes it in the build and adds it to the application
 ```
+
+The command prints what it did:
+
+```
+CREATE libs/notify/build.gradle.kts
+CREATE libs/notify/src/main/kotlin/notify/NotifyService.kt
+CREATE libs/notify/src/main/kotlin/notify/NotifyModule.kt
+UPDATE settings.gradle.kts
+UPDATE build.gradle.kts
+Add NotifyModule::class to the imports of your AppModule (import notify.NotifyModule).
+```
+
+## What it writes
 
 ```
 shop/
-  settings.gradle.kts              include(":libs:billing-core")
-  build.gradle.kts                 implementation(project(":libs:billing-core"))
-  libs/billing-core/
-    build.gradle.kts
-    src/main/kotlin/.../BillingCoreModule.kt     a @Module
-    src/main/kotlin/.../BillingCoreService.kt    an @Injectable
+  settings.gradle.kts              include(":libs:notify")
+  build.gradle.kts                 implementation(project(":libs:notify"))
+  libs/notify/
+    build.gradle.kts              the Kest version and repositories of the application
+    src/main/kotlin/notify/
+      NotifyModule.kt             @Module(providers = [NotifyService::class], exports = [NotifyService::class])
+      NotifyService.kt            @Injectable
 ```
 
-A library is a Gradle subproject under `libs/` with its own `build.gradle.kts` and sources. Put shared **modules, entities and providers** there and depend on them from any application in the repository:
+The library's build file takes its **Kest version** (the `bom` line) and its **repositories** from the application's `build.gradle.kts`. The library therefore builds against the same framework and resolves the same artifacts. If the application gets Kest from `mavenLocal()` or from a private repository, so does the library.
+
+## Use it from the application
+
+Import the library's module the way you import any module, then inject what it exports:
 
 ```kotlin
-// the app's build.gradle.kts
-implementation(project(":libs:billing-core"))
-ksp(project(":processor"))              // the processor runs in the library too (its build file has it)
+@Module(imports = [NotifyModule::class], controllers = [OrdersController::class])
+class AppModule
 
-// the app's module
-@Module(imports = [BillingCoreModule::class]) class AppModule
+@Controller("orders")
+class OrdersController(private val notify: NotifyService) {     // exported by NotifyModule, so it can be injected here
+    @Post fun create(@Body order: Order) = ...
+}
 ```
 
-## Why libraries are good
+A library can only be used through what it **exports**. `NotifyService` is visible here because `NotifyModule` lists it in `exports`. A class that is not exported cannot be injected into the application, and the build reports it.
 
-- **Boundaries Gradle enforces.** An application can only use what the library exposes; internal classes can be `internal`.
-- **Faster builds.** Gradle rebuilds only what changed.
-- **One place for shared rules**, used by the API and the worker alike.
+## Write the library
 
-The processor works across projects, so the build-time wiring checks (visibility, cycles) include library modules.
-''' + more(("Workspaces", "cli/workspaces"), ("Usage", "cli/usage"), ("Modules", "core/modules")))
+Put shared modules, entities and services in the library, and mark what other code may use. A library can depend on another library in the same way the application does:
+
+```kotlin
+// libs/notify/build.gradle.kts, when it needs another library (here a hypothetical libs/templates)
+dependencies {
+    implementation(project(":libs:templates"))
+}
+```
+
+Add the services to the library's module, and export the ones the application needs:
+
+```kotlin
+@Module(imports = [TemplatesModule::class], providers = [NotifyService::class], exports = [NotifyService::class])   // TemplatesModule from libs/templates
+class NotifyModule
+```
+
+## Read more
+
+- [Workspaces](/docs/cli/workspaces)
+- [Usage](/docs/cli/usage)
+- [Modules](/docs/core/modules)''')
 
 page("platform/api-docs", "Introduction", "A documentation site, a Try-it sandbox and an OpenAPI export, built from your code.", '''
 Good APIs are **documented**, and documentation that is written by hand goes out of date. `api-docs` (`@nestjs/swagger`'s counterpart) builds the reference **from your code**: the processor already knows your routes, parameters and types at build time, so the reference needs almost no annotations and cannot drift from the real API.

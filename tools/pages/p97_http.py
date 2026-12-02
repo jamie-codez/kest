@@ -1,7 +1,6 @@
 from gen_pages_lib import *
 
-page("http/versioning", "Versioning", "Change your API without breaking the clients that use the old one.", '''
-Once clients depend on your API you cannot change it freely: renaming a field or changing a response breaks apps you do not control (a mobile app a user has not updated). **Versioning** lets old and new behaviour **live side by side**: version 1 keeps working while version 2 introduces the change.
+page('http/versioning', 'Versioning', 'Change your API without breaking the clients that use the old one.', r'''Once clients depend on your API you cannot change it freely: renaming a field or changing a response breaks apps you do not control (a mobile app a user has not updated). **Versioning** lets old and new behaviour **live side by side**: version 1 keeps working while version 2 introduces the change.
 
 ```kotlin
 app.http(adapter) {
@@ -30,6 +29,24 @@ flowchart LR
   V1 & V2 --> S[(UserService: one shared implementation)]
 ```
 
+## Version a controller with `version`
+
+For the common case, put the version on the controller. It is added in front of every route of that controller, and it needs no configuration:
+
+```kotlin
+@Controller("users", version = "v1")
+class UsersV1Controller(private val users: UsersService) {
+    @Get fun list() = users.list()                  // GET /v1/users
+}
+
+@Controller("users", version = "v2")
+class UsersV2Controller(private val users: UsersService) {
+    @Get fun list() = users.page()                  // GET /v2/users, with a different shape
+}
+```
+
+The version is used as written, so `version = "v1"` gives `/v1/users` and `version = "1"` gives `/1/users`. A request to `GET /users`, without a version, is a `404`. The `@Version` decorator and `enableVersioning` below choose the version from a header or the media type, and are the right tool when one controller answers several versions.
+
 ## Which type should I use?
 
 | | URI | Header / media type |
@@ -50,7 +67,13 @@ Version the **edge** (controllers and their response classes), not the logic. Bo
 - Announce deprecations: mark old operations `deprecated` in the [OpenAPI docs](/docs/openapi/operations) and send a `Sunset` header ([custom headers](/docs/http/controllers)) with the date.
 - Keep at most two or three versions alive; remove old ones on a published schedule.
 - Test each version: the same request path with different versions must give different, correct shapes.
-''' + more(("Controllers", "http/controllers"), ("Global path prefix", "faq/global-path-prefix"), ("OpenAPI", "openapi/operations")))
+
+
+## Read more
+
+- [Controllers](/docs/http/controllers)
+- [Global path prefix](/docs/faq/global-path-prefix)
+- [OpenAPI](/docs/openapi/operations)''')
 
 page("http/cookies", "Cookies", "Read and set the small pieces of data a browser sends back to you.", '''
 A **cookie** is a small value your server asks the browser to remember and **send back on every later request** to your site. They keep a visitor's theme, a language choice, or a session id.
@@ -71,7 +94,7 @@ sequenceDiagram
   participant B as Browser
   participant S as Kest
   B->>S: POST /prefs?theme=dark
-  S-->>B: 200  + Set-Cookie: theme=dark; Max-Age=31536000; Secure; SameSite=Lax
+  S-->>B: 200  + Set-Cookie: theme=dark#59; Max-Age=31536000#59; Secure#59; SameSite=Lax
   B->>S: GET /prefs   Cookie: theme=dark
   S-->>B: "dark"
 ```

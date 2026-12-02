@@ -262,10 +262,17 @@ fun buildProvider(decl: KSClassDeclaration, report: (String) -> Unit): ProviderI
     val controller = decl.annotation(CONTROLLER)
     return ProviderInfo(
         decl, binds, scope, deps,
-        basePath = controller?.string("value"),
+        basePath = controller?.let { versionedPath(it.string("version"), it.string("value")) },
         host = controller?.string("host") ?: "",
         routes = if (controller != null) buildRoutes(decl, report) else emptyList(),
     )
+}
+
+/** `versionedPath("v1", "users")` is `/v1/users`. An empty version leaves the path as written. */
+internal fun versionedPath(version: String, path: String): String {
+    val v = version.trim('/').ifEmpty { return path }
+    val rest = path.trim('/')
+    return if (rest.isEmpty()) "/$v" else "/$v/$rest"
 }
 
 /** Loads a module from either source or a compiled library (BINARY-retention annotations are readable). */

@@ -47,6 +47,65 @@ migrator.pending(all)                                          // what has not r
 - `Migration.sql(version, name, up, down)` builds one by hand, and `Migration.code(version, name) { store -> ... }` writes one in Kotlin for what SQL cannot say.
 - `MigrationGenerator(orm, "main").synchronize()` applies the differences straight away with no file, like TypeORM `schema:sync`. Use it in development only.
 
+## In the Gradle build
+
+The project template adds three tasks to `build.gradle.kts` for a PostgreSQL or MySQL project. Each runs a small `main` (the migration tool) with the application's own classpath, so the entities it compares are the ones the application uses:
+
+```kotlin
+// build.gradle.kts
+listOf("generate", "run", "revert").forEach { action ->
+    tasks.register<JavaExec>("migration${action.replaceFirstChar { it.uppercase() }}") {
+        group = "database"
+        classpath = sourceSets["main"].runtimeClasspath
+        mainClass.set("com.example.server.MigrateKt")
+        workingDir = projectDir
+        args = listOf(action, providers.gradleProperty("name").orNull ?: "migration")
+    }
+}
+```
+
+```bash
+./gradlew migrationGenerate -Pname=add_customer_phone    # writes V<timestamp>__add_customer_phone.sql and its U… undo file
+./gradlew migrationRun                                    # applies what has not run yet
+./gradlew migrationRevert                                 # undoes the newest one
+```
+
+The tool reads its database settings through ConfigService, from `.env` or the environment (`DB_URL`, `DB_USER`, `DB_PASSWORD` become `db.url`, `db.user` and `db.password`). The application and the migration task therefore use one configuration path, and nothing reads `System.getenv` directly:
+
+```kotlin
+// Migrate.kt
+fun main(args: Array<String>) {
+    val app = Kest.create<DataModule> {                    // the module that owns the entities and repositories
+        import(ConfigModule.forRoot { })
+        import(OrmModule.forRootAsync<ConfigService> { config ->
+            postgres("main", config.getOrThrow("db.url"), config.getOrThrow("db.user"), config.getOrThrow("db.password"))
+        })
+    }
+    try {
+        val orm = app.get(Orm::class)
+        when (args.firstOrNull()) {
+            "generate" -> println(MigrationGenerator(orm, "main").generate(args.getOrNull(1) ?: "migration", File("src/main/resources/db/migration")))
+            "run" -> Migrator(orm, "main").migrate(Migration.fromClasspath("db/migration"))
+            "revert" -> Migrator(orm, "main").revert(Migration.fromClasspath("db/migration"))
+        }
+    } finally {
+        app.close()
+    }
+}
+```
+
+The migration tool does not start a web server. `DataModule` is an ordinary module that imports `OrmModule` and lists the repositories; the web application imports it too once it needs the data.
+
+Run `migrationRun` in your deployment pipeline before the new version starts:
+
+```bash
+./gradlew migrationRun && ./gradlew installDist     # or your own deploy step
+```
+
+<Callout type="warning" title="Read the name with providers.gradleProperty">
+`findProperty("name")` in a Gradle script returns the **project's** name, not `-Pname=...`, so the file is named after the project. Use `providers.gradleProperty("name")`, as above. Projects created before this was fixed have the old line in `build.gradle.kts`.
+</Callout>
+
 ## MongoDB
 
 MongoDB has no schema, so a migration is for what does exist: **collections and indexes**, and rewriting documents.

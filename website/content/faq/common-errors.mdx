@@ -10,6 +10,11 @@ Something asked for `X` and no module provides it. Add it to the `providers` of 
 ## `[ksp] A (in M) needs B, but it is not visible in M`
 The build-time check found that `A` depends on `B` and no module in `M`'s imports provides it. Export `B` from the module that owns it (`exports = [B::class]`) and import that module, or list `B` in `M`'s own `providers`.
 
+If `B` is registered at start-up by a dynamic module (a `forRoot` you call in `Kest.run`), the build cannot see it. The framework's own services, `ConfigService`, `JwtService` and `HttpClients`, are marked `@Provided` and need nothing. For your own service, mark its class `@Provided`, or inject it with `by inject<B>()` instead of the constructor.
+
+## `Annotation argument must be a compile-time constant` (in `@Module(imports = [...])`)
+`imports` takes module classes only, and the processor reads it when the code compiles. A dynamic module such as `JwtModule.forRoot { ... }` is a call, so it cannot go there. Register it in `Kest.run` instead: `Kest.run<AppModule> { import(JwtModule.forRoot { ... }) }`. See [Dynamic modules](/docs/fundamentals/dynamic-modules).
+
 ## `DuplicateProviderException: More than one provider registered`
 Two modules provide the same type. Remove one, or give one a different token.
 

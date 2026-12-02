@@ -209,15 +209,91 @@ fun hook(@Request req: HttpRequest): String {
 
 The body is limited by `maxBodyBytes` (10 MB by default); a larger one is refused with `413`.
 ''' + more(("Webhooks", "http/webhooks")))
-page("faq/https-and-multiple-servers", "HTTPS & multiple servers", "TLS, and several servers in one application.", '''
+page('faq/https-and-multiple-servers', 'HTTPS & multiple servers', 'TLS in the application, several servers in one process, and an admin port.', r'''**The questions:** *How do I serve HTTPS? Can I also listen on a plain port? Can one application run several servers, such as a public API and an admin port?*
+
+Yes to all three. Every `app.http(...)` call starts one server on the same container, so the servers share the services, the database pools and the shutdown.
+
+## HTTPS in the application
+
+Give the Netty adapter an SSL context, and it serves HTTPS on its port. Read the file names from configuration:
+
 ```kotlin
-val tls = SslContextBuilder.forServer(File("fullchain.pem"), File("privkey.pem")).build()
-app.http(NettyHttpAdapter(8443, sslContext = tls))                      // HTTPS
-app.http(NettyHttpAdapter(8080)) { useMiddleware(redirectToHttps) }      // and a plain port with a middleware of yours that only redirects
+val tls = SslContextBuilder.forServer(
+    File(config.getOrThrow("tls.cert")),          // the certificate, with its chain (PEM)
+    File(config.getOrThrow("tls.key")),           // its private key (PEM)
+).build()
+
+app.http(NettyHttpAdapter(port = config.get("https.port", 8443), sslContext = tls), configure = shared)
 ```
 
-`app.http(...)` can be called more than once: each call starts another server on the same container, sharing every provider. For HTTP/2 over TLS build the context with `http2TlsContext(cert, key)` and pass `http2 = true`. Or terminate TLS at a load balancer and run plain HTTP inside your network, which is the common setup.
-''')
+Keep both files out of the code: put their paths in `.env` or in your platform's secret store. For **HTTP/2 over TLS** build the context with `http2TlsContext(cert, key)` and set `http2 = true`.
+
+For a local trial, `scripts/dev-cert.sh` (in the example application) creates a self-signed certificate for `localhost` with `openssl`. Browsers and `curl` do not trust it, so use `curl -k https://localhost:8443/shop/`. A certificate from Let's Encrypt or your own CA works the same way.
+
+## Several servers in one application
+
+Each `app.http(...)` call has its own adapter, port, middleware and settings. Put the settings you share in one value:
+
+```kotlin
+val shared: HttpConfig.() -> Unit = {
+    usePipes(ValidationPipe::class)
+    useJwks(container.get(JwtService::class))
+    serveStatic("/static", config.get("static.dir", "public"))
+}
+
+app.http(NettyHttpAdapter(port = 8080), configure = shared)                              // plain HTTP
+app.http(NettyHttpAdapter(port = 8443, sslContext = tls), configure = shared)            // HTTPS, the same routes
+```
+
+Both servers answer with the same controllers and the same providers. A request to either port is handled by the same code.
+
+### An admin port
+
+Every server gets **every controller**, so a server cannot be limited to some routes by configuration alone. To give a port only a few paths, restrict it with a middleware that answers `404` for everything else:
+
+```kotlin
+val adminPaths = setOf("/", "/admin/status")
+
+app.http(NettyHttpAdapter(port = config.get("admin.port", 9090))) {
+    useMiddleware(Middleware { request, next ->
+        if (request.path in adminPaths) next(request)
+        else throw HttpException(HttpStatus.NOT_FOUND, "Not on the admin port")
+    })
+}
+```
+
+A request for `/shop/` on the admin port gets `404`, as if the route did not exist. The port is still the same application, so keep it on a private network or behind a firewall as well.
+
+### A plain port that redirects to HTTPS
+
+A second server whose only job is to send people to HTTPS answers every request with a redirect:
+
+```kotlin
+app.http(NettyHttpAdapter(port = 8080)) {
+    useMiddleware(Middleware { request, _ ->
+        val host = (request.header("host") ?: "localhost").substringBefore(":")
+        HttpResponse(301, mapOf("location" to "https://$host:8443${request.path}"))
+    })
+}
+```
+
+## Or terminate TLS outside the application
+
+Most deployments put a **load balancer, ingress or reverse proxy** in front (nginx, Caddy, a cloud load balancer). It holds the certificates, renews them and speaks HTTPS to the world, while Kest listens on plain HTTP inside the private network. This is simpler to operate, with one place for certificates, and is the common choice. Make sure the proxy forwards the original host and scheme (`X-Forwarded-Host`, `X-Forwarded-Proto`), and that Kest's idle timeout is longer than the proxy's ([Keep-Alive connections](/docs/faq/keep-alive-connections)).
+
+## Checklist
+
+- Certificates expire: automate renewal, and reload or restart after it.
+- Send [security headers](/docs/security/security-headers), including HSTS.
+- Never serve cookies with `secure = false` on a public site.
+- Keep an admin port off the public network.
+
+## Read more
+
+- [Static files](/docs/recipes/serve-static)
+- [Security headers](/docs/security/security-headers)
+- [HTTP adapters](/docs/http/http-adapters)
+- [Going to production](/docs/reference/production)''')
 page("faq/hybrid-application", "Hybrid application", "HTTP and message transports in one process.", ext("messaging/microservices", "Hybrid applications") + more(("Microservices overview", "messaging/microservices")))
 page("faq/request-lifecycle", "Request lifecycle", "What happens to a request, in order.", '''
 ```mermaid
@@ -252,6 +328,11 @@ Something asked for `X` and no module provides it. Add it to the `providers` of 
 
 ## `[ksp] A (in M) needs B, but it is not visible in M`
 The build-time check found that `A` depends on `B` and no module in `M`'s imports provides it. Export `B` from the module that owns it (`exports = [B::class]`) and import that module, or list `B` in `M`'s own `providers`.
+
+If `B` is registered at start-up by a dynamic module (a `forRoot` you call in `Kest.run`), the build cannot see it. The framework's own services, `ConfigService`, `JwtService` and `HttpClients`, are marked `@Provided` and need nothing. For your own service, mark its class `@Provided`, or inject it with `by inject<B>()` instead of the constructor.
+
+## `Annotation argument must be a compile-time constant` (in `@Module(imports = [...])`)
+`imports` takes module classes only, and the processor reads it when the code compiles. A dynamic module such as `JwtModule.forRoot { ... }` is a call, so it cannot go there. Register it in `Kest.run` instead: `Kest.run<AppModule> { import(JwtModule.forRoot { ... }) }`. See [Dynamic modules](/docs/fundamentals/dynamic-modules).
 
 ## `DuplicateProviderException: More than one provider registered`
 Two modules provide the same type. Remove one, or give one a different token.

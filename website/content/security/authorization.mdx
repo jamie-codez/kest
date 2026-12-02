@@ -9,6 +9,36 @@ Once you know **who** is calling ([authentication](/docs/security/authentication
 1. **Coarse: roles.** "Only admins may delete users."
 2. **Fine: ownership and rules.** "A customer may read *their own* orders, not others'."
 
+## Public by default
+
+Every route is **public** unless you protect it. A decorator makes a class or a method private, and `@Public` opens a method again. The table shows what each placement protects:
+
+| You write | What is protected |
+|---|---|
+| nothing | every route in the controller, which stays public |
+| `@Private` (or `@Authenticated`) on the class | every method, except those marked `@Public` |
+| `@Private` on one method | that method only |
+| `@UseGuards(JwtAuthGuard::class)` on the class | every method, except those marked `@Public` |
+| `@Public` on the class, `@Private` on some methods | only the marked methods |
+
+`@Private` is the same annotation as `@Authenticated`; use whichever reads better. A method marked `@Public` stays public even inside a private class.
+
+```kotlin
+@Private @Controller("reports")                         // the whole controller needs a caller
+class ReportsController {
+    @Public @Get("health") fun health() = "ok"          // except this one
+    @Get("monthly") fun monthly() = ...
+}
+
+@UseGuards(JwtAuthGuard::class) @Controller("admin")     // the guard checks every method ...
+class AdminController {
+    @Public @Get("status") fun status() = "ok"          // ... except this one
+    @Role("admin") @Delete("{id}") fun remove(@Param id: String) = ...
+}
+```
+
+For the signed-in caller use the `JwtPrincipal` parameter (see [JWT](/docs/security/jwt)). The rule is evaluated per route when the request arrives, so the same controller can be public in some methods and private in others.
+
 ## Roles
 
 A **role** is a label on a user (`ADMIN`, `SUPPORT`, `USER`). Put them in the token or the principal, and require them on endpoints:
