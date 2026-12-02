@@ -101,3 +101,60 @@ class HttpClientModule {
         @JvmStatic fun register(configure: java.util.function.Consumer<HttpClientOptions>): DynamicModule = register { configure.accept(this) }
     }
 }
+
+/**
+ * Several named HTTP clients in one application, each with its own base URL, headers, timeouts, retries and interceptors:
+ * one for Google, one for Twitter, and so on. Inject the registry and pick one by name:
+ *
+ * ```
+ * HttpClientsModule.register {
+ *     client("google") { baseUrl = "https://www.googleapis.com"; header("authorization", "Bearer $token") }
+ *     client("twitter") { baseUrl = "https://api.twitter.com"; retries = 2 }
+ * }
+ * // in a service
+ * val clients by inject<HttpClients>()
+ * clients["google"].get("/oauth2/v3/userinfo")
+ * ```
+ */
+class HttpClients internal constructor(private val clients: Map<String, HttpClientService>) {
+    /** The client registered under [name]. An unknown name fails with the names that exist, rather than returning nothing. */
+    operator fun get(name: String): HttpClientService =
+        clients[name] ?: throw io.kest.core.KestException("No HTTP client named '$name'. Registered: ${clients.keys}")
+
+    /** The names registered, in registration order. */
+    fun names(): Set<String> = clients.keys
+
+    operator fun contains(name: String): Boolean = name in clients
+}
+
+/** The clients to register, each configured on its own. [defaults] apply to every client before its own settings. */
+class HttpClientsOptions {
+    internal val clients = LinkedHashMap<String, HttpClientOptions>()
+    private var defaults: HttpClientOptions.() -> Unit = {}
+
+    /** Settings every client starts from, such as a default timeout or a shared header. A client's own settings win. */
+    fun defaults(configure: HttpClientOptions.() -> Unit) { defaults = configure }
+
+    fun client(name: String, configure: HttpClientOptions.() -> Unit = {}) {
+        require(name.isNotBlank()) { "a client needs a name" }
+        require(name !in clients) { "a client named '$name' is registered twice" }
+        clients[name] = HttpClientOptions().apply(defaults).apply(configure)
+    }
+}
+
+/** NestJS `HttpModule.register` for several clients, the way `ClientsModule` registers several microservice clients. */
+@Module(global = true)
+class HttpClientsModule {
+    companion object {
+        @JvmStatic fun register(configure: HttpClientsOptions.() -> Unit): DynamicModule = registerAsync { HttpClientsOptions().apply(configure) }
+
+        /** The clients are configured from the container, for example from a `ConfigService` (base URLs and keys from the environment). */
+        @JvmStatic fun registerAsync(configure: (io.kest.core.Resolver) -> HttpClientsOptions): DynamicModule =
+            DynamicModule(HttpClientsModule::class, listOf(ProviderDef(type = HttpClients::class, factory = { r ->
+                val o = configure(r)
+                HttpClients(o.clients.mapValues { (_, opts) -> HttpClientService(opts) { r.getOrNull(Codec::class) } })
+            })))
+
+        @JvmStatic fun register(configure: java.util.function.Consumer<HttpClientsOptions>): DynamicModule = register { configure.accept(this) }
+    }
+}
