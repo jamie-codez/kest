@@ -71,11 +71,14 @@ class QueryCacheTest {
 
     /** A Postgres connection "qc" counted by [CountingDatastore], with a query cache configured by [cache]. Skips when Postgres is down. */
     private fun open(prefix: String = "kest:orm:", cache: QueryCacheOptions.() -> Unit = {}): Pair<Orm, CountingDatastore> {
-        val db = CountingDatastore(SqlDatastore.create("qc", PostgresDialect, pgUrl, pgUser, pgPassword))
-        val orm = try {
-            Orm { synchronize = true; add(db); queryCache("qc") { this.prefix = prefix; cache() } }.also { opened += it; it.connection("qc").ping() }
-        } catch (e: Exception) { assumeTrue(false, "Postgres is not reachable on 55432 (tools/test-infra.sh up db)"); throw e }
-        return orm to db
+        // the connection pool starts inside SqlDatastore.create, so the whole setup is under the skip, not only the ping
+        return try {
+            val db = CountingDatastore(SqlDatastore.create("qc", PostgresDialect, pgUrl, pgUser, pgPassword))
+            val orm = Orm { synchronize = true; add(db); queryCache("qc") { this.prefix = prefix; cache() } }.also { opened += it; it.connection("qc").ping() }
+            orm to db
+        } catch (e: Exception) {
+            assumeTrue(false, "Postgres is not reachable on 55432 (tools/test-infra.sh up db)"); throw e
+        }
     }
 
     private fun repoOf(orm: Orm): QcRepo = QcRepo_Impl(orm).also { it.deleteAll() }
