@@ -372,27 +372,6 @@ The body is copied in 16 KB chunks. For anything else implement `ResponseStream`
 For events pushed to a browser use [Server-Sent Events](/docs/http/server-sent-events). To receive large uploads see [File upload and streaming](/docs/http/files-streaming); uploads are held in memory.
 ''' + more(("File upload and streaming", "http/files-streaming"), ("Server-Sent Events", "http/server-sent-events")))
 
-page("http/server-sent-events", "Server-Sent Events", "Push events to a browser over one HTTP response.", '''
-```kotlin
-@Get("/events")
-fun events() = SseStream { out ->
-    repeat(10) {
-        out.send("tick $it", event = "tick")                       // data: tick 0 / event: tick
-        Thread.sleep(1000)
-    }
-}
-```
-
-`SseEmitter` offers `send(data, event)`, `send(ServerSentEvent(data, event, id, retry))` and `comment(text)` (a keep-alive line). The response ends when the block returns. In the browser:
-
-```js
-const es = new EventSource("/events");
-es.addEventListener("tick", (e) => console.log(e.data));
-```
-
-Each stream holds a virtual thread, which is cheap, so thousands of open streams are fine. Send a `comment("keep-alive")` every 15-30 seconds so proxies do not close an idle stream. SSE over HTTP/2 is not covered; use HTTP/1.1 for streams.
-''' + more(("Streaming responses", "http/streaming-responses"), ("WebSocket gateways", "websockets/gateways")))
-
 page("http/http-adapters", "HTTP adapters", "Netty or the JDK server, and how requests are dispatched.", '''
 An engine implements the `HttpAdapter` interface. Kest ships three:
 

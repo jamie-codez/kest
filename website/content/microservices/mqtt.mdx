@@ -6,15 +6,72 @@ description: "Use MQTT, the lightweight protocol of devices."
 
 **MQTT** is a very light publish/subscribe protocol designed for **devices** (sensors, vehicles, phones) and unreliable or low-bandwidth networks. Brokers include Mosquitto and EMQX.
 
+## Install
+
 ```kotlin
-app.connectMicroservice(MqttOptions("tcp://broker:1883", username = "svc", password = System.getenv("MQTT_PASSWORD")))
-import(ClientsModule.register { client("EVENTS", MqttOptions("tcp://broker:1883")) })   // in the caller's module
+dependencies {
+    implementation("io.kest.framework:microservices-mqtt")
+}
 ```
+
+## Configure
+
+| Option | Default | Meaning |
+|---|---|---|
+| `url` | `tcp://localhost:1883` | the broker (`ssl://` for TLS) |
+| `username`, `password` | none | the broker's credentials |
+| `retryAttempts` | `0` | retries for the first connection |
+| `retryDelay` | 1 second | the pause between those retries |
+| `handlerRetry` | none | retries for event handlers |
+
+## Declare the service
+
+The handlers are the same for every transport. In the service's own process:
+
+```kotlin
+@Injectable
+class OrderHandlers(private val orders: OrderRepository) {
+    @MessagePattern("orders.find") fun find(id: String): Order? = orders.find(id)              // a request: the reply goes back to the caller
+    @EventPattern("orders.placed") fun onPlaced(e: OrderPlaced) { orders.markPlaced(e.id) }    // an event: nothing comes back
+}
+
+@Module(imports = [JacksonJsonModule::class], providers = [OrderHandlers::class, OrderRepository::class])
+class OrdersModule
+```
+
+Start it. `listen()` starts the transport and `await()` keeps the process running:
+
+```kotlin
+fun main() {
+    createMicroservice<OrdersModule>(MqttOptions(url = "tcp://broker:1883", username = "svc", password = System.getenv("MQTT_PASSWORD"))).listen().await()
+}
+```
+
+## Call it from another service
+
+The caller registers a named client for the same transport, once, and injects `Clients`:
+
+```kotlin
+@Injectable
+class OrderClient(private val clients: Clients) {
+    fun find(id: String): Order? = clients["ORDERS"].send<Order>("orders.find", id)   // a request: waits for the reply
+    fun placed(e: OrderPlaced) = clients["ORDERS"].emit("orders.placed", e)           // an event: nothing comes back
+}
+
+@Module(imports = [JacksonJsonModule::class], providers = [OrderClient::class])
+class ApiModule
+
+Kest.run<ApiModule> {
+    import(ClientsModule.register { client("ORDERS", MqttOptions("tcp://broker:1883")) })
+}
+```
+
+## What the transport guarantees
 
 - Requests use a **reply topic**.
 - The connection reconnects automatically and **subscriptions are made again on every reconnect** (the session is clean, so the broker forgets them).
 - Messages are handled **at least once** at the quality levels used; make handlers idempotent.
-- Use authentication (`user`, `password`) and TLS (`ssl://`) on any broker reachable from outside.
+- Use authentication (`username`, `password`) and TLS (`ssl://`) on any broker reachable from outside.
 
 ## When to choose it
 

@@ -6,14 +6,72 @@ description: "Use Kafka for a durable, replayable stream of events."
 
 **Kafka** is a distributed **log**: messages are appended to a *topic* and kept for days or forever. Consumers read at their own pace and can **replay** history. It handles very high volume and is the usual backbone for event streaming.
 
+## Install
+
 ```kotlin
-app.connectMicroservice(KafkaOptions("kafka:9092", groupId = "orders-service", fromBeginning = false))
-import(ClientsModule.register { client("ORDERS", KafkaOptions("kafka:9092")) })   // in the caller's module
+dependencies {
+    implementation("io.kest.framework:microservices-kafka")
+}
 ```
 
+## Configure
+
+| Option | Default | Meaning |
+|---|---|---|
+| `brokers` | `localhost:9092` | the bootstrap servers |
+| `groupId` | `kest-service` | the consumer group: instances of one service share a group and so the work |
+| `fromBeginning` | `false` | a group that has never read a topic starts at its end; `true` starts at the first message |
+| `deadLetterSuffix` | `.dlq` | a failed event is copied to the topic with this suffix |
+| `retryAttempts`, `retryDelay` | `0`, 1 second | retries for the first connection, and for event handlers |
+
+## Declare the service
+
+The handlers are the same for every transport. In the service's own process:
+
+```kotlin
+@Injectable
+class OrderHandlers(private val orders: OrderRepository) {
+    @MessagePattern("orders.find") fun find(id: String): Order? = orders.find(id)              // a request: the reply goes back to the caller
+    @EventPattern("orders.placed") fun onPlaced(e: OrderPlaced) { orders.markPlaced(e.id) }    // an event: nothing comes back
+}
+
+@Module(imports = [JacksonJsonModule::class], providers = [OrderHandlers::class, OrderRepository::class])
+class OrdersModule
+```
+
+Start it. `listen()` starts the transport and `await()` keeps the process running:
+
+```kotlin
+fun main() {
+    createMicroservice<OrdersModule>(KafkaOptions(brokers = "kafka:9092", groupId = "orders-service", fromBeginning = false)).listen().await()
+}
+```
+
+## Call it from another service
+
+The caller registers a named client for the same transport, once, and injects `Clients`:
+
+```kotlin
+@Injectable
+class OrderClient(private val clients: Clients) {
+    fun find(id: String): Order? = clients["ORDERS"].send<Order>("orders.find", id)   // a request: waits for the reply
+    fun placed(e: OrderPlaced) = clients["ORDERS"].emit("orders.placed", e)           // an event: nothing comes back
+}
+
+@Module(imports = [JacksonJsonModule::class], providers = [OrderClient::class])
+class ApiModule
+
+Kest.run<ApiModule> {
+    import(ClientsModule.register { client("ORDERS", KafkaOptions("kafka:9092")) })
+}
+```
+
+## What the transport guarantees
+
 - Requests use a **reply topic with a correlation header**.
-- A service reads as part of a **consumer group** (`group`); instances of one service share the work, and each group sees every message.
+- A service reads as part of a **consumer group** (`groupId`); instances of one service share the work, and each group sees every message.
 - **A consumer group that has never read a topic starts at the end** (like NestJS `fromBeginning: false`), so requests sent before the service existed are not replayed. Pass `fromBeginning = true` for event processing that needs the history.
+- A failed event is retried, then copied to `<topic><deadLetterSuffix>` and committed, so one bad message cannot block its partition.
 - The consumer group rejoins after a broker restart (tested for a single broker; cluster failover is not tested).
 - Delivery is **at least once**: make handlers idempotent.
 

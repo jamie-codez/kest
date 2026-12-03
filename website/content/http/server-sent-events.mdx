@@ -1,30 +1,213 @@
 ---
 title: "Server-Sent Events"
-description: "Push live updates from the server to a browser over plain HTTP."
+description: "Stream live events to a browser: the server, the EventSource client, and connecting and disconnecting."
 ---
 {/* gen-pages */}
 
 Normally the browser asks and the server answers. With **Server-Sent Events (SSE)** the browser opens **one** request and the server keeps it open, sending a message **whenever it likes**: a progress bar, live prices, a notification feed. It is simpler than a WebSocket when data flows only **server to browser**, and it reconnects by itself if the connection drops.
 
+This page builds a small notifications feed end to end: the server side in Kotlin, the browser side in JavaScript, and what happens when a client connects, disconnects, or loses its connection. Every snippet here is run by the test suite or in a browser.
+
+## The wire format
+
+An SSE response is `text/event-stream`: plain text, one block per event, each block ended by a blank line. This is what the browser receives for the feed below:
+
+```
+: keep-alive
+
+id: 1
+event: notification
+data: hello
+
+```
+
+- `data:` carries the payload. A multi-line payload is sent as one `data:` line per line, and the browser joins them with newlines.
+- `event:` names the event. Without it the browser fires `message`.
+- `id:` lets the browser resend the last id it saw as the `Last-Event-ID` header when it reconnects.
+- `retry:` sets the reconnect delay in milliseconds.
+- A line starting with `:` is a comment. The browser ignores it; it only keeps the connection busy.
+
+## Server side
+
+Return an `SseStream` from a handler. Its block receives an `SseEmitter` and writes events until the block returns or the client goes away.
+
+| Call | Sends |
+|---|---|
+| `out.send(data)` | a `data:` event |
+| `out.send(data, event = "name")` | a named event |
+| `out.send(ServerSentEvent(data, event, id, retry))` | an event with an `id` and/or a `retry` delay |
+| `out.comment(text)` | a comment line, for keep-alives |
+
+The smallest stream:
+
 ```kotlin
-@Get("/events")
-fun events() = SseStream { out ->
+@Get("/ticks")
+fun ticks() = SseStream { out ->
     repeat(10) {
-        out.send("tick $it", event = "tick")                       // data: tick 0 / event: tick
+        out.send("tick $it", event = "tick")       // data: tick 0 / event: tick
         Thread.sleep(1000)
     }
 }
 ```
 
-```js
-const es = new EventSource("/events");
-es.addEventListener("tick", (e) => console.log(e.data));      // "tick 0", "tick 1", ...
-es.onerror = () => console.log("connection lost, the browser reconnects");
+### A notifications feed
+
+A real feed has more to think about: several open tabs per user, a way to publish from other code, keep-alives, a client that reconnects and must not miss anything, and cleanup when a client goes away. This is the whole thing, in one instance of the app:
+
+```kotlin
+data class Notification(val id: Long, val user: String, val text: String)
+data class PublishRequest(val user: String = "", val text: String = "")
+
+/** Delivers notifications to the open streams of each user, and keeps the recent ones so a reconnecting stream can catch up. */
+@Injectable
+class NotificationHub {
+    /** How often an idle stream sends a keep-alive comment. It also bounds how long a disconnect goes unnoticed. */
+    @Volatile var keepAlive: Duration = Duration.ofSeconds(15)
+
+    private val nextId = AtomicLong()
+    private val recent = ConcurrentLinkedDeque<Notification>()
+    private val open = ConcurrentHashMap.newKeySet<Subscription>()
+
+    class Subscription(val user: String) {
+        val queue = LinkedBlockingQueue<Notification>()
+    }
+
+    fun subscribe(user: String): Subscription = Subscription(user).also { open += it }
+    fun unsubscribe(subscription: Subscription) { open -= subscription }
+    fun openStreams(): Int = open.size
+
+    /** The recent notifications of [user] with an id after [lastId]: what a client that reconnects has missed. */
+    fun missedBy(user: String, lastId: Long): List<Notification> = recent.filter { it.user == user && it.id > lastId }
+
+    fun publish(user: String, text: String): Notification {
+        val notification = Notification(nextId.incrementAndGet(), user, text)
+        recent.addLast(notification)
+        while (recent.size > 200) recent.pollFirst()
+        open.filter { it.user == user }.forEach { it.queue.add(notification) }
+        return notification
+    }
+}
+
+@Controller("/notifications")
+class NotificationController(private val hub: NotificationHub) {
+
+    /** One stream per open tab. The browser sends `Last-Event-ID` by itself when it reconnects. */
+    @Get("/stream")
+    fun stream(@Query user: String, @Header("last-event-id", defaultValue = "0") lastId: Long): ResponseStream = SseStream { out ->
+        val subscription = hub.subscribe(user)
+        try {
+            var sent = lastId
+            for (missed in hub.missedBy(user, lastId)) {
+                out.send(ServerSentEvent(missed.text, "notification", missed.id.toString()))
+                sent = missed.id
+            }
+            while (true) {
+                val next = subscription.queue.poll(hub.keepAlive.toMillis(), TimeUnit.MILLISECONDS)
+                when {
+                    next == null -> out.comment("keep-alive")        // idle: this write also tells us whether the client is still there
+                    next.id > sent -> { out.send(ServerSentEvent(next.text, "notification", next.id.toString())); sent = next.id }
+                }
+            }
+        } finally {
+            hub.unsubscribe(subscription)                            // the client went away: the next write threw, and this runs
+        }
+    }
+
+    @Post("/publish") fun publish(@Body body: PublishRequest): Notification = hub.publish(body.user, body.text)
+
+    @Get("/count") fun count(): Map<String, Int> = mapOf("openStreams" to hub.openStreams())
+}
+
+@Module(imports = [JacksonJsonModule::class], controllers = [NotificationController::class], providers = [NotificationHub::class])
+class NotificationsModule
 ```
 
-`SseEmitter` offers `send(data, event)`, `send(ServerSentEvent(data, event, id, retry))` and `comment(text)` (a keep-alive line). The response ends when the block returns.
+Imports are omitted: the code uses `io.kest.core` and `io.kest.http`, `io.kest.json.jackson.JacksonJsonModule`, and `java.time`, `java.util.concurrent` and `java.util.concurrent.atomic`.
 
-## A realistic example: order tracking
+What each part does:
+
+- **One queue per open stream.** `subscribe` gives each stream its own queue, so a slow tab cannot hold up the others. `publish` only adds to the queues of that user's streams.
+- **Catch-up.** Kest does not replay events for you. The stream reads `Last-Event-ID` and asks the hub what it missed. The hub here keeps the last 200 notifications; how much you keep is your decision.
+- **No duplicates.** A notification published while the stream is being set up can be both in the queue and in the missed list. The `sent` counter skips anything already sent.
+- **Keep-alives.** When nothing happens for `keepAlive`, the stream writes a comment. Proxies and load balancers see traffic, and a dead client is found.
+- **Cleanup.** The `finally` block runs when the block ends, and the block ends when a write throws. Nothing else needs to be done when a client disconnects.
+
+Publishing from other code is an ordinary call (`hub.publish(...)`), or an HTTP request:
+
+```bash
+curl -X POST http://localhost:8080/notifications/publish \
+  -H "content-type: application/json" -d '{"user":"ann","text":"Your order shipped"}'
+```
+
+The stream itself:
+
+```bash
+curl -N "http://localhost:8080/notifications/stream?user=ann"
+```
+
+`-N` turns off curl's buffering, so each event prints as it arrives.
+
+## Browser side
+
+The browser's `EventSource` opens the stream, reconnects by itself, and passes `Last-Event-ID`. Wrap it in a function that returns the way to disconnect:
+
+```js
+// notifications.js
+export function connectNotifications(user, onNotification, { base = "", onStatus = () => {} } = {}) {
+  const source = new EventSource(`${base}/notifications/stream?user=${encodeURIComponent(user)}`);
+  source.onopen = () => onStatus("connected");
+  source.addEventListener("notification", (event) => onNotification(event.data, event.lastEventId));
+  source.onerror = () => onStatus(source.readyState === EventSource.CLOSED ? "stopped" : "reconnecting");
+  return () => { source.close(); onStatus("disconnected"); };
+}
+```
+
+Use it from a page. One stream per page is enough: keep the disconnect function and call it when the user leaves:
+
+```html
+<button id="connect">Connect</button>
+<button id="disconnect">Disconnect</button>
+<ul id="feed"></ul>
+
+<script type="module">
+  import { connectNotifications } from "/notifications.js";
+
+  let disconnect = null;
+  document.getElementById("connect").onclick = () => {
+    if (disconnect) return;                         // already connected: one stream is enough
+    disconnect = connectNotifications("ann", (text) => {
+      const item = document.createElement("li");
+      item.textContent = text;
+      document.getElementById("feed").append(item);
+    }, { onStatus: (status) => console.log("notifications:", status) });
+  };
+  document.getElementById("disconnect").onclick = () => { disconnect?.(); disconnect = null; };
+</script>
+```
+
+In a component framework, connect in the component's mount hook and return the disconnect function as its cleanup. In React that is the cleanup returned from `useEffect`, which React calls on unmount and before each re-run; in Vue it is `onUnmounted`. Use the user as the dependency, so changing user closes the old stream and opens a new one.
+
+The user is passed in the URL here. Replace it with the signed-in user from your session; see the authentication note in the notes below.
+
+## Connecting and disconnecting
+
+**Connecting.** `new EventSource(url)` starts a `GET` with `accept: text/event-stream`. The stream is open when the browser fires `open`, which is when the server has sent its response headers. `readyState` tells you where the connection is:
+
+| `readyState` | Constant | Meaning |
+|---|---|---|
+| 0 | `EventSource.CONNECTING` | connecting, or waiting to reconnect |
+| 1 | `EventSource.OPEN` | connected: events arrive |
+| 2 | `EventSource.CLOSED` | closed for good: by you, or because the server refused the stream |
+
+**Disconnecting on purpose.** `source.close()` stops the events and stops reconnecting. The browser drops the connection, and the server finds out at its next write (see below). Closing the tab or navigating away does the same thing, so a page does not need to close the stream on `pagehide`.
+
+**The server notices a disconnect when it writes.** A stream does not poll the socket; it learns the client has gone when a write fails. Writes happen at each event and at each keep-alive, so the keep-alive interval bounds how long a dead stream lives. The first write after the client leaves usually succeeds (it goes into the socket buffer), and the next one fails. In practice cleanup comes about two keep-alive intervals after the disconnect. With the default 15 seconds, a closed tab can hold its subscription for up to about 30 seconds. Lower `keepAlive` if that matters, as the test below does.
+
+**A dropped connection reconnects by itself.** A network blip or a server restart is not a disconnect: the browser waits for the `retry` delay (about 3 seconds in most browsers, unless the server sent a `retry:` field), and reconnects with `Last-Event-ID` set to the last `id` it received. That is what makes the catch-up above work. The `onStatus` callback sees `reconnecting` during the wait and `connected` once it is back.
+
+**A refused stream does not reconnect.** If the server answers with an error status (`401`, `404`, `500`) or with a content type other than `text/event-stream`, the browser moves to `CLOSED` and stops. Your `onerror` sees `stopped`. Fix the request; retrying will not help.
+
+**Ending a stream from the server.** When the block returns, the response ends, and the browser treats that as a dropped connection and reconnects. To finish a stream for good, send a final event that the client understands and call `close()` when it arrives:
 
 ```kotlin
 @Get("/orders/{id}/track")
@@ -33,19 +216,43 @@ fun track(@Param id: String) = SseStream { out ->
     while (true) {
         val status = orders.statusOf(id)
         if (status != last) { out.send(status, event = "status"); last = status }
-        if (status == "DELIVERED") break
-        else out.comment("keep-alive")
+        if (status == "DELIVERED") { out.send("done", event = "done"); break }   // then the block returns
+        out.comment("keep-alive")
         Thread.sleep(2000)
     }
 }
 ```
 
+```js
+const source = new EventSource(`/orders/${id}/track`);
+source.addEventListener("done", () => source.close());   // no reconnect after the final event
+```
+
+## Testing the stream
+
+A stream is a long HTTP response, so a test reads it line by line and disconnects by closing the body. This is how the notifications feed is tested on both engines:
+
+```kotlin
+val response = client.sendAsync(request, HttpResponse.BodyHandlers.ofInputStream()).get(10, TimeUnit.SECONDS)
+val lines = response.body().bufferedReader()
+assertEquals("id: 1", lines.readLine())
+assertEquals("event: notification", lines.readLine())
+assertEquals("data: hello", lines.readLine())
+response.body().close()                                      // the client goes away
+assertTrue(awaitTrue { hub.openStreams() == 0 })             // the stream's finally has run
+```
+
+The test sets `hub.keepAlive` to 200 milliseconds, so the disconnect is noticed in well under a second. Set a short keep-alive in tests of your own.
+
 ## Notes
 
-- Each open stream **holds a virtual thread**, which is cheap, so thousands of open streams are fine.
-- Send a `comment("keep-alive")` every **15 to 30 seconds** so proxies and load balancers do not close an idle stream.
-- With several instances, produce events from a shared source (a [queue](/docs/messaging/queues), Redis pub/sub) rather than in-memory state of one instance.
-- Authenticate the stream like any request (cookie or header); the browser's `EventSource` cannot set custom headers, so use cookies or a short-lived token in the URL.
+- Each open stream holds a **virtual thread**, so an idle stream costs little. Thousands of open streams are fine. The test suite checks that the stream runs on a virtual thread.
+- Send a keep-alive every **15 to 30 seconds** (the default is 15) so proxies and load balancers do not close an idle stream.
+- **Kest does not keep events for you.** Replaying what a reconnecting client missed is your code, as in the feed above. Keep only as much history as you are willing to replay.
+- **With several instances, the feed must be shared.** The hub above lives in one process: a notification published on instance A reaches only the streams open on A. Publish to a shared source instead, such as Redis pub/sub or a [queue](/docs/messaging/queues), and let each instance deliver to its own streams.
+- **Authenticate the stream like any request.** `EventSource` cannot set headers, so the session has to travel as a cookie (the usual choice: the browser sends it with the stream automatically), or as a short-lived token in the URL. Do not put a long-lived credential in the URL: it ends up in logs.
+- **Browsers limit connections per host.** HTTP/1.1 allows the browser about six connections to one host, and each `EventSource` uses one. Open one stream per page and share it between components.
+- The response sets `cache-control: no-cache` and `x-accel-buffering: no`, so nginx does not buffer the stream. Other proxies may buffer too: check that events arrive as they are sent.
 - SSE over HTTP/2 is not covered; use HTTP/1.1 for streams.
 
 ## SSE or WebSocket?
@@ -54,8 +261,14 @@ fun track(@Param id: String) = SseStream { out ->
 |---|---|---|
 | direction | server to browser | both ways |
 | works through ordinary proxies | yes | usually, with configuration |
-| auto-reconnect | built in | you write it |
+| auto-reconnect | built in, with `Last-Event-ID` | you write it |
 | use for | notifications, progress, feeds | chat, games, collaboration |
+
+<Callout type="note" title="What is tested">
+The server side runs on the JDK and the Netty engine: the wire format, catch-up after `Last-Event-ID`, keep-alive comments, cleanup after a client disconnects, delivery to one user's streams only, and that each stream runs on a virtual thread. The browser side was run in Node 24's `EventSource` against the live server: connecting, receiving, a server restart with the browser reconnecting and catching up through `Last-Event-ID`, closing the stream, and a refused stream stopping without retrying.
+</Callout>
+
+Read more: [Streaming responses](/docs/http/streaming-responses), [WebSocket gateways](/docs/websockets/gateways).
 
 
 ## Read more

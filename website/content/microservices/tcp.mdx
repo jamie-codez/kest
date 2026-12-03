@@ -1,0 +1,96 @@
+---
+title: "TCP"
+description: "Use plain TCP between services, with no broker to run."
+---
+{/* gen-pages */}
+
+**TCP** is the default transport: a service listens on a port and its callers connect to it directly. There is nothing to install beyond Kest, which makes it the simplest way to start, and it is what the examples and tests use.
+
+## Install
+
+```kotlin
+dependencies {
+    implementation("io.kest.framework:microservices")
+}
+```
+
+## Configure
+
+| Option | Default | Meaning |
+|---|---|---|
+| `port` | required | the port the service listens on (the caller uses it to connect) |
+| `host` | `0.0.0.0` | the address to listen on (server) or to connect to (client) |
+| `retryAttempts` | `0` | how many times a failed connection is retried |
+| `retryDelay` | 1 second | the pause between those retries |
+
+## Declare the service
+
+The handlers are the same for every transport. In the service's own process:
+
+```kotlin
+@Injectable
+class OrderHandlers(private val orders: OrderRepository) {
+    @MessagePattern("orders.find") fun find(id: String): Order? = orders.find(id)              // a request: the reply goes back to the caller
+    @EventPattern("orders.placed") fun onPlaced(e: OrderPlaced) { orders.markPlaced(e.id) }    // an event: nothing comes back
+}
+
+@Module(imports = [JacksonJsonModule::class], providers = [OrderHandlers::class, OrderRepository::class])
+class OrdersModule
+```
+
+Start it. `listen()` starts the transport and `await()` keeps the process running:
+
+```kotlin
+fun main() {
+    createMicroservice<OrdersModule>(TcpOptions(port = 4000, host = "0.0.0.0")).listen().await()
+}
+```
+
+## Call it from another service
+
+The caller registers a named client for the same transport, once, and injects `Clients`:
+
+```kotlin
+@Injectable
+class OrderClient(private val clients: Clients) {
+    fun find(id: String): Order? = clients["ORDERS"].send<Order>("orders.find", id)   // a request: waits for the reply
+    fun placed(e: OrderPlaced) = clients["ORDERS"].emit("orders.placed", e)           // an event: nothing comes back
+}
+
+@Module(imports = [JacksonJsonModule::class], providers = [OrderClient::class])
+class ApiModule
+
+Kest.run<ApiModule> {
+    import(ClientsModule.register { client("ORDERS", TcpOptions(4000, "orders-host")) })
+}
+```
+
+
+## Hybrid: HTTP and messages in one process
+
+A web application that also serves messages starts the transport next to its HTTP server:
+
+```kotlin
+val app = Kest.create<OrdersModule>()
+app.connectMicroservice(TcpOptions(port = 4000, host = "0.0.0.0"))   // as many transports as you need
+app.startAllMicroservices()
+```
+
+## What the transport guarantees
+
+- Requests and their replies travel on the connection between the two services; the reply is matched to its request.
+- Events are fire and forget: the handler runs, and the caller gets nothing back.
+- **Nothing is stored.** A message sent while the service is down is not delivered. For messages that must wait, use a broker transport such as [RabbitMQ](/docs/microservices/rabbitmq) or [Kafka](/docs/microservices/kafka).
+- A caller that cannot connect retries as `retryAttempts` and `retryDelay` say.
+
+## When to choose it
+
+Two services you control and nothing else to run: development, small systems, and the first version of a split. Move to a broker when messages must wait for a service that is down, or when several consumers must share the work.
+
+Your handlers are the same on every transport: see [Overview](/docs/messaging/microservices). Compare all of them in [Transports compared](/docs/messaging/transports).
+
+
+## Read more
+
+- [Overview](/docs/messaging/microservices)
+- [Transports compared](/docs/messaging/transports)

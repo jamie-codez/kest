@@ -179,75 +179,131 @@ Failover inside a broker cluster; running against a NestJS peer; and TLS or auth
 </Callout>
 ''' + more(("Overview", "messaging/microservices"), ("Custom transporters", "microservices/custom-transporters")))
 
-def broker(slug, title, what, code, how, notes, choose):
-    page(slug, title, what, f'''
-{how}
+SERVICE_CODE = """@Injectable
+class OrderHandlers(private val orders: OrderRepository) {
+    @MessagePattern("orders.find") fun find(id: String): Order? = orders.find(id)              // a request: the reply goes back to the caller
+    @EventPattern("orders.placed") fun onPlaced(e: OrderPlaced) { orders.markPlaced(e.id) }    // an event: nothing comes back
+}
+
+@Module(imports = [JacksonJsonModule::class], providers = [OrderHandlers::class, OrderRepository::class])
+class OrdersModule"""
+
+CALLER_CODE = """@Injectable
+class OrderClient(private val clients: Clients) {
+    fun find(id: String): Order? = clients["ORDERS"].send<Order>("orders.find", id)   // a request: waits for the reply
+    fun placed(e: OrderPlaced) = clients["ORDERS"].emit("orders.placed", e)           // an event: nothing comes back
+}
+
+@Module(imports = [JacksonJsonModule::class], providers = [OrderClient::class])
+class ApiModule"""
+
+def transport_body(dep, service_opts, caller_opts, table, extra=""):
+    return (
+        "## Install\n\n```kotlin\ndependencies {\n    implementation(\"io.kest.framework:" + dep + "\")\n}\n```\n\n"
+        "## Configure\n\n" + table + "\n\n"
+        "## Declare the service\n\nThe handlers are the same for every transport. In the service's own process:\n\n```kotlin\n" + SERVICE_CODE + "\n```\n\n"
+        "Start it. `listen()` starts the transport and `await()` keeps the process running:\n\n"
+        "```kotlin\nfun main() {\n    createMicroservice<OrdersModule>(" + service_opts + ").listen().await()\n}\n```\n\n"
+        "## Call it from another service\n\nThe caller registers a named client for the same transport, once, and injects `Clients`:\n\n"
+        "```kotlin\n" + CALLER_CODE + "\n\n"
+        "Kest.run<ApiModule> {\n    import(ClientsModule.register { client(\"ORDERS\", " + caller_opts + ") })\n}\n```\n"
+        + extra)
+
+def broker(slug, title, what, how, dep, service_opts, caller_opts, table, notes, choose, extra=""):
+    page(slug, title, what, how.strip() + "\n\n" + transport_body(dep, service_opts, caller_opts, table, extra) + "\n" + notes.strip() + "\n\n## When to choose it\n\n" + choose.strip() + "\n\n"
+         "Your handlers are the same on every transport: see [Overview](/docs/messaging/microservices). Compare all of them in [Transports compared](/docs/messaging/transports).\n"
+         + more(("Overview", "messaging/microservices"), ("Transports compared", "messaging/transports")))
+
+HYBRID_TCP = """
+
+## Hybrid: HTTP and messages in one process
+
+A web application that also serves messages starts the transport next to its HTTP server:
 
 ```kotlin
-{code}
+val app = Kest.create<OrdersModule>()
+app.connectMicroservice(TcpOptions(port = 4000, host = "0.0.0.0"))   // as many transports as you need
+app.startAllMicroservices()
 ```
+"""
 
-{notes}
+broker("microservices/tcp", "TCP", "Use plain TCP between services, with no broker to run.",
+ "**TCP** is the default transport: a service listens on a port and its callers connect to it directly. There is nothing to install beyond Kest, which makes it the simplest way to start, and it is what the examples and tests use.",
+ "microservices", 'TcpOptions(port = 4000, host = "0.0.0.0")', 'TcpOptions(4000, "orders-host")',
+ "| Option | Default | Meaning |\n|---|---|---|\n| `port` | required | the port the service listens on (the caller uses it to connect) |\n| `host` | `0.0.0.0` | the address to listen on (server) or to connect to (client) |\n| `retryAttempts` | `0` | how many times a failed connection is retried |\n| `retryDelay` | 1 second | the pause between those retries |",
+ """## What the transport guarantees
 
-## When to choose it
-
-{choose}
-
-Your handlers are the same on every transport: see [Overview](/docs/messaging/microservices). Compare all of them in [Transports compared](/docs/messaging/transports).
-''' + more(("Overview", "messaging/microservices"), ("Transports compared", "messaging/transports")))
+- Requests and their replies travel on the connection between the two services; the reply is matched to its request.
+- Events are fire and forget: the handler runs, and the caller gets nothing back.
+- **Nothing is stored.** A message sent while the service is down is not delivered. For messages that must wait, use a broker transport such as [RabbitMQ](/docs/microservices/rabbitmq) or [Kafka](/docs/microservices/kafka).
+- A caller that cannot connect retries as `retryAttempts` and `retryDelay` say.""",
+ "Two services you control and nothing else to run: development, small systems, and the first version of a split. Move to a broker when messages must wait for a service that is down, or when several consumers must share the work.",
+ HYBRID_TCP)
 
 broker("microservices/redis", "Redis", "Use Redis pub/sub as the transport.",
- '''app.connectMicroservice(RedisOptions("redis-host", 6379))                 // a service: handlers answer messages
-import(ClientsModule.register { client("CACHE", RedisOptions("redis-host", 6379)) })   // in the caller\'s module  // a caller
-val total: Int? = client.send("sum", listOf(1, 2, 3))''',
  "**Redis** is a fast in-memory server, and its *publish/subscribe* feature can carry messages. If you already run Redis for caching or sessions, this transport needs nothing new.",
- '''- Requests use a **reply channel per request**; events are published to the pattern's channel.
+ "microservices-redis", 'RedisOptions(host = "redis", port = 6379, password = System.getenv("REDIS_PASSWORD"))', 'RedisOptions("redis", 6379)',
+ "| Option | Default | Meaning |\n|---|---|---|\n| `host` | `localhost` | the Redis server |\n| `port` | `6379` | its port |\n| `password` | none | the password, if the server requires one |\n| `handlerRetry` | none | retries for event handlers (requests are never retried) |",
+ """## What the transport guarantees
+
+- Requests use a **reply channel per request**; events are published to the pattern's channel.
 - The subscriber **reconnects with a growing pause (0.2 s to 3 s) and subscribes again** after a Redis restart (tested).
-- **Pub/sub does not store messages.** If a service is down or disconnected when a message is published, **it never receives it**. For work that must not be lost, use a [queue](/docs/messaging/queues) (also on Redis, but durable) or RabbitMQ/Kafka.
-- Every subscriber to a pattern gets the message: with several instances of one service **each** handles events. (NATS queue groups and Kafka consumer groups share the work instead.)''',
+- **Pub/sub does not store messages.** If a service is down or disconnected when a message is published, it never receives it. For work that must not be lost, use a [queue](/docs/messaging/queues) (on Redis, durable) or RabbitMQ or Kafka.
+- Every subscriber to a pattern gets the message: with several instances of one service **each** handles events. (NATS queue groups and Kafka consumer groups share the work instead.)""",
  "Simple setups, development, notifications where a lost message is acceptable. Not for must-not-lose work.")
 
 broker("microservices/nats", "NATS", "Use NATS for fast request/reply and load sharing.",
- '''app.connectMicroservice(NatsOptions("nats://nats:4222", queue = "orders"))                   // queue: instances of one service share the work
-import(ClientsModule.register { client("ORDERS", NatsOptions("nats://nats:4222")) })   // in the caller\'s module''',
  "**NATS** is a small, very fast message server with request/reply built in. It is popular in microservice systems because it is simple to run and has very low latency.",
- '''- Requests use NATS's own **request/reply**.
+ "microservices-nats", 'NatsOptions(url = "nats://nats:4222", queue = "orders")', 'NatsOptions("nats://nats:4222")',
+ "| Option | Default | Meaning |\n|---|---|---|\n| `url` | `nats://localhost:4222` | the server (or several, comma separated) |\n| `queue` | none | the queue group: instances that share a name share the work |\n| `retryAttempts` | `0` | retries for the first connection |\n| `retryDelay` | 1 second | the pause between those retries |\n| `handlerRetry` | none | retries for event handlers |",
+ """## What the transport guarantees
+
+- Requests use NATS's own **request/reply**.
 - Give the instances of a service the same **`queue`** name: each message then goes to **one** of them (load balancing). Without it, every instance would receive every message.
 - The client library **reconnects and resubscribes** by itself after a restart (tested).
-- Core NATS does not store messages: a message sent while no subscriber is connected is lost (for persistence NATS has JetStream, which this transport does not use).''',
+- Core NATS does not store messages: a message sent while no subscriber is connected is lost (for persistence NATS has JetStream, which this transport does not use).""",
  "Low-latency calls between services, many small messages, simple operations.")
 
 broker("microservices/mqtt", "MQTT", "Use MQTT, the lightweight protocol of devices.",
- '''app.connectMicroservice(MqttOptions("tcp://broker:1883", username = "svc", password = System.getenv("MQTT_PASSWORD")))
-import(ClientsModule.register { client("EVENTS", MqttOptions("tcp://broker:1883")) })   // in the caller\'s module''',
  "**MQTT** is a very light publish/subscribe protocol designed for **devices** (sensors, vehicles, phones) and unreliable or low-bandwidth networks. Brokers include Mosquitto and EMQX.",
- '''- Requests use a **reply topic**.
+ "microservices-mqtt", 'MqttOptions(url = "tcp://broker:1883", username = "svc", password = System.getenv("MQTT_PASSWORD"))', 'MqttOptions("tcp://broker:1883")',
+ "| Option | Default | Meaning |\n|---|---|---|\n| `url` | `tcp://localhost:1883` | the broker (`ssl://` for TLS) |\n| `username`, `password` | none | the broker's credentials |\n| `retryAttempts` | `0` | retries for the first connection |\n| `retryDelay` | 1 second | the pause between those retries |\n| `handlerRetry` | none | retries for event handlers |",
+ """## What the transport guarantees
+
+- Requests use a **reply topic**.
 - The connection reconnects automatically and **subscriptions are made again on every reconnect** (the session is clean, so the broker forgets them).
 - Messages are handled **at least once** at the quality levels used; make handlers idempotent.
-- Use authentication (`user`, `password`) and TLS (`ssl://`) on any broker reachable from outside.''',
+- Use authentication (`username`, `password`) and TLS (`ssl://`) on any broker reachable from outside.""",
  "IoT, devices, mobile, links with poor connectivity. For service-to-service traffic inside a data centre, NATS, RabbitMQ or Kafka are usually better.")
 
 broker("microservices/rabbitmq", "RabbitMQ", "Use RabbitMQ for reliable queues.",
- '''app.connectMicroservice(RmqOptions("amqp://user:pass@rabbit:5672", queue = "orders", prefetch = 10, deadLetterExchange = "orders.dlx"))
-import(ClientsModule.register { client("ORDERS", RmqOptions("amqp://user:pass@rabbit:5672", queue = "orders")) })   // in the caller\'s module''',
  "**RabbitMQ** is a mature message broker built around **queues**: a message waits in a queue until a consumer takes it and acknowledges it. It is a good fit when messages must not be lost and work should be shared fairly.",
- '''- Requests use a **`replyTo` queue and a correlation id**; the reply queue has a name the client chose, so it **comes back under the same name** after a broker restart.
+ "microservices-rabbitmq", 'RmqOptions(uri = "amqp://user:pass@rabbit:5672", queue = "orders", prefetch = 10, deadLetterExchange = "orders.dlx")',
+ 'RmqOptions("amqp://user:pass@rabbit:5672", queue = "orders")',
+ "| Option | Default | Meaning |\n|---|---|---|\n| `uri` | `amqp://guest:guest@localhost:5672` | the broker |\n| `queue` | required | the queue this service consumes; the caller names the same queue |\n| `prefetch` | `10` | unacknowledged messages per consumer, so a slow handler is not flooded |\n| `deadLetterExchange` | none | where messages that failed for good are routed (without it they are dropped) |\n| `requeueOnFailure` | `false` | put a failed message back on the queue instead (a poison message then loops) |\n| `retryAttempts`, `retryDelay` | `0`, 1 second | retries for the connection, and event handlers |",
+ """## What the transport guarantees
+
+- Requests use a **`replyTo` queue and a correlation id**; the reply queue has a name the client chose, so it **comes back under the same name** after a broker restart.
 - **Connection and topology recovery are automatic.**
-- `prefetch` limits unacknowledged messages per consumer, so a slow handler is not flooded.
-- Messages are **at least once**: a handler that fails or a service that dies mid-message causes redelivery. Make handlers idempotent.
-- All instances of a service use the same `queue`: each message goes to one of them.''',
+- A message is acknowledged after its handler has finished and its answer has been published. A handler that fails for good sends the message to the dead-letter exchange.
+- Messages are **at least once**: a handler that fails or a service that dies mid-message causes redelivery (marked `redelivered` in the context). Make handlers idempotent.
+- All instances of a service use the same `queue`: each message goes to one of them.""",
  "Reliable work distribution, task queues between services, when you need acknowledgements and persistence.")
 
 broker("microservices/kafka", "Kafka", "Use Kafka for a durable, replayable stream of events.",
- '''app.connectMicroservice(KafkaOptions("kafka:9092", groupId = "orders-service", fromBeginning = false))
-import(ClientsModule.register { client("ORDERS", KafkaOptions("kafka:9092")) })   // in the caller\'s module''',
  "**Kafka** is a distributed **log**: messages are appended to a *topic* and kept for days or forever. Consumers read at their own pace and can **replay** history. It handles very high volume and is the usual backbone for event streaming.",
- '''- Requests use a **reply topic with a correlation header**.
-- A service reads as part of a **consumer group** (`group`); instances of one service share the work, and each group sees every message.
+ "microservices-kafka", 'KafkaOptions(brokers = "kafka:9092", groupId = "orders-service", fromBeginning = false)', 'KafkaOptions("kafka:9092")',
+ "| Option | Default | Meaning |\n|---|---|---|\n| `brokers` | `localhost:9092` | the bootstrap servers |\n| `groupId` | `kest-service` | the consumer group: instances of one service share a group and so the work |\n| `fromBeginning` | `false` | a group that has never read a topic starts at its end; `true` starts at the first message |\n| `deadLetterSuffix` | `.dlq` | a failed event is copied to the topic with this suffix |\n| `retryAttempts`, `retryDelay` | `0`, 1 second | retries for the first connection, and for event handlers |",
+ """## What the transport guarantees
+
+- Requests use a **reply topic with a correlation header**.
+- A service reads as part of a **consumer group** (`groupId`); instances of one service share the work, and each group sees every message.
 - **A consumer group that has never read a topic starts at the end** (like NestJS `fromBeginning: false`), so requests sent before the service existed are not replayed. Pass `fromBeginning = true` for event processing that needs the history.
+- A failed event is retried, then copied to `<topic><deadLetterSuffix>` and committed, so one bad message cannot block its partition.
 - The consumer group rejoins after a broker restart (tested for a single broker; cluster failover is not tested).
-- Delivery is **at least once**: make handlers idempotent.''',
+- Delivery is **at least once**: make handlers idempotent.""",
  "Event streaming, analytics pipelines, audit logs, anything where you want to keep and replay events. For simple request/reply it is heavier than NATS or RabbitMQ.")
+
 
 page("microservices/guards", "Guards", "Protect message handlers.", '''
 [Guards](/docs/concepts/guards), `@Role` and `@Roles` run on message handlers. The caller's identity cannot come from an HTTP header, so it rides in a **message header**:

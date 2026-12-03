@@ -54,44 +54,8 @@ ws_pipe("websockets/guards", "Guards", "A guard decides whether a connection may
 ws_pipe("websockets/interceptors", "Interceptors", "An interceptor wraps a message handler: timing, logging, changing the reply.", '@WebSocketGateway("/chat") @UseInterceptors(TimingInterceptor::class) class ChatGateway { ... }')
 
 # ---------------- Microservices
-def tr(slug, title, desc, body):
-    page(slug, title, desc, body + more(("Overview", "messaging/microservices"), ("Transports compared", "messaging/transports")))
-tr("microservices/redis", "Redis", "Messages over Redis pub/sub.", '''
-```kotlin
-app.connectMicroservice(RedisOptions("redis-host", 6379))                 // a service: handlers answer messages
-import(ClientsModule.register { client("CACHE", RedisOptions("redis-host", 6379)) })   // in the caller\'s module  // a caller
-val total: Int? = client.send("sum", listOf(1, 2, 3))
-```
-Requests use a reply channel per request; events are published to the pattern's channel. The subscriber **reconnects with a growing pause (0.2 s to 3 s) and subscribes again** after a Redis restart (tested). Use Redis for simple setups; it has no persistence of messages: a service that is down misses them.
-''')
-tr("microservices/mqtt", "MQTT", "Messages over an MQTT broker (devices, IoT).", '''
-```kotlin
-app.connectMicroservice(MqttOptions("tcp://broker:1883", username = "svc", password = "..."))
-import(ClientsModule.register { client("EVENTS", MqttOptions("tcp://broker:1883")) })   // in the caller\'s module
-```
-Requests use a reply topic. The connection is automatic-reconnect and **subscriptions are made again on every reconnect** (the session is clean, so the broker forgets them). Good for devices and low-bandwidth links.
-''')
-tr("microservices/nats", "NATS", "Low-latency request/reply over NATS.", '''
-```kotlin
-app.connectMicroservice(NatsOptions("nats://nats:4222", queue = "orders"))                   // queue: instances of one service share the work
-import(ClientsModule.register { client("ORDERS", NatsOptions("nats://nats:4222")) })   // in the caller\'s module
-```
-Uses NATS request/reply. Give the instances of a service the same `queue` so each message goes to one of them. The client library reconnects and resubscribes by itself.
-''')
-tr("microservices/rabbitmq", "RabbitMQ", "Durable queues with RabbitMQ.", '''
-```kotlin
-app.connectMicroservice(RmqOptions("amqp://user:pass@rabbit:5672", queue = "orders", prefetch = 10, deadLetterExchange = "orders.dlx"))
-import(ClientsModule.register { client("ORDERS", RmqOptions("amqp://user:pass@rabbit:5672", queue = "orders")) })   // in the caller\'s module
-```
-Requests use a `replyTo` queue and a correlation id; the reply queue has a name the client chose, so it **comes back under the same name** after a broker restart. Connection and topology recovery are automatic. `prefetch` limits unacknowledged messages per consumer.
-''')
-tr("microservices/kafka", "Kafka", "A durable log with replay, over Kafka.", '''
-```kotlin
-app.connectMicroservice(KafkaOptions("kafka:9092", groupId = "orders-service", fromBeginning = false))
-import(ClientsModule.register { client("ORDERS", KafkaOptions("kafka:9092")) })   // in the caller\'s module
-```
-Requests use a reply topic with a correlation header. **A consumer group that has never read a topic starts at the end** (like NestJS `fromBeginning: false`), so requests sent before the service existed are not replayed; pass `fromBeginning = true` for event processing that needs history. A group with committed offsets resumes where it stopped, and rejoins after a broker restart.
-''')
+# Broker transport pages (redis, mqtt, nats, rabbitmq, kafka) are in p99_microservices.py.
+
 page("microservices/custom-transporters", "Custom transporters", "Add a transport of your own.", '''
 A transport is two small interfaces. Messages travel as JSON **envelope strings**; the transport only moves them.
 

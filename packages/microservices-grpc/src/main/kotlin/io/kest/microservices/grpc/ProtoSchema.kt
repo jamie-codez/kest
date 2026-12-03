@@ -21,10 +21,12 @@ class ProtoSchema private constructor(val schema: Schema) {
 
     fun services(): List<Service> = schema.protoFiles.flatMap { it.services }
 
-    fun encode(type: ProtoType, value: Map<String, Any?>): ByteArray = adapters.adapter(type).encode(coerce(type, value))
+    // Wire maps google.protobuf.Empty to a Kotlin Unit adapter, which cannot take a map: it has no fields, so it is zero bytes and an empty map
+    fun encode(type: ProtoType, value: Map<String, Any?>): ByteArray = if (type == EMPTY) ByteArray(0) else adapters.adapter(type).encode(coerce(type, value))
 
     @Suppress("UNCHECKED_CAST")
-    fun decode(type: ProtoType, bytes: ByteArray): Map<String, Any?> = jsonify(adapters.adapter(type).decode(bytes)) as Map<String, Any?>
+    fun decode(type: ProtoType, bytes: ByteArray): Map<String, Any?> =
+        if (type == EMPTY) emptyMap() else jsonify(adapters.adapter(type).decode(bytes)) as Map<String, Any?>
 
     private fun coerce(type: ProtoType, value: Map<String, Any?>): Map<String, Any?> {
         val message = schema.getType(type) as? MessageType ?: return value
@@ -64,6 +66,8 @@ class ProtoSchema private constructor(val schema: Schema) {
     }
 
     companion object {
+        internal val EMPTY: ProtoType = ProtoType.get("google.protobuf.Empty")
+
         /** `ProtoSchema.load("src/main/proto/hello.proto")`. Imports resolve relative to each file's folder. */
         @JvmStatic fun load(vararg files: String): ProtoSchema {
             val loader = SchemaLoader(FileSystems.getDefault())

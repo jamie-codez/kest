@@ -14,6 +14,7 @@ dependencies {
     implementation(project(":websocket"))
     implementation(project(":queue"))
     implementation(project(":queue-redis"))
+    implementation(project(":config"))
     implementation(project(":session-redis"))
     implementation(project(":cqrs"))
     implementation(project(":mailer"))

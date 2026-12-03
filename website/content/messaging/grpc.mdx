@@ -3,7 +3,15 @@ title: "gRPC"
 description: "Services from .proto files, all four call types, metadata, guards, TLS and mutual TLS."
 ---
 
-`microservices-grpc` serves and calls gRPC with your own classes as messages. The `.proto` file is read when the server starts; there is no code generation step to run.
+`microservices-grpc` serves and calls gRPC with your own classes as messages. The `.proto` file is read when the server starts, so there is no code generation step. If you would rather start from your handlers, `ProtoGenerator` writes the `.proto` file for you, as the [GraphQL](/docs/graphql/quick-start) module does for its schema: see [Generate the .proto from your handlers](#generate-the-proto-from-your-handlers).
+
+## Install
+
+```kotlin
+dependencies {
+    implementation("io.kest.framework:microservices-grpc")   // includes the microservices core
+}
+```
 
 ```protobuf
 syntax = "proto3";
@@ -43,6 +51,102 @@ val total = client.clientStream<Num>("Greeter", "Sum", listOf(Num(1), Num(2)))
 val chat = client.bidi<ChatMsg>("Greeter", "Chat"); chat.send(ChatMsg("me", "hi")); chat.receive()
 ```
 
+## Generate the .proto from your handlers
+
+`ProtoGenerator` writes the `.proto` file from the `@GrpcMethod` handlers in your container, the way `SdlGenerator` writes a GraphQL schema from `@Query` methods. Use it when the Kotlin classes are the source of truth and the `.proto` file is an artifact you commit and share.
+
+```kotlin
+// run once, from a task or a test; then commit the file
+Kest.create<AppModule>().let { app ->
+    ProtoGenerator.writeTo(File("src/main/proto/greeter.proto"), app, packageName = "demo")
+}
+```
+
+For the `GreeterService` above, that writes:
+
+```protobuf
+syntax = "proto3";
+package demo;
+
+message HelloRequest {
+  string name = 1;
+  int32 times = 2;
+  repeated string tags = 3;
+  Level level = 4;
+}
+
+enum Level {
+  LOW = 0;
+  HIGH = 1;
+}
+
+message HelloReply {
+  string message = 1;
+  int64 total = 2;
+  bytes blob = 3;
+  Level level = 4;
+}
+
+message CountRequest {
+  int32 upTo = 1;
+}
+
+message Num {
+  int32 value = 1;
+}
+
+message ChatMsg {
+  string from = 1;
+  string text = 2;
+}
+
+service Greeter {
+  rpc SayHello(HelloRequest) returns (HelloReply);
+  rpc Count(CountRequest) returns (stream Num);
+  rpc Sum(stream Num) returns (Num);
+  rpc Chat(stream ChatMsg) returns (stream ChatMsg);
+  rpc Secret(HelloRequest) returns (HelloReply);
+}
+```
+
+**What it reads.** Each `@GrpcMethod` becomes an `rpc` in its service, under the same names the server uses (the service from `service` or the class name without `Service`, the rpc from `method` or the capitalised function name), so the generated file serves those handlers. Pass `resolvers = [GreeterService::class]` to write only some of them, and leave `packageName` empty for no package.
+
+**How types map.**
+
+| Kotlin | Protobuf |
+|---|---|
+| `String`, `UUID`, `BigDecimal`, `Instant`, `LocalDate`, `LocalDateTime`, `OffsetDateTime` | `string` (the text form) |
+| `Int`, `Short`, `Byte` | `int32` |
+| `Long` | `int64` |
+| `Double`, `Float`, `Boolean` | `double`, `float`, `bool` |
+| `ByteArray` | `bytes` (base64 in JSON) |
+| `List<T>`, `Iterable<T>`, an array | `repeated T` |
+| `Map<K, V>` (K a scalar) | `map<K, V>` |
+| a nullable scalar or enum | `optional` |
+| an `enum class` | `enum`, with the constant's position as its number |
+| a class | `message`; its primary-constructor properties in order, numbered from 1 |
+| `Unit` result, or no request parameter | `google.protobuf.Empty` |
+
+- **Field names are the Kotlin property names** (`upTo`, not `up_to`). That keeps the JSON names the same on both sides, so a message round-trips through `ProtoSchema` and your codec with no renaming.
+- **Streaming follows the signature.** A `Sequence`, `Iterable`, `Iterator` or `List` parameter is a client stream; the same kinds of return value are a server stream.
+- **Refused with the reason**, rather than written wrongly: `Any` and unbounded generics, a list inside a list, two classes with one simple name, two enums with a constant of the same name (protobuf scopes those to the package), a plain value (`String`) as an rpc's request or result, and a duplicate rpc.
+
+**Keep the file in step.** Generate it into your repository and add a test that fails when the code and the file disagree:
+
+```kotlin
+@Test fun `the committed greeter proto matches the handlers`() {
+    val app = Kest.create<AppModule>()
+    assertEquals(File("src/main/proto/greeter.proto").readText(), ProtoGenerator.generate(app, packageName = "demo"))
+}
+```
+
+Then serve and call it exactly as a hand-written file:
+
+```kotlin
+val schema = ProtoSchema.load("src/main/proto/greeter.proto")
+val server = app.grpc(9090, schema)
+```
+
 ## TLS and mutual TLS
 
 ```kotlin
@@ -58,7 +162,7 @@ GrpcClient(host, 8443, schema, GrpcClientTls(File("ca.crt"), File("client.crt"),
 Convert a traditional key with `openssl pkcs8 -topk8 -nocrypt -in server.pem -out server.key`. A client that does not trust the CA, a plaintext client, and (with mutual TLS) a client with no certificate are all refused.
 
 <Callout type="note" title="What is tested">
-All four call types, metadata, guards and statuses, and `grpcurl` (a Go client) calling the server. TLS and mutual TLS use real certificates from a throwaway CA built with `openssl`.
+All four call types, metadata, guards and statuses, and `grpcurl` (a Go client) calling the server. TLS and mutual TLS use real certificates from a throwaway CA built with `openssl`. The generated `.proto` is loaded back and called through a real client, and an `Empty` request and a type with no protobuf form are both checked.
 </Callout>
 
 <Callout type="gap" title="Not built">
