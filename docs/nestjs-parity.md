@@ -29,7 +29,7 @@ Test modules: `examples/store-api`, `java-api`, `parity`, `microservices-tests`,
 | Async providers | `provideAsync { future }`, `provideSuspend { }` with a timeout | Done |
 | Dynamic modules (`forRoot`, `register`, `forFeature`, your own modules that import others) | `DynamicModule`, `DynamicModule.create(Module::class) { imports(...); provide(...); exports(...); global = }`, `forRoot { }` / `register { }`, `ConfigModule.forFeature` | Done (`exports` and `global` are recorded, not enforced: every provider is visible everywhere) |
 | Injection scopes | `SINGLETON`, `TRANSIENT`, `REQUEST` with bubbling | Partial (request scope for HTTP only; guards and interceptors stay singletons) |
-| Circular dependencies, `forwardRef` | `by inject()` | Done |
+| Circular dependencies, `forwardRef` | `ForwardRef<T>`, `by inject()`, `forwardImports`, `imports(forwardRef { ... })` in dynamic modules | Done |
 | Module reference (`ModuleRef.get/resolve/create`) | `Container`: `get`, `resolve`, `create` | Done |
 | Lazy-loading modules | `LazyModuleLoader`, `Container.load(...)` | Partial (services only: routes and startup-read handlers are not added later) |
 | `forwardRef` (providers and modules), `ModuleRef` | `ForwardRef<T>` constructor parameter, `by inject()`, `@Module(forwardImports = [...])`, `Container.get` | Done |
