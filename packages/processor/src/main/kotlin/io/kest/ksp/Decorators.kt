@@ -22,6 +22,20 @@ class DecoratorInfo(
  */
 fun decoratorsOf(target: KSAnnotated, report: (String) -> Unit): DecoratorInfo = decoratorsOf(target, report, HashSet())
 
+/**
+ * The annotations on [target], with the container of a repeated decorator replaced by the annotations it holds:
+ * `@UseGuards(A) @UseGuards(B)` arrives as one container, and this returns both `UseGuards` entries in order.
+ */
+private fun expandedAnnotations(target: KSAnnotated): List<KSAnnotation> = target.annotations.flatMap { a ->
+    val qn = (a.annotationType.resolve().declaration as? KSClassDeclaration)?.qualifiedName?.asString() ?: ""
+    val held = a.arg("value") as? List<*>
+    if (qn.endsWith(".Container") && held != null && held.all { it is KSAnnotation }) held.filterIsInstance<KSAnnotation>() else listOf(a)
+}.toList()
+
+/** The annotations of [fqn] on this declaration, repeated ones included. */
+private fun KSAnnotated.annotationsNamed(fqn: String): List<KSAnnotation> =
+    expandedAnnotations(this).filter { (it.annotationType.resolve().declaration as? KSClassDeclaration)?.qualifiedName?.asString() == fqn }
+
 private fun decoratorsOf(target: KSAnnotated, report: (String) -> Unit, visiting: MutableSet<String>): DecoratorInfo {
     val guards = LinkedHashSet<String>()
     val interceptors = LinkedHashSet<String>()
@@ -29,7 +43,7 @@ private fun decoratorsOf(target: KSAnnotated, report: (String) -> Unit, visiting
     val pipes = LinkedHashSet<String>()
     val versions = ArrayList<String>()
     val metadata = ArrayList<String>()
-    for (a in target.annotations) {
+    for (a in expandedAnnotations(target)) {
         val decl = a.annotationType.resolve().declaration as? KSClassDeclaration ?: continue
         when (decl.qualifiedName?.asString()) {
             USE_GUARDS -> { a.classList("value").forEach { guards += "${it.fqn}::class" }; continue }
@@ -38,8 +52,8 @@ private fun decoratorsOf(target: KSAnnotated, report: (String) -> Unit, visiting
             "io.kest.http.UsePipes" -> { a.classList("value").forEach { pipes += "${it.fqn}::class" }; continue }
             "io.kest.http.Version" -> { versions += a.strings("value"); continue }
         }
-        val guarded = decl.annotation(GUARDED)
-        val intercepted = decl.annotation("io.kest.http.Intercepted")
+        val guarded = decl.annotationsNamed(GUARDED)
+        val intercepted = decl.annotationsNamed("io.kest.http.Intercepted")
         val readable = decl.annotation(METADATA) != null
         // A composite decorator: your own annotation that carries other decorators (NestJS `applyDecorators`). Everything written on it applies.
         val qn = decl.qualifiedName?.asString() ?: ""
@@ -48,9 +62,9 @@ private fun decoratorsOf(target: KSAnnotated, report: (String) -> Unit, visiting
             guards += inner.guards; interceptors += inner.interceptors; filters += inner.filters; pipes += inner.pipes; versions += inner.versions; metadata += inner.metadata
             visiting.remove(qn)
         }
-        if (guarded == null && intercepted == null && !readable) continue
-        ((guarded?.arg("guard") as? KSType)?.declaration as? KSClassDeclaration)?.let { guards += "${it.fqn}::class" }
-        ((intercepted?.arg("interceptor") as? KSType)?.declaration as? KSClassDeclaration)?.let { interceptors += "${it.fqn}::class" }
+        if (guarded.isEmpty() && intercepted.isEmpty() && !readable) continue
+        for (g in guarded) ((g.arg("guard") as? KSType)?.declaration as? KSClassDeclaration)?.let { guards += "${it.fqn}::class" }
+        for (i in intercepted) ((i.arg("interceptor") as? KSType)?.declaration as? KSClassDeclaration)?.let { interceptors += "${it.fqn}::class" }
         renderAnnotation(a, decl, report)?.let { metadata += it }
     }
     return DecoratorInfo(guards.toList(), metadata, interceptors.toList(), filters.toList(), pipes.toList(), versions)

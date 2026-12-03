@@ -67,6 +67,7 @@ class ExecutionContext(
  * ```
  */
 @Target(AnnotationTarget.CLASS, AnnotationTarget.FUNCTION, AnnotationTarget.ANNOTATION_CLASS) @Retention(AnnotationRetention.RUNTIME)
+@Repeatable
 annotation class UseGuards(vararg val value: KClass<out Guard>)
 
 /**
@@ -79,6 +80,7 @@ annotation class UseGuards(vararg val value: KClass<out Guard>)
  * The guard reads the values with `ctx.annotation<RateLimit>()`. Put the annotation on a controller or handler.
  */
 @Target(AnnotationTarget.ANNOTATION_CLASS) @Retention(AnnotationRetention.RUNTIME)
+@Repeatable
 annotation class Guarded(val guard: KClass<out Guard>)
 
 /** Marks an annotation as readable from [ExecutionContext] without attaching a guard (Nest's `SetMetadata`). */

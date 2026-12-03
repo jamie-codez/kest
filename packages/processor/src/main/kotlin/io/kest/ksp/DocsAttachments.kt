@@ -77,7 +77,7 @@ class DocsAttachmentGenerator : AttachmentGenerator {
         }
         val bodyParam = r.params.firstOrNull { it.kind == "BODY" }
         val bodyAnn = fn.annotation(API_BODY)
-        val body = bodyParam?.let { "io.kest.apidocs.BodyDoc(${typeExpr(it.type, schemas)}, ${kstr(bodyAnn?.string("description") ?: "")}, ${kstr(bodyAnn?.string("example") ?: "")})" }
+        val body = bodyParam?.let { "io.kest.apidocs.BodyDoc(${bodyTypeExpr(owner, fn.simpleName.asString(), it, schemas)}, ${kstr(bodyAnn?.string("description") ?: "")}, ${kstr(bodyAnn?.string("example") ?: "")})" }
 
         val declared = fn.annotations.filter { it.fqn() == API_RESPONSE }.toList()
         val responses = ArrayList<String>()
@@ -132,6 +132,11 @@ private class SchemaCollector {
 
     fun render(): String = if (rendered.isEmpty()) "listOf()" else rendered.values.joinToString(", ", "listOf(", ")")
 
+    fun has(name: String): Boolean = name in rendered
+
+    /** A schema the generator made itself, such as the level of a selected request body (see [bodyTypeExpr]). */
+    fun addRaw(name: String, expression: String) { rendered[name] = expression }
+
     fun add(decl: KSClassDeclaration) {
         val name = decl.simpleName.asString()
         if (name in rendered || !inProgress.add(name)) return
@@ -157,6 +162,31 @@ private class SchemaCollector {
             .joinToString(" ") { (k, v) -> "$k=${if (v is List<*>) v.joinToString("|") else if (v is SrcRef) v.name else v}" }
         return fqn.substringAfterLast('.') + if (args.isEmpty()) "" else " $args"
     }
+}
+
+/**
+ * The document of a request body. A whole body (`@Body`) is its parameter type. A selected part (`@Body("user.address")`) is the body that
+ * contains it: an object with `user`, whose `address` is the parameter type. Each level is its own named schema, so the API reference shows
+ * the shape the runtime reads (see BodySelection). A numeric step (`items.0`) is a list.
+ */
+private fun bodyTypeExpr(owner: KSClassDeclaration, operation: String, p: ParamInfo, schemas: SchemaCollector): String {
+    if (p.name.isEmpty()) return typeExpr(p.type, schemas)
+    val segments = p.name.split('.')
+    return selectionLevel(owner, operation, segments, 0, p, schemas)
+}
+
+private fun selectionLevel(owner: KSClassDeclaration, operation: String, segments: List<String>, k: Int, p: ParamInfo, schemas: SchemaCollector): String {
+    if (k == segments.size) return typeExpr(p.type, schemas)
+    val step = segments[k]
+    if (step.toIntOrNull() != null) return "io.kest.apidocs.T.array(${selectionLevel(owner, operation, segments, k + 1, p, schemas)})"
+    val prefix = owner.simpleName.asString().removeSuffix("Controller") + operation.replaceFirstChar { it.uppercase() }
+    val name = prefix + "Body" + segments.take(k + 1).joinToString("") { s -> s.filter { it.isLetterOrDigit() }.replaceFirstChar { it.uppercase() } }
+    if (!schemas.has(name)) {
+        val child = selectionLevel(owner, operation, segments, k + 1, p, schemas)
+        val required = k + 1 < segments.size || !p.optional
+        schemas.addRaw(name, "io.kest.apidocs.SchemaDoc(${kstr(name)}, \"\", listOf(io.kest.apidocs.PropDoc(${kstr(step)}, $child, $required, \"\", \"\", listOf())))")
+    }
+    return "io.kest.apidocs.T.ref(${kstr(name)})"
 }
 
 private fun typeExpr(t: KSType, schemas: SchemaCollector): String {

@@ -30,7 +30,10 @@ annotation class Query(val value: String = "", val defaultValue: String = NO_DEF
 @Target(AnnotationTarget.VALUE_PARAMETER) @Retention(AnnotationRetention.RUNTIME)
 annotation class Header(val value: String = "", val defaultValue: String = NO_DEFAULT)
 
-/** Request body, decoded by the registered [Codec]. `@Body("email") email: String` takes one property of a JSON body, like NestJS `@Body("email")`. */
+/**
+ * Request body, decoded by the registered [Codec]. `@Body("email") email: String` takes one property of a JSON body, like NestJS `@Body("email")`.
+ * A dotted path takes a nested part (`@Body("user.address") address: Address`) and a number takes a list item (`@Body("items.0.sku")`).
+ */
 @Target(AnnotationTarget.VALUE_PARAMETER) @Retention(AnnotationRetention.RUNTIME)
 annotation class Body(val value: String = "")
 

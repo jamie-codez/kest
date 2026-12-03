@@ -1,13 +1,13 @@
 ---
 title: "Commander"
-description: "Command-line programs that use your services."
+description: "Command-line jobs that use your services: the @Command annotation, arguments, exit codes and help."
 ---
 {/* gen-pages */}
 
-A **command** is a class marked `@Command`, declared like a controller (listed under `controllers` in a module, no `@Injectable`). It gets the same dependency injection as the rest of the application, so a command can use your services and repositories: seed a database, reindex, send a report.
+A **command** is a class marked `@Command`. It is declared like a controller (listed under `controllers` in a module, with no `@Injectable`), so it gets the same dependency injection as the rest of the application. It can use your services and repositories. Commands suit jobs that run and exit: seed a database, send a report, rotate keys.
 
 ```kotlin
-@Command("greet", "Says hello")
+@Command("greet", "Says hello", aliases = ["hi"])
 class GreetCommand(private val greeter: Greeter) : CommandRunner {
     override fun run(args: CommandArgs): Int {
         println(greeter.hello(args.positional.firstOrNull() ?: "world", shout = args.flag("shout")))
@@ -26,26 +26,84 @@ fun main(argv: Array<String>) {
 ```
 $ shop greet Ann --shout
 HELLO, ANN!
+$ shop hi Ann                # an alias
 $ shop help                  # lists every command
 $ shop greet --help          # one command
 ```
 
-`CommandArgs` understands `--name=value`, `--name value`, `--flag`, `-f`, `-abc` (three flags), plain words, and `--` (everything after it is a word):
+## Arguments
 
-| | |
+`CommandArgs` reads the words after the command name:
+
+| Written | Means |
 |---|---|
-| `args.positional` | the words that are not options |
-| `args.flag("shout")` | `true` when `--shout` is given |
-| `args.option("to")` / `option("to", "default")` | a value or `null` / the default |
-| `args.int("limit")` | a whole number, or a clear error |
-| `args.required("token")` | the value, or the message `--token is required` |
+| `--name=value` | the option `name` with the value `value` |
+| `--name value` | the option `name`, when the next word does not start with `-` |
+| `--flag` | the option `flag` with the value `true`, when no value follows it |
+| `-f` | the option `f`, the same as `--f` |
+| `-abc` | three options: `a`, `b` and `c` |
+| `--` | ends the options. Everything after it is a plain word, even if it starts with `-` |
+| any other word | a positional word |
 
-An exception thrown by a command prints its message and exits with code 1. An unknown command prints the list.
+**A short option never takes a value.** `-o out.txt` makes `out.txt` a positional word. Write `--out out.txt` or `--out=out.txt` instead.
 
-The container is created without starting an HTTP server, so a command starts fast. Use the same `AppModule` for the server and the commands, or a smaller module for a worker.
+| Call | Returns |
+|---|---|
+| `args.positional` | the words that are not options, in order |
+| `args.flag("shout")` | `true` when the option is given and its value is not `false`. `--shout=false` gives `false` |
+| `args.option("to")` | the value, or `null` when it is not given |
+| `args.option("to", "default")` | the value, or `"default"` when it is not given |
+| `args.int("limit")` | the whole number, or `null` when not given. A value that is not a number is a command error: `--limit must be a whole number, was 'x'` |
+| `args.required("token")` | the value. When it is missing the command fails with `--token is required` |
+
+## Exit codes and error output
+
+| What happens | Output | Exit code |
+|---|---|---|
+| the command returns `n` | nothing extra | `n` |
+| a `CommandException` is thrown (by `required`, `int`, or your own `throw CommandException("...")`) | its message on stderr | `2` |
+| any other exception is thrown | `greet failed: <message>` on stderr | `1` |
+| no command is given | the command list on stderr | `2` |
+| `help`, `--help` or `-h` | the command list on stdout | `0` |
+| the command name is unknown | `Unknown command 'x'.`, then the list on stderr | `2` |
+| `<command> --help` or `-h` | the command's name and description on stdout | `0` |
+
+The list looks like this:
+
+```
+Usage: shop <command> [options]
+
+Commands:
+  greet (hi)              Says hello
+
+Run 'shop greet --help' for a command.
+```
+
+## Dependencies and the container
+
+`Kest.create<AppModule>()` builds the container without starting an HTTP server, so a command starts quickly. Use the same `AppModule` for the server and the commands, or a smaller module for a worker that only needs some of the providers.
+
+## Testing a command
+
+`Commander` takes its output streams, so a test can capture what a command prints without starting a process:
+
+```kotlin
+val out = ByteArrayOutputStream()
+val code = Commander(app, PrintStream(out), PrintStream(ByteArrayOutputStream()), program = "shop").run(listOf("greet", "Ann"))
+assertEquals(0, code)
+assertEquals("Hello, Ann\n", out.toString())
+```
+
+## Good practice
+
+- Return an exit code. A non-zero code tells a script or CI job that the work failed.
+- Throw `CommandException` for a mistake the user made, and let other exceptions carry the real error.
+- Keep a command thin: parse arguments, call a service, print the result. The service is what you test.
 
 
 ## Read more
 
 - [First steps](/docs/getting-started)
 - [Standalone applications](/docs/fundamentals/standalone-applications)
+- [REPL](/docs/recipes/repl)
+- [CLI scripts](/docs/cli/scripts)

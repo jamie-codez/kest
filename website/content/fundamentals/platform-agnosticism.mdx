@@ -1,6 +1,6 @@
 ---
 title: "Platform agnosticism"
-description: "Your code does not depend on a web server."
+description: "Your code does not depend on a web server, and you choose the engine."
 ---
 {/* gen-pages */}
 
@@ -14,27 +14,68 @@ flowchart LR
   C --- A["HttpApplication<br/>(Kest's pipeline)"]
   A --- E1[Netty engine]
   A --- E2[JDK engine]
-  A --- E3[Lambda: ServerlessHttp]
+  A --- E3[Vert.x engine]
+  A --- E4[Lambda: ServerlessHttp]
 ```
 
 An engine implements one small interface, `HttpAdapter`: it turns its native request into an `HttpRequest`, calls the application, and writes the `HttpResponse` back.
 
 | Package | Engine | Good for |
 |---|---|---|
-| `http-server-netty` | Netty: epoll, kqueue or NIO, TLS, HTTP/2, graceful shutdown, `@NonBlocking` fast path | production |
+| `http-server-netty` | Netty: epoll, kqueue or NIO, TLS, HTTP/2, graceful shutdown, `@NonBlocking` fast path, WebSockets | production |
+| `http-server-vertx` | Eclipse Vert.x: non-blocking event loops, can share a `Vertx` instance with the rest of your application | teams that already run Vert.x |
 | `http-server-jdk` | the JDK's built-in server, one virtual thread per request, no extra dependencies | tests, small tools |
 | `serverless` | AWS Lambda / API Gateway events instead of a socket | functions ([Serverless](/docs/recipes/serverless)) |
 
 ```kotlin
 app.http(NettyHttpAdapter(8080)) { ... }       // production
+app.http(VertxHttpAdapter(8080)) { ... }       // the same application on Vert.x
 app.http(JdkHttpAdapter(0)) { ... }            // port 0 picks a free port: useful in tests
 ```
 
-Both servers pass the same test suite. Beyond HTTP, the same handlers also run behind [microservice transports](/docs/messaging/transports), [WebSocket gateways](/docs/websockets/gateways), [GraphQL](/docs/graphql/quick-start) and gRPC, and the same guards, pipes and filters apply to all of them ([Execution context](/docs/fundamentals/execution-context)).
+Netty and the JDK engine pass the same test suite. The Vert.x engine passes tests of the same kind for routes, bodies, query strings, headers and streamed responses. It does not support WebSockets yet: use Netty for those.
+
+## Injecting the engine
+
+The engine does not have to be chosen in `main`. Register it as a provider of the `HttpAdapter` type, and the code that starts the server asks the container for whichever one the application was given. The choice can come from configuration, so switching servers is a setting, not a code change:
+
+```kotlin
+@Module class EngineModule { companion object {
+    fun forRoot() = DynamicModule.create(EngineModule::class) {
+        provide(HttpAdapter::class) { r ->
+            when (r.get(ConfigService::class).get<String>("server.engine", "netty")) {
+                "vertx" -> VertxHttpAdapter(port = 8080)
+                "jdk" -> JdkHttpAdapter(port = 8080)
+                else -> NettyHttpAdapter(port = 8080)
+            }
+        }
+    }
+} }
+
+fun main() {
+    val app = Kest.run<AppModule> { import(ConfigModule.forRoot(), EngineModule.forRoot()) }
+    val server = app.http(app.get(HttpAdapter::class))      // the engine the configuration chose
+    // ...
+    server.stop()
+}
+```
+
+With `server.engine=vertx` in your configuration, the same application starts on Vert.x. Nothing else changes: the controllers, guards and services are the same. A test can import a different engine in the same way, which is how the platform tests run one application on all three engines.
+
+## Vert.x
+
+`VertxHttpAdapter(port, host, vertx)` reads requests on Vert.x event loops and runs the handlers on virtual threads, so blocking code is fine in them. Pass your own `Vertx` to share its event loops and worker pools with the rest of your application; the engine then leaves it running when it stops. Without one, the engine creates a Vert.x instance and closes it on stop.
+
+```kotlin
+val vertx = Vertx.vertx()                                   // your instance, shared with other code
+val server = app.http(VertxHttpAdapter(8080, vertx = vertx))
+```
+
+Vert.x has its own WebSocket API, but Kest's WebSocket gateways are not wired to it yet: start the application on Netty when you need them.
 
 ## Writing your own engine
 
-Implement `HttpAdapter.start(app)`: listen for requests, build an `HttpRequest`, call `app.handle(request)` (it is a `suspend` function that returns the `HttpResponse`), and write it. Look at the two bundled engines for the shape. Most applications never need this.
+Implement `HttpAdapter.start(app)`: listen for requests, build an `HttpRequest`, call `app.handle(request)` (it is a `suspend` function that returns the `HttpResponse`), and write it. The Vert.x and JDK engines are short examples of the shape, and the same pattern fits any server library. Most applications never need this.
 
 ## Why it matters
 
