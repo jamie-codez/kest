@@ -17,13 +17,18 @@ import kotlin.test.*
  * ```
  * Without the variable every test here is skipped, so the default test run and CI never need a key. The tests are read-only except one
  * Firestore document, written under `kest_test_runs` and deleted again in the same test.
+ *
+ * The Firestore test uses the database named by [DATABASE_ENV] (default `(default)`). It must be a Native-mode database; a Datastore-mode
+ * database skips that test with the reason.
  */
 class FirebaseLiveTest {
     companion object {
         const val ENV = "KEST_FIREBASE_SERVICE_ACCOUNT"
+        const val DATABASE_ENV = "KEST_FIREBASE_DATABASE"
     }
 
     private val keyPath: String? = System.getenv(ENV)?.takeIf { it.isNotBlank() }
+    private val databaseId: String = System.getenv(DATABASE_ENV)?.takeIf { it.isNotBlank() } ?: "(default)"
 
     private fun requireKey(): String {
         assumeTrue(keyPath != null && File(keyPath).isFile, "Set $ENV to a service account key file to run the live Firebase tests")
@@ -60,7 +65,7 @@ class FirebaseLiveTest {
 
     @Test fun `a Firestore document is created, read back and deleted`() = withApp { app ->
         skipUnlessNativeFirestore {
-            val firestore = FirebaseFirestoreService(FirestoreClient.getFirestore(app))
+            val firestore = FirebaseFirestoreService(FirestoreClient.getFirestore(app, databaseId))
             val ref: DocumentReference = runBlocking { firestore.create("kest_test_runs", mapOf("note" to "FirebaseLiveTest")) }
             try {
                 val saved = runBlocking { firestore.findById("kest_test_runs", ref.id) }
@@ -80,7 +85,7 @@ class FirebaseLiveTest {
             block()
         } catch (e: FailedPreconditionException) {
             if (e.message?.contains("Datastore Mode") != true) throw e
-            assumeTrue(false, "the project's Firestore is in Datastore mode; create a Native-mode database to run this test")
+            assumeTrue(false, "database '$databaseId' is in Datastore mode; create a Native-mode database and set $DATABASE_ENV to its id")
         }
     }
 }
