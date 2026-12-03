@@ -2,7 +2,6 @@
 title: "Module reference"
 description: "Look up, create and load providers at run time, and what each call does when it cannot succeed."
 ---
-{/* gen-pages */}
 
 Normally a class gets what it needs in its constructor. Sometimes you must get a provider **by a type chosen at run time**, or **create an object** that no module registers. NestJS calls this `ModuleRef`. In Kest you inject the `Container`, or the `LazyModuleLoader` when you also need to load modules.
 
@@ -52,6 +51,20 @@ Reflection is used here, unlike the generated providers, so prefer constructor i
 | `CircularDependencyException` | while building providers, a cycle was found. The message lists the chain |
 | `DuplicateProviderException` | a provider key is registered twice, including by loading a module that is already loaded with new providers |
 | `KestException` | `create` was given a class with no public constructor |
+
+## Test it
+
+```kotlin
+@Test fun `get, getOrNull and create, and what each refuses`() {
+    Testing.createModule<AppModule>().use { m ->
+        val c = m.container
+        assertEquals("hi", c.get(Greeter::class).hello())
+        assertNull(c.getOrNull(NeedsGreeter::class), "getOrNull returns null for an unregistered type")
+        assertEquals("hi!", c.create(NeedsGreeter::class).greet(), "create builds an unregistered class from the container")
+        assertFailsWith<ProviderNotFoundException> { c.create(NeedsText::class) }     // a String parameter has no provider
+    }
+}
+```
 
 ## When (not) to use it
 

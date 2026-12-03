@@ -2,7 +2,6 @@
 title: "JVM languages"
 description: "Which languages you can write a Kest application in, and how each one is wired."
 ---
-{/* gen-pages */}
 
 Kest wires a Kotlin or Java application **at build time**: a KSP processor reads your annotated classes while the compiler runs and generates the connecting code. KSP only understands Kotlin and Java, so for **Scala, Groovy and Clojure** Kest has a second path that does the same job **at start-up** by reading the annotations through reflection (the `reflect` package) or, for Clojure, a small data-and-functions API.
 
@@ -16,6 +15,39 @@ Kest wires a Kotlin or Java application **at build time**: a KSP processor reads
 | Maven build | **not supported yet** (planned, next) | | |
 
 How to set each one up, with working code: [Scala, Groovy and Clojure](/docs/guides/other-jvm-languages).
+
+## The same kind of controller in each language
+
+Groovy, with a validated body and a query parameter (`examples/groovy-api`):
+
+```groovy
+@Controller("/notes")
+class NoteController {
+    private final Notes notes
+    NoteController(Notes notes) { this.notes = notes }
+
+    @Get("/count") Map<String, Integer> count() { [count: notes.all.size()] }
+    @Get("/{id}") String find(@Param("id") int id, @Query(value = "tag") String tag) { "note $id" + (tag ? " #$tag" : "") }
+    @Post("") @HttpCode(201) Map<String, Integer> add(@Validated @Body NewNote note) { [total: notes.add(note)] }
+}
+```
+
+Scala, with the same shape (`examples/scala-api`):
+
+```scala
+@Controller("/books")
+class BookController(library: Library) {
+  @Get("/count") def count(): java.util.Map[String, Int] = java.util.Map.of("count", library.count)
+  @Get("/{id}") def find(@Param("id") id: Int, @Query("verbose") verbose: java.util.Optional[java.lang.Boolean]): String = s"book $id" + (if (verbose.isPresent) " (verbose)" else "")
+  @Post("") @HttpCode(201) def add(@Validated(groups = Array[Class[_]]()) @Body book: NewBook): java.util.Map[String, Int] = java.util.Map.of("total", library.add(book))
+}
+```
+
+Java is the full application in `examples/java-api`: `BookController.java` for the controller, `AppModule.java` for the module, and `JavaApiTest.java` for the tests that run it over HTTP. Java needs `@Param("id")` and `@Query("name")` on each parameter, because the compiler does not keep parameter names.
+
+## Test it
+
+Each example project has a test that starts the application over real HTTP: `GroovyApiTest`, `ScalaApiTest` and `JavaApiTest`. Run them with `./gradlew :examples:groovy-api:test`, `:examples:scala-api:test` or `:examples:java-api:test`.
 
 ## What the start-up path gives up
 

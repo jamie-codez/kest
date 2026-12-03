@@ -368,16 +368,20 @@ A library is a normal Gradle project with its own `@Module`; an app imports it. 
 
 # ------------------------------------------------------------------ OpenAPI security
 page("openapi/security", "Security", "Describe how clients authenticate.", '''
-Mark endpoints with `@ApiBearerAuth` (or protect them with `@Authenticated` / `@Roles`), and declare **how** a client authenticates when you turn the docs on:
+Mark endpoints as secured, and declare **how** clients authenticate when you turn the docs on. The schemes appear under `components.securitySchemes` in `/docs/openapi.json`, and every secured operation lists them as alternatives: any one is enough. Postman, Swagger UI and code generators read this and offer the right sign-in.
+
+The docs only **describe** authentication. The guard that checks the token is yours: see [Authentication](/docs/security/authentication).
+
+## Declare the schemes
 
 ```kotlin
 app.http(adapter) {
     useDocs {
         title = "Shop API"
         security {
-            bearer()                                                         // Authorization: Bearer <JWT>
-            apiKey("X-API-Key")                                              // a key in a header (location = "query" or "cookie" also work)
-            basic()                                                          // Authorization: Basic ...
+            bearer()                                                   // Authorization: Bearer <JWT>
+            apiKey("X-API-Key", name = "partnerKey")                   // a key in a header
+            basic()                                                    // Authorization: Basic ...
             oauth2("https://idp.example/authorize", "https://idp.example/token", mapOf("read" to "Read data"))
             openIdConnect("https://idp.example/.well-known/openid-configuration")
         }
@@ -385,9 +389,61 @@ app.http(adapter) {
 }
 ```
 
-The schemes appear under `components.securitySchemes` in `/docs/openapi.json`, and every secured operation lists them as alternatives (any one is enough). With no `security { }` block a bearer token is assumed.
+Each scheme is stored under its `name`. The defaults are `bearerAuth`, `basicAuth`, `apiKey`, `oauth2` and `openId`, so give a second `apiKey(...)` its own `name`, or it replaces the first.
 
-Postman, Swagger UI and code generators read this and offer the right sign-in. The built-in reference site's **Authorize** button sends a bearer token; the other schemes are described in the export but not yet in its sandbox.
+With no `security { }` block, a bearer token is assumed.
+
+## What the document contains
+
+`bearer()` becomes:
+
+```json
+"bearerAuth": { "type": "http", "scheme": "bearer", "bearerFormat": "JWT" }
+```
+
+`apiKey("X-API-Key", name = "partnerKey")` becomes:
+
+```json
+"partnerKey": { "type": "apiKey", "name": "X-API-Key", "in": "header" }
+```
+
+## Secure an endpoint
+
+Mark it with `@ApiBearerAuth`. `@Role` and `@Roles` mark it as secured too:
+
+```kotlin
+@Controller("/orders")
+class OrdersController {
+    @Get fun mine(): List<Order> = ...                                 // open in the docs: no token listed
+
+    @ApiBearerAuth @Get("/{id}")
+    fun one(@Param("id") id: Long): Order = ...                        // secured
+
+    @Roles("CUSTOMER", "ADMIN") @Get("/mine/summary")
+    fun summary(): Summary = ...                                       // secured: @Roles implies it
+}
+```
+
+A secured operation lists every declared scheme as an alternative:
+
+```json
+"security": [ { "bearerAuth": [] }, { "partnerKey": [] }, { "basicAuth": [] } ]
+```
+
+An open operation has no `security` key at all.
+
+## Calling a secured endpoint
+
+```bash
+curl -H "Authorization: Bearer $TOKEN" https://shop.example/orders/1042
+curl -H "X-API-Key: $PARTNER_KEY"      https://shop.example/orders/1042
+```
+
+The built-in reference site's **Authorize** button sends a bearer token. The other schemes are described in the export, but the sandbox does not send them yet.
+
+## Test it
+
+`examples/platform-tests/src/test/kotlin/plat/OpenApiSecurityTest.kt` declares every scheme, then checks that each one appears in the export and that a secured endpoint lists all of them.
 ''' + more(("Decorators", "openapi/decorators"), ("Authentication", "security/authentication")))
 
 # ------------------------------------------------------------------ Drizzle / MikroORM
