@@ -2,7 +2,6 @@
 title: "Compression"
 description: "Send smaller responses so pages load faster and bandwidth costs less."
 ---
-{/* gen-pages */}
 
 Text (JSON, HTML, CSS) shrinks to a **fraction** of its size with **gzip**, so it travels faster. The browser says it can decompress (`Accept-Encoding: gzip`), the server compresses, the browser decompresses; nothing changes in your code.
 
@@ -14,9 +13,47 @@ Responses of at least `minBytes` are gzip-compressed for clients that send `Acce
 
 A 200 KB JSON list typically becomes 20 to 40 KB.
 
+## See it work
+
+```kotlin
+@Get("/report")
+fun report(): String = "row,value\n" + (1..2000).joinToString("\n") { "$it,${it * it}" }   // about 20 KB of text
+```
+
+```bash
+curl -s -o /dev/null -w "%{size_download} bytes\n" http://localhost:8080/report                        # sent as-is
+curl -s -o /dev/null -w "%{size_download} bytes\n" -H "Accept-Encoding: gzip" http://localhost:8080/report   # far smaller
+curl -sI -H "Accept-Encoding: gzip" http://localhost:8080/report | grep -i content-encoding                # content-encoding: gzip
+```
+
+A small response, below `minBytes`, is not compressed even when the client asks:
+
+```kotlin
+@Get("/ping") fun ping(): String = "pong"           // 4 bytes: sent as-is
+```
+
+## Test it
+
+```kotlin
+@Test fun `large text is gzip-compressed when the client accepts it`() {
+    Testing.createModule<AppModule>().use { m ->
+        val s = m.startHttp(JdkHttpAdapter(0)) { useCompression(minBytes = 1024) }
+        assertEquals("gzip", s.get("/report", mapOf("Accept-Encoding" to "gzip")).header("content-encoding"))
+        assertEquals(null, s.get("/ping", mapOf("Accept-Encoding" to "gzip")).header("content-encoding"))
+    }
+}
+```
+
 ## Compress in one place only
 
 In production you can instead compress at the **load balancer or reverse proxy** (nginx, a CDN, an ingress), which is usually faster and also handles static assets. **Do one or the other, not both**: double compression wastes CPU and can break responses.
+
+```nginx
+# nginx in front of Kest: compress here, and leave useCompression() out of the Kest config
+gzip on;
+gzip_min_length 1024;
+gzip_types application/json text/css text/plain text/html;
+```
 
 - Kest in front of Next.js ([Next.js](/docs/recipes/nextjs)): compress once, in Kest or at the edge, not in both.
 - Streaming responses and server-sent events must not be buffered for compression: skip them, or compress at the proxy with flushing enabled.

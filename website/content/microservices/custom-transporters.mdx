@@ -2,50 +2,98 @@
 title: "Custom transporters"
 description: "Add a message system Kest does not support."
 ---
-{/* gen-pages */}
 
 Built-in transports cover TCP, Redis, NATS, MQTT, RabbitMQ, Kafka and gRPC. If you use something else (a cloud queue, an in-house bus) you can add a transport. It is **two small interfaces**: messages travel as JSON **envelope strings**, and the transport only *moves* them. Kest handles everything else: finding the handler, the guard/pipe/interceptor/filter pipeline, encoding and replies.
 
-```kotlin
-class MyBusServer : MicroserviceTransport {
-    override val name = "mine"
-    override fun listen(patterns: Set<String>, handler: (String) -> String?) {
-        // subscribe to each pattern; for every message string call handler(msg):
-        //   a request returns the reply envelope to send back; an event returns null
-    }
-    override fun close() { /* disconnect */ }
-}
+## The server side
 
-class MyBusClient : ClientTransport {
-    override val name = "mine"
-    override fun connect() { /* open the connection */ }
-    override fun request(pattern: String, id: String, dataJson: String, timeout: Duration, headers: Map<String, String>): String = TODO("send, then wait for the reply or throw TimeoutException")
-    override fun publish(pattern: String, dataJson: String, headers: Map<String, String>) { /* fire and forget */ }
+```kotlin
+class MemBusServer : MicroserviceTransport {
+    override val name = "mem"
+    override fun listen(patterns: Set<String>, handler: (String, MessageMeta) -> String?) {
+        patterns.forEach { MemBus.handlers[it] = handler }          // subscribe to each pattern
+    }
+    override fun close() { MemBus.handlers.clear() }
+}
+```
+
+`listen` receives every pattern the application handles. For each message your broker delivers, call `handler(envelopeText, meta)`: for a request it returns the reply envelope to send back, and for an event it returns `null`. Call `meta.settle()` once the reply is published (or you have decided not to reply) so the broker can acknowledge the message.
+
+## The client side
+
+```kotlin
+class MemBusClient : ClientTransport {
+    override val name = "mem"
+    override fun connect() { }
+    override fun request(pattern: String, id: String, dataJson: String, timeout: Duration, headers: Map<String, String>): String {
+        val handler = MemBus.handlers[pattern] ?: return Envelope.error(id, "no handler for $pattern", 404)
+        return handler(Envelope.request(pattern, id, dataJson, null, headers), MessageMeta.NONE) ?: error("no reply for $pattern")
+    }
+    override fun publish(pattern: String, dataJson: String, headers: Map<String, String>) {
+        MemBus.handlers[pattern]?.invoke(Envelope.request(pattern, null, dataJson, null, headers), MessageMeta.NONE)
+    }
     override fun close() { }
 }
+```
 
-app.microservice(MyBusServer())
-val client = ClientProxy(MyBusClient()) { app.get(Codec::class) }
+`Envelope.request` builds the JSON request in the NestJS format, so a Kest service and a NestJS caller can share the transport. `Envelope.error` builds an error reply. A real transport sends the envelope over the wire and waits for the reply with the same `id`; the in-memory bus above calls the handler directly, which is enough to show the shape.
+
+## Use it
+
+```kotlin
+val service = Kest.create<AppModule>()
+val running = service.microservice(MemBusServer())           // serve the @MessagePattern and @EventPattern handlers
+
+val client = ClientProxy(MemBusClient(), { service.get(Codec::class) }, Duration.ofSeconds(5))
+val order = client.send<Order>("orders.find", "o1")          // a typed reply
+client.emit("orders.placed", Order("o2", 9))                 // an event
+
+running.close()
+```
+
+The handlers are ordinary `@MessagePattern` and `@EventPattern` methods:
+
+```kotlin
+@Injectable
+class OrderHandlers {
+    @MessagePattern("orders.find") fun find(id: String): Order = Order(id, 42)
+    @EventPattern("orders.placed") fun onPlaced(e: Order) { ... }
+}
 ```
 
 ## What you implement
 
 | Interface | Methods | Job |
 |---|---|---|
-| `MicroserviceTransport` (server) | `listen(patterns, handler)`, `close()` | receive messages for the patterns; give each to `handler(messageText)`; for a request, send back the string it returns |
+| `MicroserviceTransport` (server) | `listen(patterns, handler)`, `close()` | receive messages for the patterns; give each to `handler(messageText, meta)`; for a request, send back the string it returns |
 | `ClientTransport` (caller) | `connect()`, `request(...)`, `publish(...)`, `close()` | send a request and **wait for the matching reply** (by `id`), or throw `TimeoutException`; or just publish an event |
 
-The envelope helpers (`Envelope.parse(text)`) and the router do the rest.
+The envelope helpers (`Envelope.request`, `Envelope.response`, `Envelope.error`, `Envelope.parse(text)`) and the router do the rest.
 
 ## Test it
 
-The shared contract test (`TransportContractTest`) runs the **same checks** against every built-in transport (request/reply, events, errors, guards, roles, interceptors, filters, pipes). Run it against yours: if it passes, your transport behaves like the others.
+The same example runs as `CustomTransporterDocsTest` in the microservices test suite. The test uses `MemOrder` and `MemModule` in place of the names above; the assertions are the same: a request gets its typed reply, and an event reaches its handler.
+
+```kotlin
+@Test fun `a custom transport carries requests, replies and events`() {
+    val service = Kest.create<OrdersModule>()
+    val running = service.microservice(MemBusServer())
+    try {
+        val client = ClientProxy(MemBusClient(), { service.get(Codec::class) }, Duration.ofSeconds(5))
+        assertEquals(Order("o1", 42), client.send<Order>("orders.find", "o1"))
+        client.emit("orders.placed", Order("o2", 9))
+    } finally { running.close() }
+}
+```
+
+The shared contract test (`TransportContractTest`) runs the **same checks** against every built-in transport (request/reply, events, errors, guards, roles, interceptors, filters, pipes). Run it against yours too: if it passes, your transport behaves like the others.
 
 ## Hints
 
 - Make the client **reconnect** after the broker restarts, and re-subscribe on every reconnect.
-- Never wait forever for a reply: honour `timeout`.
+- Never wait forever for a reply: honour `timeout`, and throw `TimeoutException` when it passes.
 - Carry `headers` end to end so guards work.
+- Settle every message (`meta.settle()`), even one you reject, or the broker will redeliver it.
 
 
 ## Read more

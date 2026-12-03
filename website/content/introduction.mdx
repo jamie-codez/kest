@@ -11,6 +11,27 @@ The difference is *when* the wiring happens. NestJS reads decorator metadata thr
 Kest is at version `0.4.0`, the current release. The documentation is at https://kest.rokenite.com. The test suite has over 430 tests, and it runs against real PostgreSQL, MySQL, MongoDB, Redis, Memcached, NATS, RabbitMQ, MQTT, Kafka, RustFS (S3) and SMTP servers. Several features are partial; [What is not built yet](/docs/reference/gaps) lists them without rounding up.
 </Callout>
 
+## A first controller
+
+A controller, a provider and the module that wires them. The provider is injected through the constructor, and the route is checked when the build runs:
+
+```kotlin
+@Injectable
+class GreetingService {
+    fun greet(name: String): String = "Hello, $name"
+}
+
+@Controller("/greetings")
+class GreetingController(private val greetings: GreetingService) {
+    @Get("/{name}") fun greet(@Param("name") name: String): String = greetings.greet(name)
+}
+
+@Module(providers = [GreetingService::class], controllers = [GreetingController::class])
+class AppModule
+```
+
+`GET /greetings/Ada` answers `Hello, Ada`. The [getting started guide](/docs/getting-started) turns this into a running project.
+
 ## Why the JVM changes the picture
 
 A Node.js process runs your code on one thread. A JVM process runs requests, jobs and messages **in parallel** on virtual threads, uses every core, can block without penalty, and can still be scaled across processes. Kest is built for that: components are thread-safe, queues have parallel workers, `@Async` and `@Retry` are one annotation away. Read the [Concurrency model](/docs/concurrency).

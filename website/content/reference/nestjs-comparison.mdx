@@ -106,6 +106,67 @@ Test modules: `examples/store-api`, `java-api`, `parity`, `microservices-tests`,
 | HTTP/2, raw HTTPS | Netty TLS | Partial (no HTTP/2) |
 | Prisma, Sentry, Nest Commander | | Missing |
 
+## Side by side
+
+A controller with a route parameter and a query parameter. NestJS:
+
+```typescript
+@Controller('users')
+export class UsersController {
+  constructor(private readonly users: UsersService) {}
+  @Get(':id')
+  find(@Param('id') id: string, @Query('verbose') verbose?: string) { return this.users.find(id, verbose); }
+}
+```
+
+Kest:
+
+```kotlin
+@Controller("/users")
+class UsersController(private val users: UsersService) {
+    @Get("/{id}") fun find(@Param("id") id: String, @Query("verbose") verbose: String?): String = users.find(id, verbose)
+}
+```
+
+A guard that checks a header. NestJS:
+
+```typescript
+@Injectable()
+export class ApiKeyGuard implements CanActivate {
+  canActivate(ctx: ExecutionContext): boolean { return ctx.switchToHttp().getRequest().headers['x-api-key'] === 'secret'; }
+}
+```
+
+Kest:
+
+```kotlin
+@Injectable
+class ApiKeyGuard : Guard {
+    override suspend fun canActivate(ctx: ExecutionContext): Boolean = ctx.request.header("x-api-key") == "secret"
+}
+```
+
+A module that exports a provider to another module. NestJS:
+
+```typescript
+@Module({ providers: [BillingService], exports: [BillingService] })
+export class BillingModule {}
+@Module({ imports: [BillingModule], controllers: [InvoicesController] })
+export class AppModule {}
+```
+
+Kest:
+
+```kotlin
+@Module(providers = [BillingService::class], exports = [BillingService::class]) class BillingModule
+@Module(imports = [BillingModule::class], controllers = [InvoicesController::class]) class AppModule
+```
+
+### Test it
+
+The controller and the guard are checked by `MigrationDocsTest`, which sends requests with and without the key. A module that uses a provider it does not import or export fails the build, which is checked by the processor (see [Common errors](/docs/faq/common-errors)).
+
+
 ## Beyond NestJS
 
 - Compile-time module graph and route, validator and ORM generation (KSP): wiring mistakes fail the build; no runtime reflection.

@@ -2,13 +2,16 @@
 title: "CI/CD integration"
 description: "Catch an unexpected change to the application's structure."
 ---
-{/* gen-pages */}
 
-`Devtools.graphJson(container)` writes the module graph as JSON, and `Devtools.routes(...)` the route table. Save them and compare in CI, so a pull request that adds a public endpoint or drops a guard is visible in review.
+`Devtools.graphJson(container)` writes the module graph as JSON, and `/_devtools/routes` returns the route table. Save them and compare in CI, so a pull request that adds a public endpoint or drops a guard is visible in review.
+
+## Snapshot the routes
+
+Write the route table to a file in the repository once, then fail the build when it changes:
 
 ```kotlin
 class StructureTest {
-    @Test fun `the module graph and routes have not changed`() {
+    @Test fun `the routes have not changed`() {
         val module = Testing.createModule<AppModule>()
         val server = module.startHttp(NettyHttpAdapter(0)) { useDevtools { token = "t" } }
         val routes = server.get("/_devtools/routes", mapOf("x-devtools-token" to "t")).text
@@ -16,6 +19,26 @@ class StructureTest {
     }
 }
 ```
+
+When a change is intended, regenerate the file (run the test with the snapshot removed, or copy the output into `routes.json`), and commit it with the code. The diff in the pull request then shows the new endpoint, and the reviewer sees which guards it has.
+
+## Snapshot the module graph
+
+The same idea works for the graph, using `Devtools.graphJson` directly. No HTTP server is needed:
+
+```kotlin
+@Test fun `the module graph has not changed`() {
+    val module = Testing.createModule<AppModule>()
+    val graph = Devtools.graphJson(module.container)
+    assertEquals(File("src/test/resources/graph.json").readText().trim(), graph.trim())
+}
+```
+
+## What the check catches
+
+- a new public route, or a route moved under another path (the served path is in the output, with the global prefix and module paths);
+- a guard, filter or pipe that a route lost;
+- a provider that moved to another module.
 
 A failing test with a clear diff is the CI integration: no extra service is needed, and the reviewer sees exactly which routes changed. Publishing the graph to a hosted visualiser is not built.
 

@@ -2,7 +2,6 @@
 title: "Version compatibility"
 description: "What Kest is built and tested with."
 ---
-{/* gen-pages */}
 
 | | Version |
 |---|---|
@@ -14,6 +13,30 @@ description: "What Kest is built and tested with."
 | graphql-java | 22.3 |
 | Databases tested | PostgreSQL 16, MySQL 8.0, MongoDB 7 (replica set) |
 | Brokers tested | Redis 7, NATS 2.10, MQTT (Mosquitto 2), RabbitMQ 3.13, Kafka |
+
+## A build that matches these versions
+
+```kotlin
+// build.gradle.kts
+plugins {
+    kotlin("jvm") version "2.3.21"
+    id("com.google.devtools.ksp") version "2.3.13"
+}
+
+dependencies {
+    implementation(platform("io.kest.framework:bom:<version>"))   // one version for every package
+    implementation("io.kest.framework:http-server-netty")
+    implementation("io.kest.framework:json-jackson")
+    ksp(platform("io.kest.framework:bom:<version>"))              // the BOM must be applied to ksp too
+    ksp("io.kest.framework:processor")
+}
+```
+
+Use the wrapper rather than a system Gradle, so every machine builds with the same version:
+
+```bash
+./gradlew --version          # Gradle 9.9.1 with JVM 21 or newer
+```
 
 The processor is a Kotlin Symbol Processing (KSP) plugin, so the build is Gradle with the Kotlin and KSP plugins applied, including for Java sources ([Using Kest from Java](/docs/guides/java)). All Kest artifacts share one version through the `bom`.
 
