@@ -1,67 +1,251 @@
 ---
 title: "Caching"
-description: "The cache service and interceptor, @Cacheable methods, and stores for memory, Caffeine, files, Redis and Memcached, alone or layered."
+description: "The cache service, whole-response caching, method decorators and every store: memory, Caffeine, files, Redis, Memcached and layered. How to configure, use and implement them."
 ---
 
-`cache` is `@nestjs/cache-manager`: a cache service over a pluggable byte store, an interceptor for responses, and method decorators.
+`cache` is `@nestjs/cache-manager`: a cache service over a pluggable store, an interceptor that caches whole responses, and method decorators that cache what a method returns. A store holds bytes with an optional lifetime; the service turns your objects into JSON through the application's codec and back, so every store takes every type.
+
+## Install
 
 ```kotlin
-Kest.run<AppModule> { import(CacheModule.register { ttl = Duration.ofSeconds(60); store = CaffeineCacheStore(maxEntries = 50_000) }) }
-```
-
-## Using it
-
-```kotlin
-@Injectable
-class Catalog(private val cache: CacheService, private val repo: ProductRepository) {
-    fun product(id: String): Product? = cache.wrap("product:$id", Duration.ofMinutes(5)) { repo.findById(id) ?: return null }
-    fun invalidate(id: String) = cache.delete("product:$id")
+dependencies {
+    implementation("io.kest.framework:cache")               // the service, the interceptor, in-memory and file stores
+    implementation("io.kest.framework:cache-caffeine")      // optional: a fast in-process store
+    implementation("io.kest.framework:cache-redis")         // optional: shared between instances
+    implementation("io.kest.framework:cache-memcached")     // optional: shared between instances
 }
 ```
 
-`get`, `set`, `delete`, `clear`, `has`, `wrap(key, ttl) { compute }`. Values are stored as JSON through the application's codec, so any store works.
+## Configure
+
+`CacheModule.register` takes two options:
+
+| Option | Default | Meaning |
+|---|---|---|
+| `ttl` | 5 seconds | the lifetime of an entry when you do not give one |
+| `store` | `InMemoryCacheStore()` (1000 entries) | where the entries are kept |
+
+```kotlin
+Kest.run<AppModule> {
+    import(CacheModule.register {
+        ttl = Duration.ofMinutes(5)
+        store = CaffeineCacheStore(maxEntries = 50_000)
+    })
+}
+```
+
+Choose the store from configuration, so each environment picks its own. `registerAsync` gives you the container's values:
+
+```kotlin
+Kest.run<AppModule> {
+    import(ConfigModule.forRoot())
+    import(CacheModule.registerAsync<ConfigService> { config ->
+        ttl = Duration.ofMinutes(config.getOrThrow<Long>("CACHE_TTL_MINUTES"))
+        store = RedisCacheStore(config.getOrThrow<String>("REDIS_HOST"), 6379, "shop:cache:")
+    })
+}
+```
+
+## Use the service
+
+`CacheService` is injected like any provider:
+
+| Call | What it does |
+|---|---|
+| `get<T>(key)` | the value, or `null` when missing or expired |
+| `set(key, value, ttl = default)` | stores a value; `ttl = null` keeps it until it is deleted or evicted |
+| `has(key)` | whether a value is there |
+| `delete(key)` | removes one key |
+| `clear()` | removes every key of this cache (on Redis and Memcached, only this application's keys) |
+| `wrap(key) { compute }` | the cached value, or computes it once with the default ttl and keeps it |
+| `wrap(key, ttl) { compute }` | the same, with its own lifetime |
+
+```kotlin
+@Injectable
+class ProductService(private val cache: CacheService, private val repo: ProductRepository) {
+    // cache-aside: computed once per id, kept for the default ttl
+    fun product(id: String): Product = cache.wrap("product:$id") { repo.findById(id) ?: throw NotFoundException("no product $id") }
+
+    // its own lifetime
+    fun featured(): List<Product> = cache.wrap("featured", Duration.ofMinutes(1)) { repo.featured() }
+
+    // "not found" can be cached too: wrap needs a value, so store a holder
+    private data class Lookup(val product: Product?)
+    fun maybe(id: String): Product? {
+        cache.get<Lookup>("lookup:$id")?.let { return it.product }
+        return repo.findById(id).also { cache.set("lookup:$id", Lookup(it), Duration.ofSeconds(30)) }
+    }
+
+    fun changed(id: String) = cache.delete("product:$id")
+}
+```
+
+`wrap` returns a non-null value, so a computation that finds nothing throws (or use the holder above). The module's default `ttl` applies when you do not pass one; a `wrap` call without a ttl therefore expires like any other entry.
+
+Values are stored as JSON through the application's codec, so use classes the codec can serialise.
 
 ## Whole responses
 
-```kotlin
-@UseInterceptors(CacheInterceptor::class) @CacheTtl(30) @Get("/products") fun list() = ...
-```
-
-Caches successful GETs by URL; a hit skips the handler and carries `x-cache: HIT`. `@CacheKey("all")` sets the key, `@NoCache` exempts a handler when the interceptor is global.
-
-## Method decorators
+`CacheInterceptor` caches the responses of GET routes by URL:
 
 ```kotlin
-@Injectable
-open class Directory {
-    @Cacheable("profile:{0}", ttlSeconds = 60) open fun find(id: String): Profile? = ...
-    @CachePut("profile:{0}")                   open fun rename(id: String, name: String): Profile = ...
-    @CacheEvict("profile:{0}")                 open fun forget(id: String) { ... }
-    @CacheEvict(allEntries = true)             open fun forgetAll() { ... }
+@Controller("/catalog")
+@UseInterceptors(CacheInterceptor::class)
+class CatalogController(private val products: ProductService) {
+    @CacheTtl(30) @Get("/products") fun list(): List<Product> = products.all()          // cached 30 seconds
+    @CacheKey("catalog:home") @CacheTtl(60) @Get("/home") fun home() = products.home()   // a fixed key
+    @NoCache @Get("/now") fun now() = Clock.now()                                        // never cached
 }
 ```
 
-`{0}`, `{1}`... in the key are the arguments (no key: `Class.method:` plus all of them). A `null` result is not cached. A collection result is decoded back as the declared type. Like every [method decorator](/docs/core/decorators) it needs an `open` class and methods. Several threads that miss at the same moment may each compute the value once.
+- A **hit** skips the handler and returns the stored body with `x-cache: HIT`; a **miss** runs it and returns `x-cache: MISS`.
+- Only successful GETs are stored: a `null`, a redirect or an error response is not.
+- The default key is the method, the path and the query string, sorted. `@CacheKey` replaces it.
+- `@CacheTtl(seconds)` sets the lifetime for that route; without it the module's `ttl` applies.
+- To cache every GET in the application, register the interceptor globally with `useInterceptors(CacheInterceptor::class)` in the HTTP configuration, and mark the exceptions `@NoCache`.
+
+Use `@CacheKey` or the URL only for responses that depend on the URL alone. A response that depends on the caller (the user, a language, a permission) must not share a key with other callers.
+
+## Method decorators
+
+Cache a method's result by its arguments, without touching the HTTP layer:
+
+```kotlin
+@Injectable
+open class ProfileService {
+    @Cacheable("profile:{0}", ttlSeconds = 60) open fun find(id: String): Profile? = repo.findById(id)
+    @CachePut("profile:{0}")                    open fun rename(id: String, name: String): Profile = repo.rename(id, name)
+    @CacheEvict("profile:{0}")                  open fun forget(id: String) { repo.delete(id) }
+    @CacheEvict(allEntries = true)              open fun forgetAll() { repo.deleteAll() }
+}
+```
+
+| Decorator | Behaviour |
+|---|---|
+| `@Cacheable(key, ttlSeconds)` | returns the cached value when the key is there; otherwise runs the method and stores its result. A `null` result is not stored |
+| `@CachePut(key, ttlSeconds)` | always runs the method, then stores its result under the key |
+| `@CacheEvict(key)` | runs the method, then removes the key. `allEntries = true` clears the whole cache |
+
+- `{0}`, `{1}`... in the key are the arguments. Without a key, the key is `Class.method:` followed by all the arguments.
+- The class and the methods must be `open`, like every method decorator, and the class must be a provider.
+- The result is decoded to the method's declared return type, so a list comes back as a list.
+- Calls that miss at the same moment may each compute the value once; the last write wins.
 
 ## Stores
 
-| Store | Package | Shared between instances | Notes |
-|---|---|---|---|
-| `InMemoryCacheStore(maxEntries)` | cache | no | LRU, the default |
-| `CaffeineCacheStore(maxEntries)` | cache-caffeine | no | lock-free reads, Window TinyLFU eviction, a TTL per entry |
-| `FileCacheStore(dir)` | cache | no | one file per key, survives restarts, atomic writes |
-| `RedisCacheStore(host, port, prefix)` | cache-redis | yes | `PX` expiry, scans only its own prefix |
-| `MemcachedCacheStore(servers, prefix)` | cache-memcached | yes | `clear()` bumps a version, so it never flushes a server others use; cannot list keys |
-| `LayeredCacheStore(near, far, nearTtl)` | cache | via `far` | a small local store in front of a shared one |
+| Store | Package | Shared between instances | Expiry | Notes |
+|---|---|---|---|---|
+| `InMemoryCacheStore(maxEntries)` | cache | no | per entry | least-recently-used eviction; the default |
+| `CaffeineCacheStore(maxEntries)` | cache-caffeine | no | per entry | lock-free reads; Window TinyLFU eviction, usually a better hit rate than LRU |
+| `FileCacheStore(directory)` | cache | no | per entry | one file per key; survives restarts; atomic writes |
+| `RedisCacheStore(host, port, prefix)` | cache-redis | yes | `PX` in Redis | `clear()` and `keys()` only see this application's prefix |
+| `MemcachedCacheStore(servers, prefix)` | cache-memcached | yes | seconds, capped at 30 days | `clear()` bumps a version (instant, and it never flushes a server others use); cannot list keys |
+| `LayeredCacheStore(near, far, nearTtl)` | cache | through `far` | per entry | a small local store in front of a shared one |
+
+### In memory
 
 ```kotlin
-store = LayeredCacheStore(near = CaffeineCacheStore(5_000), far = RedisCacheStore("redis", 6379), nearTtl = Duration.ofSeconds(20))
+store = InMemoryCacheStore(maxEntries = 5_000)     // the default is 1000
 ```
 
-Reads try the near store, fall back to the far one and fill the near one; writes and deletes go to both. Keep `nearTtl` short so an instance does not serve what another has already replaced.
+Per process, lost on restart. Fine for one instance and data you can recompute.
 
-Any other store (MongoDB, DynamoDB, a database table) is a few lines: implement `get`, `set(key, bytes, ttl)`, `delete`, `clear`, `keys`.
+### Caffeine
+
+```kotlin
+store = CaffeineCacheStore(maxEntries = 50_000)
+```
+
+Per process. Reads do not lock, and the size bound is enforced with a policy that keeps frequently used entries. `size` reports the entries after the background maintenance has run.
+
+### Files
+
+```kotlin
+store = FileCacheStore(File("/var/cache/shop"))
+```
+
+One file per key, written to a temporary file and moved into place, so a reader never sees half a value. Entries survive a restart of the application. Use it on one machine for more data than memory should hold; use Redis to share.
+
+### Redis
+
+```kotlin
+store = RedisCacheStore("redis", 6379, prefix = "shop:cache:")
+// or with your own pool:
+store = RedisCacheStore(JedisPool(JedisPoolConfig().apply { maxTotal = 128 }, "redis", 6379), prefix = "shop:cache:")
+```
+
+Every value lives under `prefix + key` with an expiry in Redis, so every instance reads the same entries, and other keys in the same Redis are never touched. `clear()` deletes only keys with the prefix (a scan, not a flush).
+
+### Memcached
+
+```kotlin
+store = MemcachedCacheStore("cache-1:11211,cache-2:11211", prefix = "shop:")
+```
+
+Keys are stored as `prefix + version + ":" + key`. `clear()` increments the version, which makes every old entry unreachable at once; the old entries expire by themselves. Keys longer than 200 characters (the prefix and version count) or containing spaces are hashed, so any key works. Memcached cannot list keys, so `keys()` throws: keep your own index if you need one.
+
+### Layered
+
+```kotlin
+store = LayeredCacheStore(
+    near = CaffeineCacheStore(maxEntries = 5_000),       // in this process: no network
+    far = RedisCacheStore("redis", 6379, "shop:cache:"), // shared by every instance
+    nearTtl = Duration.ofSeconds(20),
+)
+```
+
+- A read tries `near`, then `far`; a value found in `far` is copied into `near`.
+- A write or delete goes to both.
+- Keep `nearTtl` short: an instance may serve an entry for that long after another instance replaced it. That is the trade-off for taking most reads off the network.
+
+### Which one
+
+| Situation | Store |
+|---|---|
+| one instance, data you can recompute | `CaffeineCacheStore` |
+| several instances, one shared cache | `RedisCacheStore` or `MemcachedCacheStore` |
+| several instances and very hot reads | `LayeredCacheStore(CaffeineCacheStore(...), RedisCacheStore(...))` |
+| one machine, data larger than memory, keep it across restarts | `FileCacheStore` |
+
+## Implement your own store
+
+A store is any class that implements `CacheStore`:
+
+```kotlin
+interface CacheStore {
+    fun get(key: String): ByteArray?
+    fun set(key: String, value: ByteArray, ttl: Duration?)   // null ttl: keep until deleted or evicted
+    fun delete(key: String)
+    fun clear()
+    fun keys(): Collection<String>
+}
+```
+
+The contract every store meets: a missing key reads as `null`; an entry set with a ttl is not returned after it; values are opaque bytes, so binary data must survive; and the store is used from many threads at once.
+
+The simplest custom store delegates to another and adds behaviour, such as counting writes or sending them to a metrics system:
+
+```kotlin
+class CountingStore(private val inner: CacheStore) : CacheStore by inner {
+    val writes = AtomicInteger()
+    override fun set(key: String, value: ByteArray, ttl: Duration?) { writes.incrementAndGet(); inner.set(key, value, ttl) }
+}
+
+Kest.run<AppModule> { import(CacheModule.register { store = CountingStore(InMemoryCacheStore()) }) }
+```
+
+A store for a database table, a document database or any other key-value system is the same five methods.
+
+## Testing
+
+Use the in-memory store in tests, with the same service and decorators as production:
+
+```kotlin
+Testing.createModule<AppModule> { import(CacheModule.register { store = InMemoryCacheStore() }) }.use { m ->
+    m.get<ProductService>().product("p1")
+}
+```
 
 <Callout type="note" title="What is tested">
-One shared contract (miss, overwrite, TTL expiry, awkward keys, binary values, delete, clear, 16 writer threads) runs against all of these, including live Redis and Memcached, a Caffeine-over-Redis layer, and two Memcached clients sharing one cache.
+One shared contract (miss, overwrite, TTL expiry, awkward keys, binary values, delete, clear, 16 writer threads) runs against every store, including live Redis and Memcached, a Caffeine-over-Redis layer, and two Memcached clients sharing one cache. The behaviour the page describes is tested: the service API, the expiry of `wrap` with the module's default and with its own lifetime, whole-response caching over HTTP, the decorators, the layered and file stores, a custom store, and the configuration snippets.
 </Callout>

@@ -180,8 +180,8 @@ fun Container.grpc(port: Int, schema: ProtoSchema, tls: GrpcTls? = null, configu
         val def = ServerServiceDefinition.builder(serviceName)
         for (rpc in service.rpcs) {
             val b = bound.firstOrNull { h ->
-                val s = h.annotation.service.ifEmpty { (h.owner.simpleName ?: "").removeSuffix("Service").removeSuffix("Controller") }
-                (s == service.name || s == serviceName) && h.annotation.method.ifEmpty { h.method.name.replaceFirstChar { it.uppercase() } } == rpc.name
+                val s = grpcServiceName(h)
+                (s == service.name || s == serviceName) && grpcRpcName(h) == rpc.name
             } ?: run { log.warn("No @GrpcMethod handler for $serviceName/${rpc.name}"); null } ?: continue
             val path = "/$serviceName/${rpc.name}"
             val md = descriptor(schema, serviceName, rpc)

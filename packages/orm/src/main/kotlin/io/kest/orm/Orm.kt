@@ -15,10 +15,17 @@ import io.kest.core.OnShutdown
  * `Kest.run<AppModule> { override<Orm>(orm) }`; repositories bind to a connection with `@Repository(connection = "main")`.
  */
 @io.kest.core.Provided
-class Orm private constructor(private val stores: Map<String, Datastore>) : OnShutdown, AutoCloseable {
+class Orm private constructor(
+    private val stores: Map<String, Datastore>,
+    private val caches: Map<String, QueryResultCache>,
+) : OnShutdown, AutoCloseable {
+
+    /** What repositories write through: connections with a query cache drop its results after each write. [connection] returns the plain store. */
+    private val writers: Map<String, Datastore> = stores.mapValues { (name, store) -> caches[name]?.let { CachingWrites(store, it) } ?: store }
 
     class Builder {
         @PublishedApi internal val stores = LinkedHashMap<String, Datastore>()
+        @PublishedApi internal val queryCaches = LinkedHashMap<String, QueryCacheOptions>()
 
         /** Create missing tables / collections as repositories start (like TypeORM `synchronize`). For development; use migrations in production. */
         var synchronize: Boolean = false
@@ -27,9 +34,29 @@ class Orm private constructor(private val stores: Map<String, Datastore>) : OnSh
         fun add(store: Datastore) {
             if (stores.put(store.name, store) != null) throw OrmException("Two connections are named '${store.name}'")
         }
+
+        /**
+         * Caches the results of the `@QueryCache` methods of connection [connection], like TypeORM's `cache` option. The provider is the
+         * [QueryCacheOptions.store]. Configure it once per connection. The connection must be added to the same Orm (checked when it is built).
+         */
+        fun queryCache(connection: String = DEFAULT, configure: QueryCacheOptions.() -> Unit = {}) {
+            if (queryCaches.put(connection, QueryCacheOptions().apply(configure)) != null) throw OrmException("Connection '$connection' has two query caches")
+        }
     }
 
     val connections: Set<String> get() = stores.keys
+
+    /**
+     * The query cache of [connection]: [QueryResultCache.remove] and [QueryResultCache.clear] drop cached results. Throws when the
+     * connection has none configured (see [Builder.queryCache]).
+     */
+    fun queryResultCache(connection: String = DEFAULT): QueryResultCache {
+        val name = resolveConnection(connection)
+        return caches[name] ?: throw OrmException("Connection '$name' has no query cache. Add queryCache(\"$name\") { } to Orm { }")
+    }
+
+    internal fun cacheOrNull(name: String): QueryResultCache? = caches[name]
+    internal fun writerFor(name: String): Datastore = writers[name] ?: connection(name)
 
     /** [name], or when empty the application's only connection (or the one called `default`). */
     fun resolveConnection(name: String): String = when {
@@ -61,7 +88,10 @@ class Orm private constructor(private val stores: Map<String, Datastore>) : OnSh
         operator fun invoke(configure: Builder.() -> Unit): Orm {
             val b = Builder().apply(configure)
             b.stores.values.forEach { it.synchronize = b.synchronize }
-            return Orm(b.stores.toMap())
+            b.queryCaches.keys.firstOrNull { it !in b.stores }?.let {
+                throw OrmException("queryCache(\"$it\") names no connection. Configured: ${b.stores.keys.joinToString().ifEmpty { "none" }}")
+            }
+            return Orm(b.stores.toMap(), b.queryCaches.mapValues { (name, options) -> QueryResultCache(name, options) })
         }
     }
 }

@@ -128,6 +128,69 @@ Derived names are translated **at build time**: `findBy`, `readBy`, `getBy`, `qu
 
 `@NativeQuery("select * from items where name ilike :p")` passes SQL through (SQL only), `findWhere(Query...)` is the escape hatch for dynamic queries.
 
+## Query caching
+
+Like TypeORM's `cache` option: the results of the queries you mark are kept in a cache, and a write through a repository drops the cached results of its connection. The provider is any `CacheStore`, so the same code runs on memory, Caffeine, files, Redis or Memcached.
+
+```kotlin
+Kest.run<AppModule> {
+    import(OrmModule.forRoot {
+        postgres("main", url, user, password)
+        queryCache("main") {
+            store = RedisCacheStore("redis", 6379, "shop:orm:")   // the provider: any CacheStore
+            duration = Duration.ofMinutes(1)                      // lifetime when the query does not say
+        }
+    })
+}
+
+interface ProductRepository : CrudRepository<Product, String> {
+    @QueryCache(seconds = 300) fun findByCategory(category: String): List<Product>
+    @QueryCache(seconds = 60, id = "best-sellers") fun findByStatusOrderByRankAsc(status: String): List<Product>
+    fun findByName(name: String): List<Product>      // not marked: always read from the database
+}
+```
+
+Choose the provider by what the application runs on:
+
+| Store | Shared between instances | Use it when |
+|---|---|---|
+| `InMemoryCacheStore(maxEntries)` (the default) | no | one instance; the default holds 10 000 results |
+| `CaffeineCacheStore(maxEntries)` | no | one instance with hot reads |
+| `RedisCacheStore` or `MemcachedCacheStore` | yes | several instances: a write on one drops the results on all of them |
+| `LayeredCacheStore(near, far, nearTtl)` | through `far` | several instances and very hot reads |
+| `FileCacheStore(directory)` | no | results that should survive a restart |
+
+`queryCache(connection) { }` takes these options:
+
+| Option | Default | Meaning |
+|---|---|---|
+| `store` | `InMemoryCacheStore(10_000)` | where the results are kept |
+| `duration` | 30 seconds | how long a result lives when its query does not say; null keeps it until a write |
+| `alwaysEnabled` | `false` | cache every find, count and findById on the connection, not only the marked methods |
+| `invalidateOnWrite` | `true` | a write through a repository drops the connection's cached results |
+| `ignoreErrors` | `true` | a failing store is bypassed on reads, and the read goes to the database |
+| `prefix` | `kest:orm:` | the prefix of every key, so applications can share one store |
+
+`@QueryCache(seconds, id)` marks a derived method. `seconds` is its lifetime: `-1` (the default) uses the connection's `duration`, `0` keeps the result until a write. `id` names the query so it can be dropped on its own:
+
+```kotlin
+val cache = orm.queryResultCache("main")
+cache.remove(listOf("best-sellers"))   // only that query's results
+cache.clear()                          // every result of the connection
+```
+
+What is cached and what is not:
+
+- The derived finds, counts and exists methods, and the paged and cursor finders built on them. Not `@NativeQuery`, not `delete`, and not the joined loads (`findAllJoined`), which read the database every time.
+- Reads inside a transaction are never cached: they may see rows that are not committed yet.
+- A write through a repository drops the results of its connection, including the cascaded writes to related entities. That is coarse but always correct: a write to one table drops the results of the others on that connection too. Keep `duration` short for data that changes often.
+- A write through the raw `Datastore`, or through `Repository.execute`, does not drop them. Call `clear()` after such a write.
+- A write inside a transaction drops the results when the write runs, not when the transaction commits. A read by another caller between the two can keep the old row until the query's lifetime ends, so keep durations short for data written in transactions.
+
+<Callout type="note" title="What is tested">
+Against a real PostgreSQL, and Redis where it is running: a marked query is read from the database once and then served from the cache; a write drops the results; `remove` drops only the query with that id and `clear` drops everything; a query without the annotation always reads the database; a result expires after its own lifetime; reads in a transaction are not cached; a failing store is bypassed with `ignoreErrors` and reported without it; `invalidateOnWrite = false` keeps results until `clear`; `alwaysEnabled` caches the whole-table and by-id reads; every column type comes back unchanged from the cache; memory and Caffeine behave the same; and two instances sharing one Redis see each other's writes.
+</Callout>
+
 ## Guarantees
 
 - `@Unique` is enforced by the database: a violating write throws `DuplicateKeyException`.

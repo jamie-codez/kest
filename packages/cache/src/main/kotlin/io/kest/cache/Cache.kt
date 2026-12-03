@@ -98,7 +98,11 @@ class CacheService(private val store: CacheStore, private val defaultTtl: Durati
         get<T>(key, type)?.let { return it }
         return compute().also { set(key, it, ttl) }
     }
-    inline fun <reified T : Any> wrap(key: String, ttl: Duration? = null, noinline compute: () -> T): T = wrap(key, typeOf<T>(), ttl, compute)
+    /** [wrap] with the module's default lifetime (`CacheOptions.ttl`). */
+    inline fun <reified T : Any> wrap(key: String, noinline compute: () -> T): T = wrap(key, typeOf<T>(), defaultTtlValue(), compute)
+    /** [wrap] with its own lifetime. */
+    inline fun <reified T : Any> wrap(key: String, ttl: Duration, noinline compute: () -> T): T = wrap(key, typeOf<T>(), ttl, compute)
+    @PublishedApi internal fun defaultTtlValue(): Duration? = defaultTtl
 
     internal fun raw() = store
     internal fun ttl() = defaultTtl

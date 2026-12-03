@@ -1,0 +1,148 @@
+---
+title: "Response headers"
+description: "Add headers to a response from an annotation, the handler, a guard, a middleware or the response object, and know which one wins."
+---
+{/* gen-pages */}
+
+A **response header** tells the browser or client something about what you sent: what it is (`content-type`), whether it may be cached (`cache-control`), how to treat it safely (`x-frame-options`), or where to go next (`location`). Kest lets you set them in five places. Pick the one closest to where the decision is made.
+
+```kotlin
+@Controller("/reports")
+class ReportController {
+
+    // 1. A fixed header on every success of this handler
+    @Get("/today")
+    @SetHeader("Cache-Control", "no-store")
+    fun today(): Report = reports.today()
+
+    // 2. From the handler, with the context, when the value depends on the request
+    @Get("/export")
+    fun export(ctx: HttpContext): String {
+        ctx.setHeader("content-disposition", "attachment; filename=\"report.csv\"")
+        return csv()
+    }
+
+    // 3. Through the raw response, when you write the body yourself
+    @Get("/count")
+    fun count(@Response res: RawResponse) {
+        res.header("x-total", "42").type("text/plain").send("42")
+    }
+
+    // 4. Keep Kest's serialised body, but still set headers and cookies
+    @Get("/paged")
+    fun paged(@Response(passthrough = true) res: RawResponse): List<Report> {
+        res.header("x-total-count", total.toString())
+        return page()
+    }
+
+    // 5. Return the whole response object
+    @Post("/jobs")
+    fun start(): HttpResponse =
+        HttpResponse(202, mapOf("location" to "/jobs/7")).withHeader("x-job-id", "7")
+}
+```
+
+## The five places
+
+| Where | Use it when | Applies to |
+|---|---|---|
+| `@SetHeader("name", "value")` | the value is fixed for this route. Repeat the annotation for several headers | successful responses of that handler |
+| `ctx.setHeader(name, value)` | the value depends on the request. Works in a guard, an interceptor or the handler | successful and error responses |
+| `@Response res: RawResponse` with `res.header(...)` | you write the body yourself (`send`, `json`, `stream`, `redirect`) | that response |
+| `@Response(passthrough = true)` | you want headers or cookies but Kest still serialises what you return | that response |
+| `HttpResponse(...).withHeader(...)` | you return the whole response | that response |
+
+A middleware sets headers on every response, including 404s and error responses, because it wraps the whole request. See [Middleware](/docs/concepts/middleware).
+
+## Which value wins
+
+When a response has the same header from more than one place, the strongest one is kept:
+
+1. **The response object you return**, and the `content-type` Kest chooses for the returned value. This is the strongest.
+2. **`ctx.setHeader` and `RawResponse.header`**, from a guard, an interceptor or the handler. The last call for a name wins.
+3. **`@SetHeader`**, the weakest.
+
+Two consequences that surprise people:
+
+- **The return value sets its own `content-type`.** A `String` is sent as `text/plain; charset=utf-8`, and an object as JSON. So `ctx.setHeader("content-type", "text/csv")` followed by `return csv()` sends `text/plain`. To choose the type, return an `HttpResponse`, or call `res.type("text/csv")` on a `RawResponse`.
+- **A middleware that calls `withHeader` after `next(request)` replaces** any header with the same name, whatever the handler set.
+
+## Errors keep the headers you set at runtime
+
+An exception turns into an error response. Headers set with `ctx.setHeader` or `RawResponse.header` before the exception stay on that error response. That is how a rate limiter keeps `Retry-After` and `X-RateLimit-*` on the `429`. `@SetHeader` is only added to successful responses, so a header that must appear on errors too needs `ctx.setHeader` in a guard or a middleware.
+
+## Status codes and redirects
+
+- `@HttpCode(202)` sets the success status for a handler. Without it, `POST` answers `201` and a handler that returns nothing answers `204`.
+- `ctx.status(code)` and `res.status(code)` set the status at runtime and win over `@HttpCode`.
+- `@Redirect("/docs", 301)` redirects without running the body. A handler can instead return `RedirectTo("/login", 303)` to choose the target at runtime.
+- Cookies are headers too: `ctx.setCookie(ResponseCookie(...))` or `res.cookie(...)`. See [Cookies](/docs/http/cookies).
+
+```kotlin
+@Get("/old")
+@Redirect("/docs", 301)
+fun old() = Unit
+
+@Get("/login-then")
+fun then(@Query next: String): RedirectTo = RedirectTo(next, 303)
+
+@Post("/accept")
+@HttpCode(202)
+fun accept(ctx: HttpContext) {
+    ctx.status(200)   // a runtime value overrides @HttpCode
+}
+```
+
+## Names are lowercase
+
+`ctx.setHeader`, `RawResponse.header` and `@SetHeader` store names in lowercase, so `Cache-Control` and `cache-control` are one header. A header you put into an `HttpResponse` yourself keeps the spelling you wrote. Use lowercase names there too; otherwise `Cache-Control` from `withHeader` and `cache-control` from `@SetHeader` can both be sent.
+
+## Security headers in one call
+
+`useSecurityHeaders` adds the common protective headers to every response. [Security headers](/docs/security/security-headers) explains what each one prevents:
+
+| Header | Default |
+|---|---|
+| `x-content-type-options` | `nosniff` |
+| `x-dns-prefetch-control` | `off` |
+| `x-download-options` | `noopen` |
+| `x-permitted-cross-domain-policies` | `none` |
+| `cross-origin-opener-policy` | `same-origin` |
+| `cross-origin-resource-policy` | `same-origin` |
+| `strict-transport-security` | `max-age=15552000; includeSubDomains` (on by default) |
+| `x-frame-options` | `SAMEORIGIN` |
+| `referrer-policy` | `no-referrer` |
+| `content-security-policy` | not set; you provide it |
+
+```kotlin
+app.http(NettyHttpAdapter(8080)) {
+    useSecurityHeaders {
+        contentSecurityPolicy = "default-src 'self'"
+        frameOptions = "DENY"
+        hsts = false          // while you test over plain http
+    }
+}
+```
+
+A header your handler sets wins over these defaults. To change a default for every route, use the option instead of setting the header in each handler.
+
+## CORS headers
+
+`enableCors` adds the `access-control-*` headers for browsers that call your API from another origin. See [CORS](/docs/security/cors).
+
+## Good practice
+
+- Put a header in `@SetHeader` when it never changes for that route. It is the easiest to read.
+- Use `ctx.setHeader` in a guard for headers that belong to the request's outcome, such as rate-limit or authentication hints.
+- Return an `HttpResponse` only when you need the whole response, and then build every header in that one place.
+- Use lowercase names everywhere.
+
+
+## Read more
+
+- [Request headers](/docs/http/request-headers)
+- [Cookies](/docs/http/cookies)
+- [Controllers](/docs/http/controllers)
+- [CORS](/docs/security/cors)
+- [Middleware](/docs/concepts/middleware)
+- [Security headers](/docs/security/security-headers)
