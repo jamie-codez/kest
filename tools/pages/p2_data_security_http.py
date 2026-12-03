@@ -394,14 +394,15 @@ Each stream holds a virtual thread, which is cheap, so thousands of open streams
 ''' + more(("Streaming responses", "http/streaming-responses"), ("WebSocket gateways", "websockets/gateways")))
 
 page("http/http-adapters", "HTTP adapters", "Netty or the JDK server, and how requests are dispatched.", '''
-An engine implements the `HttpAdapter` interface. Kest ships two:
+An engine implements the `HttpAdapter` interface. Kest ships three:
 
 | Package | Use |
 |---|---|
-| `http-server-netty` | Netty 4.2: epoll, kqueue or NIO, pooled buffers, TLS, **HTTP/2**, body limit, idle timeout, graceful stop |
+| `http-server-netty` | Netty 4.2: epoll, kqueue or NIO, pooled buffers, TLS, **HTTP/2**, body limit, idle timeout, graceful stop, WebSockets |
+| `http-server-vertx` | Eclipse Vert.x: non-blocking event loops; can share a `Vertx` instance with your application; no WebSockets yet |
 | `http-server-jdk` | the JDK's built-in server, one virtual thread per request, zero dependencies; for tests and small services |
 
-Both run the same pipeline and pass the same test suite. The Netty options:
+Netty and the JDK engine run the same pipeline and pass the same test suite. The Vert.x engine runs the same pipeline for HTTP. The Netty options:
 
 ```kotlin
 NettyHttpAdapter(

@@ -9,6 +9,7 @@ dependencies {
     implementation(project(":http-server"))
     implementation(project(":http-server-netty"))
     implementation(project(":http-server-jdk"))
+    implementation(project(":http-server-vertx"))
     implementation(project(":json-jackson"))
     implementation(project(":websocket"))
     implementation(project(":queue"))
