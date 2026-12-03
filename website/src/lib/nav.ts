@@ -19,6 +19,7 @@ export const NAV: NavSection[] = [
     { title: "Guards", slug: "concepts/guards", status: "done" },
     { title: "Interceptors", slug: "concepts/interceptors", status: "done" },
     { title: "Custom decorators", slug: "core/decorators", status: "done" },
+    { title: "Request context", slug: "concepts/request-context", status: "done" },
   ] },
   { title: "Fundamentals", items: [
     { title: "Custom providers", slug: "fundamentals/custom-providers", status: "done" },
@@ -78,6 +79,8 @@ export const NAV: NavSection[] = [
   { title: "HTTP", items: [
     { title: "Versioning", slug: "http/versioning", status: "done" },
     { title: "Cookies", slug: "http/cookies", status: "done" },
+    { title: "Request headers", slug: "http/request-headers", status: "done" },
+    { title: "Response headers", slug: "http/response-headers", status: "done" },
     { title: "Session", slug: "http/session", status: "done" },
     { title: "File upload and streaming", slug: "http/files-streaming", status: "done" },
     { title: "Compression", slug: "http/compression", status: "done" },

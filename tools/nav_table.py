@@ -2,7 +2,7 @@
 D, P, T, N = "done", "partial", "todo", "na"
 SECTIONS = [
  ("Introduction", [("Introduction","introduction",D),("First steps","getting-started",D),("Install the framework","getting-started/installation",D),("Start with Gradle","getting-started/gradle",D),("JVM languages","getting-started/jvm-languages",D),("Scala, Groovy, Clojure","guides/other-jvm-languages",D),("Controllers","http/controllers",D),("Providers","core/providers",D),("Modules","core/modules",D),
-   ("Middleware","concepts/middleware",D),("Exception filters","concepts/exception-filters",D),("Pipes","concepts/pipes",D),("Guards","concepts/guards",D),("Interceptors","concepts/interceptors",D),("Custom decorators","core/decorators",D)]),
+   ("Middleware","concepts/middleware",D),("Exception filters","concepts/exception-filters",D),("Pipes","concepts/pipes",D),("Guards","concepts/guards",D),("Interceptors","concepts/interceptors",D),("Custom decorators","core/decorators",D),("Request context","concepts/request-context",D)]),
  ("Fundamentals", [("Custom providers","fundamentals/custom-providers",D),("Asynchronous providers","fundamentals/async-providers",D),("Dynamic modules","fundamentals/dynamic-modules",D),("Injection scopes","fundamentals/injection-scopes",D),
    ("Circular dependency","fundamentals/circular-dependency",D),("Module reference","fundamentals/module-reference",D),("Lazy-loading modules","fundamentals/lazy-loading-modules",P),("Execution context","fundamentals/execution-context",D),
    ("Lifecycle events","core/lifecycle",D),("Discovery service","fundamentals/discovery-service",D),("Platform agnosticism","fundamentals/platform-agnosticism",D),("Testing","platform/testing",D)]),
@@ -12,7 +12,7 @@ SECTIONS = [
    ("Caching","platform/cache",D),("Relations","data/relations",D),("Transactions","data/transactions",D),("Migrations","data/migrations",D),("Pagination","data/pagination",D)]),
  ("Security", [("Authentication","security/authentication",D),("JWT and JWKS","security/jwt",D),("Social login","security/social-login",D),("Authorization","security/authorization",D),("Encryption and hashing","security/hashing",D),("Security headers","security/security-headers",D),
    ("CORS","security/cors",D),("CSRF protection","security/csrf",D),("Rate limiting","security/rate-limiting",D)]),
- ("HTTP", [("Versioning","http/versioning",D),("Cookies","http/cookies",D),("Session","http/session",D),("File upload and streaming","http/files-streaming",D),("Compression","http/compression",D),("Streaming responses","http/streaming-responses",D),
+ ("HTTP", [("Versioning","http/versioning",D),("Cookies","http/cookies",D),("Request headers","http/request-headers",D),("Response headers","http/response-headers",D),("Session","http/session",D),("File upload and streaming","http/files-streaming",D),("Compression","http/compression",D),("Streaming responses","http/streaming-responses",D),
    ("Server-Sent Events","http/server-sent-events",D),("Model-View-Controller","http/views",D),("HTTP adapters","http/http-adapters",D),("Webhooks","http/webhooks",D)]),
  ("Observability", [("Overview","observability/overview",D),("SDK","observability/sdk",D),("Manual instrumentation","observability/manual-instrumentation",D),("Distributed tracing","observability/distributed-tracing",P),
    ("Error monitoring","observability/error-monitoring",D),("Dashboard","observability/dashboard",D),("Production rules","observability/production-rules",D),("MCP server","observability/mcp-server",P),("OpenTelemetry","platform/opentelemetry",P),
