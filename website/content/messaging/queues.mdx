@@ -1,63 +1,212 @@
 ---
 title: "Queues"
-description: "Background jobs with delays, retries, priorities, repeatable and cron jobs, a rate limiter and Redis for sharing."
+description: "Background jobs with delays, retries, priorities, repeatable and cron jobs and a rate limiter. In memory by default, Redis to share between instances, and how RabbitMQ and Kafka fit."
 ---
 
-`queue` is `@nestjs/bullmq`: jobs are added to a named queue and processed by workers, here one virtual thread each.
+`queue` is `@nestjs/bullmq`: jobs are added to a named queue and run by workers. Each worker is a virtual thread, so a job can block on I/O without holding a platform thread. Nothing needs to be running outside your application to start: the default store is in memory.
+
+## Install
 
 ```kotlin
+dependencies {
+    implementation("io.kest.framework:queue")          // jobs, workers and the in-memory store
+    implementation("io.kest.framework:queue-redis")    // optional: the Redis store, shared by every instance
+}
+```
+
+Apply the BOM (`platform("io.kest.framework:bom:…")`) as in [installation](/docs/getting-started/installation), so the versions line up.
+
+## Quick start: in memory
+
+Three pieces: the module, a processor that runs the jobs, and a producer that adds them.
+
+```kotlin
+data class WelcomeJob(val to: String, val name: String)
+
 @Injectable
-@Processor("emails", concurrency = 4, limitMax = 50, limitPerMillis = 1000)     // 4 at a time, at most 50 starts per second
-class EmailProcessor(private val mailer: MailerService) {
-    @Process("welcome") fun welcome(job: WelcomeJob) { mailer.sendView(listOf(job.to), "Welcome", "welcome", mapOf("name" to job.name)) }
+@Processor("emails", concurrency = 4, limitMax = 50, limitPerMillis = 1000)   // 4 at a time, at most 50 starts per second
+class EmailWorker(private val mailer: MailerService) {
+    @Process("welcome") fun welcome(job: WelcomeJob) { mailer.send(job.to, "Welcome, ${job.name}") }
     @Process("*") fun other(data: Map<String, Any?>, record: JobRecord) { /* every name not claimed above */ }
 }
 
 @Injectable
 class Signup(private val queues: QueueService) {
-    fun done(user: User) { queues.queue("emails").add("welcome", WelcomeJob(user.email, user.name), JobOptions(attempts = 3, backoff = Duration.ofSeconds(5), exponentialBackoff = true)) }
+    fun done(email: String, name: String): String =
+        queues.queue("emails").add("welcome", WelcomeJob(email, name), JobOptions(attempts = 3, backoff = Duration.ofSeconds(5), exponentialBackoff = true))
+}
+
+@Module(providers = [EmailWorker::class, Signup::class]) class AppModule
+
+Kest.run<AppModule> { import(QueueModule.forRoot()) }        // no store named: jobs live in memory
+```
+
+`add` returns the job's id. The workers start with the application and run until it stops.
+
+## Configure the store
+
+| Store | Where the jobs live | Use it when |
+|---|---|---|
+| `InMemoryQueueStore` (the default) | this process only; lost on restart | development, tests, single-instance apps where losing queued work on a restart is acceptable |
+| `RedisQueueStore` (`queue-redis`) | Redis, shared by every instance; survives restarts | more than one instance, or jobs that must survive a restart |
+| your own `QueueStore` | wherever you implement it | another backend; see [Other queues](#other-queues-rabbitmq-kafka) |
+
+**In memory** (nothing to configure):
+
+```kotlin
+Kest.run<AppModule> { import(QueueModule.forRoot()) }
+```
+
+**Redis.** Give the host, port and a key prefix. The prefix keeps this application's keys apart from anything else in the same Redis:
+
+```kotlin
+Kest.run<AppModule> {
+    import(QueueModule.forRoot { store = RedisQueueStore("redis", 6379, prefix = "shop:queue") })
 }
 ```
 
+**Redis from configuration** (the values come from the environment, as with any [config](/docs/core/configuration)):
+
 ```kotlin
-Kest.run<AppModule> { import(QueueModule.forRoot { store = RedisQueueStore("localhost", 6379) }) }       // memory by default
+Kest.run<AppModule> {
+    import(ConfigModule.forRoot())
+    import(QueueModule.forRootAsync<ConfigService> { config ->
+        store = RedisQueueStore(config.getOrThrow<String>("REDIS_HOST"), config.getOrThrow<Int>("REDIS_PORT"), "shop:queue")
+    })
+}
 ```
 
-## Job options
+With a shared store, every instance of your application runs workers on the same queue: a job goes to one of them, and the rate limit and repeatable schedule are shared too. With the in-memory store, each instance has its own queue, so jobs added on one instance run on that instance only.
 
-| Option | Meaning |
-|---|---|
-| `delay` | wait before the job may run |
-| `attempts`, `backoff`, `exponentialBackoff` | retries; the wait doubles each time when exponential |
-| `priority` | higher runs first among waiting jobs (-100 to 100 are ordered in Redis; the same in memory) |
-| `jobId` | your own id |
-| `repeat` | run again and again, below |
+## Processors
 
-A `@Process` method's first parameter is the job data (decoded from JSON); a parameter typed `JobRecord` gets the job itself. `queue.counts()` gives waiting, delayed, active, completed and failed; `failedJobs()` lists failures with their message; `queue.on("completed") { job, result -> }` listens.
+`@Processor("name")` on a class makes it the worker for that queue. `concurrency` is how many jobs run at once on this instance. Each `@Process` method runs the jobs whose name it names:
+
+- the first parameter is the job's data, decoded from JSON with the application's codec (a nullable parameter accepts `null` data);
+- a parameter typed `JobRecord` receives the job itself (its id, name, attempts so far, and the repeat key for repeatable jobs);
+- `@Process("*")` runs any job name no other method claims.
+
+A job no method claims fails with "No @Process method for job …" and is reported through `failed`, below.
+
+## Adding jobs
+
+```kotlin
+queues.queue("emails").add("welcome", WelcomeJob("ann@example.com", "Ann"), JobOptions(
+    delay = Duration.ofMinutes(10),              // not before this much time has passed
+    attempts = 3,                                // total tries, including the first
+    backoff = Duration.ofSeconds(5),             // wait before a retry...
+    exponentialBackoff = true,                   // ...doubling each time
+    priority = 5,                                // higher runs first among waiting jobs
+    jobId = "welcome-ann",                       // your own id for the job
+))
+```
+
+| Option | Default | Meaning |
+|---|---|---|
+| `delay` | none | wait before the job may run |
+| `attempts` | 1 | total tries; 1 means no retry |
+| `backoff`, `exponentialBackoff` | none | the wait before a retry; it doubles each time when exponential |
+| `priority` | 0 | higher runs first among the waiting jobs (the same order in memory and in Redis) |
+| `jobId` | a random UUID | your id for the job |
+| `repeat` | none | run again and again; see [Repeatable jobs](#repeatable-jobs) |
+
+Data is stored as JSON, so keep it to classes the codec can serialise.
+
+## Events, counts and failures
+
+```kotlin
+val emails = queues.queue("emails")
+emails.on("completed") { job, result -> log.info("${job.name} finished") }
+emails.on("retrying") { job, error -> log.warn("${job.name} will run again: $error") }
+emails.on("failed") { job, reason -> alerts.page("${job.name} failed: $reason") }
+
+emails.counts()        // waiting, delayed, active, completed, failed
+emails.failedJobs()    // each failed job with its last error message
+```
+
+- `completed` gets the job and what the handler returned.
+- `retrying` gets the job and the error of the try that failed; the job runs again after its backoff.
+- `failed` gets the job and the reason. It fires when the last attempt fails, or when no processor claims the job name.
+
+A failure after the last attempt is logged and reported to the [error hooks](/docs/reliability/resilience), and the job stays in `failedJobs()`.
 
 ## Repeatable jobs
 
 ```kotlin
-val key = queue.add("cleanup", null, JobOptions(repeat = Repeat.every(Duration.ofMinutes(10))))
-val daily = queue.add("report", null, JobOptions(repeat = Repeat.cron("0 0 9 * * MON-FRI", zone = "Europe/London")))
-queue.removeRepeatable(key)
+val key = queues.queue("maintenance").add("cleanup", null, JobOptions(repeat = Repeat.every(Duration.ofMinutes(10))))
+val daily = queues.queue("reports").add("daily", null, JobOptions(repeat = Repeat.cron("0 0 9 * * MON-FRI", zone = "Europe/London")))
+queues.queue("maintenance").removeRepeatable(key)
 ```
 
-The next run is scheduled as soon as one starts, so a slow run does not push the schedule back. The id of each run is fixed by its time, so **several instances never run the same occurrence twice**, and adding the same repeatable job at every start-up (every instance does) schedules it once. `add` returns the key to give to `removeRepeatable`. Cron expressions have 5 or 6 fields.
+- The next run is scheduled as soon as one starts, so a slow run does not push the schedule back.
+- The id of each run is fixed by its time, so **several instances never run the same occurrence twice**. Adding the same repeatable job at every start-up (every instance does) schedules it once.
+- `add` returns the key to give to `removeRepeatable`. Occurrences already waiting still run; no new ones are scheduled.
+- Cron expressions take the form shown: the example has six fields, seconds first.
+
+A repeatable job needs a processor for its queue, like any other job: the `maintenance` queue above needs a `@Processor("maintenance")` class.
 
 ## Rate limiter
 
-`limitMax` and `limitPerMillis` on `@Processor` cap how many jobs start per window across **all workers of the queue**, and across every instance when the store is shared (Redis keeps the counter). Workers wait for a slot instead of failing.
+`limitMax` and `limitPerMillis` on `@Processor` cap how many jobs start per window across **all workers of the queue**. With Redis the counter is shared, so the cap holds across every instance. A worker waits for a slot instead of failing.
 
-## Stores
+## Testing
 
-| Store | Notes |
-|---|---|
-| `InMemoryQueueStore` (default) | this process only; lost on restart |
-| `RedisQueueStore` (`queue-redis`) | survives restarts and is shared: waiting jobs in a sorted set ordered by priority then arrival, delayed jobs in another, atomic claims, a shared rate limit and repeat schedule |
+```kotlin
+Testing.createModule<AppModule> { import(QueueModule.forRoot()) }.use { m ->
+    m.get<Signup>().done("ann@example.com", "Ann")
+    // assert on what the worker did, with a short wait for the background worker
+}
+```
 
-Delivery is **at least once**: a crash during a job can run it again. Make jobs idempotent.
+The in-memory store is the default in tests too, so a queue test needs no infrastructure. Run the same test with `RedisQueueStore` to check the Redis path.
+
+## Other queues: RabbitMQ, Kafka
+
+The queue module keeps its jobs in a **`QueueStore`**: memory and Redis are the stores shipped. RabbitMQ and Kafka are **message transports** for the [microservices](/docs/messaging/microservices) module: they carry a message from one service to another, and they are how you run queues *between* services. There is no RabbitMQ or Kafka job store in the box, so the job features above (repeats, rate limits, priorities) run on memory or Redis.
+
+**A work queue between services on RabbitMQ.** The API service sends a message to a RabbitMQ queue; a worker service takes it, does the work, and acknowledges it:
+
+```kotlin
+// the worker service: handles each message from the "emails" queue
+@Injectable class MailHandlers(private val mailer: MailerService) {
+    @EventPattern("emails.welcome") fun welcome(job: WelcomeJob) { mailer.send(job.to, "Welcome, ${job.name}") }
+}
+@Module(imports = [JacksonJsonModule::class], providers = [MailHandlers::class]) class MailWorkerModule
+fun main() { createMicroservice<MailWorkerModule>(RmqOptions("amqp://user:pass@rabbit:5672", queue = "emails", prefetch = 10, deadLetterExchange = "emails.dlx")).listen().await() }
+
+// the API service: emits the job
+Kest.run<ApiModule> { import(ClientsModule.register { client("MAIL", RmqOptions("amqp://user:pass@rabbit:5672", queue = "emails")) }) }
+clients["MAIL"].emit("emails.welcome", WelcomeJob("ann@example.com", "Ann"))
+```
+
+A message is acknowledged only after its handler has finished; a handler that fails for good sends the message to the dead-letter exchange. Full options and behaviour: [RabbitMQ](/docs/microservices/rabbitmq).
+
+**An event log on Kafka.** Producers append events to a topic that consumers read in their own pace and can replay. Each service reads it as its own consumer group:
+
+```kotlin
+@Injectable class OrderEvents { @EventPattern("orders.placed") fun placed(e: OrderPlaced) { /* update stock */ } }
+@Module(imports = [JacksonJsonModule::class], providers = [OrderEvents::class]) class StockModule
+fun main() { createMicroservice<StockModule>(KafkaOptions("kafka:9092", groupId = "stock", fromBeginning = true)).listen().await() }
+```
+
+Full options and behaviour: [Kafka](/docs/microservices/kafka).
+
+**Your own job store.** To run the job features on another backend, implement `QueueStore`. The contract is at-least-once, with each job given to one worker at a time: `enqueue`, `take` (wait for a due job and mark it active), `complete`, `release` (a retry is scheduled), `fail`, `counts`, `failed` and `nextSeq`. Repeats, rate limits and their removal have defaults you can override. Delegating to a store you already have is the smallest version:
+
+```kotlin
+class AuditedStore(private val inner: QueueStore) : QueueStore by inner {
+    override fun enqueue(job: JobRecord) { audit.record(job.name); inner.enqueue(job) }
+}
+Kest.run<AppModule> { import(QueueModule.forRoot { store = AuditedStore(InMemoryQueueStore()) }) }
+```
+
+## Stores in detail
+
+- **`InMemoryQueueStore`**: a priority queue per queue name, guarded by a lock. Fast and simple; nothing is kept across a restart.
+- **`RedisQueueStore(host, port, prefix)`**: waiting jobs in a sorted set ordered by priority then arrival, delayed jobs in another set, atomic claims with `BZPOPMIN`, and the rate counter and repeat schedule in Redis, so they hold across instances. Every key starts with your prefix. `flush()` is for tests only.
+
+Delivery is **at least once**: a crash during a job can run it again. Make jobs idempotent (a job that sends an email should record that it did, under the job's id).
 
 <Callout type="note" title="Not built">
-Job dependencies and flows, pausing a queue, progress reporting, a dashboard, and moving a failed job back with one call.
+Job dependencies and flows, pausing a queue, progress reporting, a dashboard, moving a failed job back with one call, and a RabbitMQ or Kafka job store.
 </Callout>

@@ -22,6 +22,6 @@ class CaffeineCacheStore @JvmOverloads constructor(maxEntries: Long = 10_000) : 
     override fun delete(key: String) { cache.invalidate(key) }
     override fun clear() = cache.invalidateAll()
     override fun keys(): Collection<String> = cache.asMap().keys.toList()
-    /** Number of entries (approximate while writers are active). */
-    val size: Long get() = cache.estimatedSize()
+    /** Number of entries, after Caffeine has applied the size bound and expiry (it does both in the background, so this runs that maintenance first). */
+    val size: Long get() { cache.cleanUp(); return cache.estimatedSize() }
 }

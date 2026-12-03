@@ -157,6 +157,7 @@ export const NAV: NavSection[] = [
   { title: "Microservices", items: [
     { title: "Overview", slug: "messaging/microservices", status: "done" },
     { title: "Transports compared", slug: "messaging/transports", status: "done" },
+    { title: "TCP", slug: "microservices/tcp", status: "done" },
     { title: "Redis", slug: "microservices/redis", status: "done" },
     { title: "MQTT", slug: "microservices/mqtt", status: "done" },
     { title: "NATS", slug: "microservices/nats", status: "done" },
