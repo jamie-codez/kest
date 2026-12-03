@@ -344,20 +344,64 @@ Open `/docs` for the site with a **Try it** panel on every endpoint, `/docs/open
 ''' + more(("Introduction", "platform/api-docs"), ("Decorators", "openapi/decorators"), ("Versioning", "http/versioning")))
 
 page("openapi/decorators", "Decorators", "Mark endpoints as secured or hidden.", '''
-Two annotations control **who sees what** in the documentation:
+Two annotations control **who sees what** in the documentation. They change only the docs: enforcement is still your guards' job.
 
 | Annotation | On | Effect |
 |---|---|---|
 | `@ApiBearerAuth` | controller or handler | marks it as needing a bearer token; the **Authorize** button in the reference then sends it |
 | `@ApiHidden` | controller or handler | leaves it out of the reference and the export |
 
+## Mark endpoints as secured
+
 ```kotlin
-@Controller("/admin") @ApiBearerAuth @ApiHidden class InternalController { ... }       // needs a token, and is not documented publicly
+@Controller("/products")
+class ProductsController {
+    @Get
+    fun list(): List<Product> = ...                                     // open in the docs
+
+    @ApiBearerAuth @Post
+    fun create(@Body dto: ProductDto): Product = ...                    // secured in the docs; a guard you wrote enforces it
+
+    @Role("ADMIN") @Delete("/{id}")
+    fun delete(@Param("id") id: Long) = ...                             // secured: @Role marks it too
+}
 ```
 
-- `@Authenticated`, `@Role` and `@Roles` **imply** `@ApiBearerAuth`: an endpoint guarded that way is already shown as secured. Use the annotation for endpoints you protect in some other way (a guard of your own).
-- **Hidden is not secret.** `@ApiHidden` only omits the endpoint from the docs. Protect it with a guard as usual.
-- Hide **internal and operational** endpoints (health, metrics, admin tools) from the public reference.
+`@ApiBearerAuth` on the class applies to every handler in it.
 
-For the **kind** of authentication (bearer, API key, OAuth2) shown in the OpenAPI file see [Security](/docs/openapi/security).
+## Hide internal endpoints
+
+```kotlin
+@Controller("/internal") @ApiHidden
+class InternalController {
+    @Get("/cache/flush") fun flush(): String = "flushed"               // not in the export, not in the reference
+}
+
+@Controller("/orders")
+class OrdersController {
+    @ApiHidden @Get("/debug/{id}")
+    fun debug(@Param("id") id: Long): Map<String, Any?> = ...          // hidden from the docs, still served
+}
+```
+
+`@ApiHidden` on a class hides every handler in it. On a handler, it hides only that handler.
+
+## What makes an endpoint "secured"
+
+`@Role` and `@Roles` mark an operation as secured. `@Authenticated` does **not**: an endpoint protected only by `@Authenticated` shows as open in the docs until you also add `@ApiBearerAuth`.
+
+```kotlin
+@Authenticated @ApiBearerAuth @Get("/me")
+fun me(): Profile = ...
+```
+
+**Hidden is not secret.** `@ApiHidden` only omits the endpoint from the docs. Protect it with a guard as usual.
+
+Hide **internal and operational** endpoints (health, metrics, admin tools) from the public reference.
+
+For the **kind** of authentication (bearer, API key, OAuth2) shown in the OpenAPI file, see [Security](/docs/openapi/security).
+
+## Test it
+
+`DocsDecoratorsTest` in `examples/platform-tests/src/test/kotlin/plat/DocsExamplesTest.kt` checks that `@ApiBearerAuth` and `@Role` mark operations as secured, that `@Authenticated` alone does not, and that `@ApiHidden` on a class or a handler leaves those operations out of the export.
 ''' + more(("Operations", "openapi/operations"), ("Security", "openapi/security"), ("Authentication", "security/authentication")))

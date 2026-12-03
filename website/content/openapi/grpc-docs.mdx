@@ -4,18 +4,96 @@ description: "The same kind of reference site for gRPC services."
 ---
 {/* gen-pages */}
 
-Like trpc-ui for tRPC, and the OpenAPI site for REST: every service and RPC with its comments, field tables, a request skeleton, and a sandbox that calls the real server.
+Like trpc-ui for tRPC and the OpenAPI site for REST: every service and RPC with its comments, field tables, a request skeleton, and a sandbox that calls the real server. The source is the `.proto` file, so the documentation cannot drift from the contract.
 
-```kotlin
-val proto = ProtoSchema.load("protos/shop.proto")
-container.http(NettyHttpAdapter(8080)) {
-    useGrpcDocs(proto) { title = "Shop gRPC API"; targetHost = "localhost"; targetPort = 5000 }       // http://localhost:8080/grpc-docs
+## A service with comments
+
+```proto
+package demo;
+
+// Greets people.
+service Greeter {
+  // Greets someone by name.
+  rpc SayHello (HelloRequest) returns (HelloReply);
+  // Counts up, one message per step.
+  rpc Count (CountRequest) returns (stream CountReply);
+}
+
+message HelloRequest {
+  // Who to greet.
+  string name = 1;
 }
 ```
 
-- `//` comments above a service, RPC, message or field become the documentation. `GET /grpc-docs/schema.json` returns the same model.
-- The sandbox sends requests through this application (browsers cannot speak gRPC) to `targetHost:targetPort`: unary, server-streaming (cut after `maxStreamMessages`) and client-streaming calls (a list of messages), with metadata such as `authorization`. Bidirectional streams are documented but cannot be called.
-- Without `targetHost` the page is documentation only and no proxy endpoint exists. In production set `sandbox = false` or `authorize = { request -> ... }`: the sandbox lets whoever opens the page call your gRPC server.
+A `//` comment above a service, RPC, message or field becomes its documentation.
+
+## Serve it next to your app
+
+```kotlin
+val proto = ProtoSchema.load("protos/greeter.proto")
+
+val web = app.http(NettyHttpAdapter(8080)) {
+    useGrpcDocs(proto) {
+        title = "Greeter API"
+        targetHost = "localhost"          // the gRPC server the sandbox calls
+        targetPort = 5000
+        authorize = { request ->          // runs on every sandbox call
+            if (request.header("x-admin") != "yes") throw ForbiddenException("the sandbox is for administrators")
+        }
+    }
+}
+```
+
+Open `http://localhost:8080/grpc-docs` to see the reference.
+
+## What the page serves
+
+`GET /grpc-docs` is the reference page. `GET /grpc-docs/schema.json` is the same model as JSON:
+
+```json
+{
+  "title": "Greeter API",
+  "services": [
+    {
+      "fullName": "demo.Greeter",
+      "rpcs": [
+        { "name": "SayHello", "kind": "unary", "doc": "Greets someone by name.",
+          "request": { "doc": "Who to greet." } }
+      ]
+    }
+  ]
+}
+```
+
+`POST /grpc-docs/call` is the sandbox. The browser cannot speak gRPC, so this application makes the call for it:
+
+```json
+{
+  "service": "demo.Greeter",
+  "method": "SayHello",
+  "request": { "name": "Ada" },
+  "metadata": { "authorization": "Bearer eyJ..." }
+}
+```
+
+The answer is `{"ok": true, "ms": 12, "response": {...}}`, or `{"ok": false, "ms": 3, "error": "..."}` when the call fails.
+
+The sandbox calls unary RPCs, server-streaming RPCs (cut after `maxStreamMessages`, 50 by default) and client-streaming RPCs (you send a list of messages). Bidirectional streams are documented but cannot be called.
+
+## In production
+
+The sandbox lets whoever opens the page call your gRPC server. Either switch it off, which leaves documentation only, or lock it with `authorize` as above:
+
+```kotlin
+useGrpcDocs(proto) {
+    sandbox = false
+}
+```
+
+## Test it
+
+`examples/microservices-tests/src/test/kotlin/ms/GrpcDocsTest.kt` checks the schema model, the comments and a sandbox call against a real gRPC server.
+
 
 ## Read more
 
