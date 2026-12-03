@@ -13,8 +13,16 @@ internal object Cascades {
         return when {
             isNew -> store.insert(meta, stamped)
             meta.versionColumn != null -> store.update(meta, stamped)
+            // a child of a table inheritance never upserts over a row of another kind: that row is a key clash, not an update
+            meta.discriminator != null -> if (ownsRow(store, meta, meta.idOf(e))) store.update(meta, stamped) else store.insert(meta, stamped)
             else -> store.upsert(meta, stamped)
         }
+    }
+
+    /** Whether [store] holds a row with [id] that [meta] owns (soft-deleted rows included). */
+    private fun <T : Any> ownsRow(store: Datastore, meta: EntityMeta<T>, id: Any?): Boolean {
+        val (q, a) = Soft.scoped(meta, Query(Cmp(meta.idColumn.property, Op.EQ, 0)), arrayOf(id), live = false)
+        return store.count(meta, q, a) > 0
     }
 
     /** The entities in a relation property, whether it holds a list, a set or one entity; null when the property is not loaded. */
@@ -80,7 +88,7 @@ internal object Cascades {
             if (target.relations.values.none { Cascade.REMOVE in it.cascade || it.junction != null }) targetStore.delete(target, byParent, arrayOf(id))     // leaf: one statement
             else targetStore.find(target, byParent, arrayOf(id)).forEach { delete(targetStore, target, target.idOf(it)!!, storeFor) }
         }
-        return store.delete(meta, Query(Cmp(meta.idColumn.property, Op.EQ, 0)), arrayOf(id)) > 0
+        return Soft.scoped(meta, Query(Cmp(meta.idColumn.property, Op.EQ, 0)), arrayOf(id), live = false).let { (q, a) -> store.delete(meta, q, a) } > 0
     }
 
     // ---- junction links ----

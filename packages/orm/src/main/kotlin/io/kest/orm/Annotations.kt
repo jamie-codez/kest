@@ -79,6 +79,18 @@ annotation class Version
 @Target(AnnotationTarget.CLASS) @Retention(AnnotationRetention.RUNTIME)
 annotation class Repository(val value: String = "")
 
+/**
+ * Single-table inheritance. Put it on the abstract or sealed base class, which also carries `@Entity` (its table and connection).
+ * Every `@ChildEntity` class shares that table; [column] holds the class of each row. The children must be data classes
+ * declared in the same module as the base.
+ */
+@Target(AnnotationTarget.CLASS) @Retention(AnnotationRetention.RUNTIME)
+annotation class TableInheritance(val column: String = "dtype")
+
+/** A subclass of a `@TableInheritance` base. [value] is what it stores in the column (default: the class's simple name). */
+@Target(AnnotationTarget.CLASS) @Retention(AnnotationRetention.RUNTIME)
+annotation class ChildEntity(val value: String = "")
+
 /** A hand-written SQL statement for a repository method. `:name` parameters are rewritten to `?` at build time. SQL datastores only. */
 @Target(AnnotationTarget.FUNCTION) @Retention(AnnotationRetention.RUNTIME)
 annotation class NativeQuery(val value: String)

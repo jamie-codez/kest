@@ -227,6 +227,34 @@ class Lowercase : ColumnTransformer<String, String> { override fun to(value: Str
 - **Spatial:** `Point(x, y)` and `Geometry(wkt)` map to `POINT` / `GEOMETRY` columns and are converted with `ST_GeomFromText` / `ST_AsText`. Tested on MySQL; PostgreSQL needs PostGIS (`@Column(type = "geometry")`) and is untested. There is no native `point` type support and no MongoDB mapping.
 - These flags, transformers and the JSON types apply to SQL datastores. MongoDB stores converted values but ignores `select`, `insert` and `update`.
 
+## Table inheritance
+
+Like TypeORM's single-table inheritance: a base class and its subclasses share one table, and a column says which class each row is. Read the base to get every row as its own class, or a subclass to get only its rows.
+
+```kotlin
+@Entity("animals")
+@TableInheritance(column = "kind")          // the column that names each row's class (default "dtype")
+sealed class Animal {
+    abstract val name: String
+}
+
+@ChildEntity("dog")                         // stored as "dog" (default: the class's simple name)
+data class Dog(@Id @Generated val id: Long? = null, override val name: String, val breed: String? = null) : Animal()
+
+@ChildEntity("cat")
+data class Cat(@Id @Generated val id: Long? = null, override val name: String, val lives: Int = 9) : Animal()
+
+@Repository("main") interface Animals : CrudRepository<Animal, Long>
+@Repository("main") interface Dogs : CrudRepository<Dog, Long> { fun findByName(name: String): List<Dog> }
+```
+
+- `animals.findAll()` returns `Dog`s and `Cat`s. `dogs.findAll()` returns only the dogs. A dog repository cannot find, update or delete a cat, and `save` through a dog repository never changes a row's kind.
+- A column that only some children have is nullable in the shared table, and the other children's rows hold `NULL` there. A property that several children share (here `id` and `name`) is one column in the table.
+- Derived finders work on the base and on each child (`findByName` above).
+- Put `@Entity` on the base, not on the children: the table and connection come from it. Children are data classes and must be in the same module as the base.
+- Children cannot have relations or `@Index`; put `@Column(index = true)` on a column instead.
+- Tested on PostgreSQL and MySQL. It is an SQL feature: MongoDB has no table to share.
+
 ## Pagination
 
 Never return a whole table. Ask for one page:
