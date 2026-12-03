@@ -23,6 +23,8 @@ dependencies {
     ksp(project(":processor"))
     kspTest(project(":processor"))
     testImplementation(project(":http-server-jdk"))
+    testImplementation(project(":cache-caffeine"))   // query-cache providers exercised by QueryCacheTest
+    testImplementation(project(":cache-redis"))
     testImplementation(kotlin("test"))
     testImplementation("org.junit.jupiter:junit-jupiter:5.11.3")
     testRuntimeOnly("org.junit.platform:junit-platform-launcher")

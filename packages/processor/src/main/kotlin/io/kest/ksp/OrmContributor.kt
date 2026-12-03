@@ -26,6 +26,7 @@ private const val ORM_ONE_TO_MANY = "io.kest.orm.OneToMany"
 private const val ORM_MANY_TO_ONE = "io.kest.orm.ManyToOne"
 private const val ORM_MANY_TO_MANY = "io.kest.orm.ManyToMany"
 private const val ORM_NATIVE = "io.kest.orm.NativeQuery"
+private const val ORM_QUERY_CACHE = "io.kest.orm.QueryCache"
 private const val CRUD = "io.kest.orm.CrudRepository"
 
 /**
@@ -510,8 +511,13 @@ private fun method(fn: KSFunctionDeclaration, entity: KSClassDeclaration, props:
     val qparams = params.filter { it != pageParam && it != sortParam }
     val argsArray = "arrayOf<Any?>(${qparams.joinToString(", ") { it.first }})"
 
+    // @QueryCache: the result of this method is kept in the connection's query cache (derived finds, counts and exists only)
+    val cacheSpec = fn.annotation(ORM_QUERY_CACHE)?.let { a ->
+        "io.kest.orm.QueryCacheSpec(${(a.arg("seconds") as? Long) ?: -1L}L, ${kstr((a.arg("id") as? String) ?: "")})"
+    }
     val nativeSql = fn.annotation(ORM_NATIVE)?.string("value")
     if (nativeSql != null) {
+        if (cacheSpec != null) throw IllegalArgumentException("@QueryCache is not supported on a @NativeQuery method: use a derived query or a @Query method")
         val (sql, order) = rewriteNamed(nativeSql, params.map { it.first })
         val args = "arrayOf<Any?>(${order.joinToString(", ")})"
         val q = ksq(sql)
@@ -532,7 +538,8 @@ private fun method(fn: KSFunctionDeclaration, entity: KSClassDeclaration, props:
     val qi = queries.size
     val (cond, order, limit, used) = buildQuery(d, props, relationProps, qparams.size)
     if (used != qparams.size) throw IllegalArgumentException("the name '$name' needs $used argument(s) but the method declares ${qparams.size}" + if (pageParam != null || sortParam != null) " (not counting the Pageable or Sort)" else "")
-    queries += "io.kest.orm.Query(where = $cond, order = $order, limit = $limit)"
+    if (cacheSpec != null && d.verb == "delete") throw IllegalArgumentException("@QueryCache has no effect on the delete method '$name': remove it")
+    queries += "io.kest.orm.Query(where = $cond, order = $order, limit = $limit" + (cacheSpec?.let { ", cache = $it" } ?: "") + ")"
     val q = "Q$qi"
     return when (d.verb) {
         "count" -> when (retQ) { "kotlin.Long" -> "$head = queryCount($q, $argsArray)"; "kotlin.Int" -> "$head = queryCount($q, $argsArray).toInt()"

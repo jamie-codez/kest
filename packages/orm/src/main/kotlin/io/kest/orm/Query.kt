@@ -22,6 +22,8 @@ class Query(
     val order: List<Order> = emptyList(),
     val limit: Int? = null,
     val offset: Int? = null,
+    /** Set by `@QueryCache` on a derived method: its results are kept in the connection's query cache. */
+    val cache: QueryCacheSpec? = null,
 ) {
     private val compiled = ConcurrentHashMap<Any, Any>()
 
