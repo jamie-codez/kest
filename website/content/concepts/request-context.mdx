@@ -1,0 +1,92 @@
+---
+title: "Request context"
+description: "What a middleware, guard, interceptor or handler can read and write for one request, and where each value belongs."
+---
+{/* gen-pages */}
+
+Kest creates objects for each request, and every layer sees the one that fits its job. A **middleware** gets the `HttpRequest`. A **guard** or **interceptor** gets an `ExecutionContext`, which wraps the `HttpContext`. A **handler** gets the parameters you declare, or the `HttpContext` itself when you ask for it.
+
+## What `HttpRequest` holds
+
+`HttpRequest` is what came in: `method`, `path`, `query`, `headers`, `body` (bytes), `remoteAddress` (the socket peer), and `attributes`, a map that is shared by the whole request. The authentication session is stored there too.
+
+## What `HttpContext` holds
+
+`HttpContext` is what a handler works with, and it is where the response is shaped.
+
+| Member | What it is |
+|---|---|
+| `request` | the `HttpRequest` above |
+| `pathParams` | values from `{placeholders}` in the route |
+| `principal` | the signed-in caller, set by an authentication guard. `null` when nobody is signed in |
+| `session` | the session. Needs `useSession()` when the server starts |
+| `multipart`, `formFields`, `file(name)`, `files(name)` | uploads and form fields |
+| `ip` | the caller's address (see [Request headers](/docs/http/request-headers)) |
+| `cookie(name)` | a cookie from the request |
+| `setHeader(name, value)`, `setCookie(cookie)`, `status(code)` | shape the response (see [Response headers](/docs/http/response-headers)) |
+| `scope` | request-scoped providers for this request |
+| `attributes` | a map shared by the guards, interceptors, resolvers and handler of one call |
+
+A handler that needs the context declares it as a parameter:
+
+```kotlin
+@Get("/me")
+fun me(ctx: HttpContext): Principal? = ctx.principal
+```
+
+## What `ExecutionContext` adds
+
+Guards and interceptors get an `ExecutionContext`, which exposes the same request plus:
+
+| Member | What it is |
+|---|---|
+| `http` | the `HttpContext` |
+| `request` | the `HttpRequest` |
+| `principal` | read or set the caller |
+| `controller` | the controller class |
+| `handler` | the handler's name |
+| `annotation<A>()` | the decorator on the handler, or the controller's if the handler has none |
+| `annotations<A>()` | every decorator of that type, handler first |
+
+## Where a value belongs
+
+There are two maps, and they are not the same:
+
+- **`request.attributes`** is shared from the middleware onward. Use it for facts about the request, such as a tenant id or the session. Guards read it as `ctx.request.attributes`.
+- **`ctx.attributes`** lives for one handler call. Use it to pass what a guard or interceptor loaded, such as the current user, to the handler or to a parameter resolver.
+
+A middleware cannot see `ctx.attributes`, because the context does not exist yet when it runs. A guard cannot see a value that a middleware stored in a rewritten request.
+
+```kotlin
+class TenantMiddleware : Middleware {
+    override suspend fun handle(request: HttpRequest, next: suspend (HttpRequest) -> HttpResponse): HttpResponse {
+        request.attributes["tenant"] = request.header("x-tenant-id")   // the request
+        return next(request)
+    }
+}
+
+class CurrentUserGuard(private val users: UserRepository) : Guard {
+    override suspend fun canActivate(ctx: ExecutionContext): Boolean {
+        val id = ctx.principal?.id ?: return false
+        val tenant = ctx.request.attributes["tenant"] as? String ?: return false
+        ctx.http.attributes["currentUser"] = users.findInTenant(id, tenant) ?: return false   // the call
+        return true
+    }
+}
+```
+
+## Good practice
+
+- Keep facts about the request in `request.attributes`, and facts about this call in `ctx.attributes`.
+- Read the principal through `ctx.principal`, not through an attribute. Authorization guards depend on it.
+- Use a parameter decorator to turn context values into handler parameters. See [Custom decorators](/docs/core/decorators).
+- Do not store secrets in either map. They are visible to every later step of the same request.
+
+
+## Read more
+
+- [Guards](/docs/concepts/guards)
+- [Interceptors](/docs/concepts/interceptors)
+- [Middleware](/docs/concepts/middleware)
+- [Execution context](/docs/fundamentals/execution-context)
+- [Custom decorators](/docs/core/decorators)

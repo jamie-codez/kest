@@ -65,6 +65,29 @@ class CurrentUserResolver : ParamResolver<CurrentUser> {
 
 The resolver comes from the container when it is a provider (so it can take dependencies); otherwise its no-argument constructor is used. The annotation's own arguments reach `resolve`. The `kest g decorator current-user` command writes this pair.
 
+A resolver can also read anything a guard stored for this call. Here a guard loads the user from the database and stores it in `ctx.attributes`, and the decorator returns that typed object:
+
+```kotlin
+private const val CURRENT_USER = "currentUser"
+
+var HttpContext.currentUser: User?
+    get() = attributes[CURRENT_USER] as? User
+    set(value) { attributes[CURRENT_USER] = value }
+
+@ParamDecorator(GetUserResolver::class)
+@Target(AnnotationTarget.VALUE_PARAMETER) @Retention(AnnotationRetention.RUNTIME)
+annotation class GetUser
+
+class GetUserResolver : ParamResolver<GetUser> {
+    override fun resolve(annotation: GetUser, ctx: HttpContext): Any? =
+        ctx.currentUser ?: throw UnauthorizedException("Sign in first")
+}
+
+@Get("/me") fun me(@GetUser user: User) = user
+```
+
+The guard that fills it must run after the authentication guard and before the handler. See [Request context](/docs/concepts/request-context) for which map to use for a value.
+
 Built in, all of them ordinary parameter binders: `@Param`, `@Query`, `@Header`, `@Cookie`, `@Ip`, `@Body`, `@Request`, `@Response`, `@FormFile`, `@Validated`.
 
 ```kotlin
