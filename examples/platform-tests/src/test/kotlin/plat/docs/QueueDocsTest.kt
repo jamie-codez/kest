@@ -132,7 +132,10 @@ class QueueDocsTest {
                 waitFor { "red@example.com" in EmailWorker.sent }
                 assertEquals(listOf("red@example.com"), EmailWorker.sent.toList())
             }
-        } finally { store.flush(); store.close() }
+        } finally {
+            // the module closed the store already: the cleanup must not fail on a closed pool
+            runCatching { store.flush() }; runCatching { store.close() }
+        }
     }
 
     @Test fun `the configured Redis store from the docs compiles`() {
