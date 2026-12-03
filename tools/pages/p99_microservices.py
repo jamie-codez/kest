@@ -531,6 +531,9 @@ Kest follows the NestJS microservices model. This table lists each NestJS featur
 | `Transport.TCP`, `Transport.REDIS`, `Transport.NATS`, `Transport.MQTT`, `Transport.KAFKA`, `Transport.RMQ` | `TcpOptions`, `RedisOptions`, `NatsOptions`, `MqttOptions`, `KafkaOptions`, `RmqOptions` | done |
 | `Transport.GRPC` (server) | `@GrpcMethod`, streams, `grpc(...)` | done |
 | `Transport.GRPC` (`ClientGrpc`) | `GrpcClient(host, port, schema, codec)`: `unary`, `serverStream`, `clientStream`, `bidi`, by service and method name | done |
+| `url` option of `ClientGrpc` | `GrpcClient.forTarget("kest:///name")` (several hosts, round-robin, hosts can change while clients run) or `dns:///`, with `GrpcNames.update` | done |
+| Deadlines on calls | `timeout` on every call, sent as the gRPC deadline; handlers read `GrpcMetadata.remaining()`, and the calls they make inherit it | done |
+| gRPC health checking and reflection (not part of NestJS's gRPC transport) | `server.health` on every server; `grpc(port, schema, reflection = true)` | done |
 | Custom transport strategy | `MicroserviceTransport` (`listen`, `close`) and `ClientTransport` | done |
 | `@MessagePattern`, `@EventPattern` | `@MessagePattern`, `@EventPattern` | done |
 | Object patterns (`{ cmd: 'sum' }`) | `@MessagePattern("""{"cmd":"sum"}""")` and `send(mapOf(...))` | done |
