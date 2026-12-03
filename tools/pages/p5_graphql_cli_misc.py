@@ -191,49 +191,6 @@ page("recipes/crud-generator", "CRUD generator", "Generate a whole resource with
 `kest g resource orders` writes a module, controller, service, model and Create/Update DTOs, wired together: a CRUD API you can run immediately.
 ''' + more(("Usage", "cli/usage")))
 
-# ---- OpenAPI
-page("openapi/types-and-parameters", "Types and Parameters", "Request and response models, with examples.", '''
-The reference reads your handlers' **types** at build time: request bodies, parameters and results, including nested objects, lists, enums and the validation constraints (`@Size(min = 2)` appears as `minLength`, `@Pattern` as `pattern`). Annotations add descriptions and examples:
-
-| Annotation | On | Adds |
-|---|---|---|
-| `@ApiProperty(description, example)` | a DTO property | text and an example in the model |
-| `@ApiParam(description, example)` | a path, query or header parameter | text and an example |
-| `@ApiBody(description, example)` | the body parameter | text and an example |
-
-```kotlin
-data class CreateOrder(@ApiProperty("Product code", example = "A1") @NotBlank val sku: String, @ApiProperty("How many", example = "2") @Min(1) val quantity: Int)
-```
-
-Errors share one `ErrorResponse` shape. Nothing needs annotating for the reference to be correct; annotations only make it friendlier.
-''' + more(("Operations", "openapi/operations"), ("Validation", "http/validation")))
-page("openapi/operations", "Operations", "Group, name and describe endpoints.", '''
-| Annotation | On | Adds |
-|---|---|---|
-| `@ApiTag(name, description)` | controller | the section of the sidebar |
-| `@ApiOperation(summary, description, deprecated)` | handler | a title and text; a KDoc comment on the handler is used when there is none |
-| `@ApiResponse(status, description, type)` | handler | another documented response (repeatable) |
-
-```kotlin
-@Controller("/orders") @ApiTag("Orders", "Place and track orders")
-class OrdersController {
-    @ApiOperation("Place an order", "Reserves stock and charges the card.") @ApiResponse(409, "Out of stock")
-    @Post fun place(@Body order: CreateOrder): Order = ...
-}
-```
-
-Open `/docs` for the site with a **Try it** panel on every endpoint, `/docs/openapi.json` for the OpenAPI 3 export.
-''' + more(("Introduction", "platform/api-docs"), ("Decorators", "openapi/decorators")))
-page("openapi/decorators", "Decorators", "Mark endpoints as secured or hidden.", '''
-| Annotation | On | Effect |
-|---|---|---|
-| `@ApiBearerAuth` | controller or handler | marks it as needing a bearer token; the **Authorize** button in the reference then sends it |
-| `@ApiHidden` | controller or handler | leaves it out of the reference and the export |
-
-```kotlin
-@Controller("/admin") @ApiBearerAuth @ApiHidden class InternalController { ... }
-```
-''' + more(("Operations", "openapi/operations"), ("Authentication", "security/authentication")))
 page("openapi/grpc-docs", "gRPC docs", "The same kind of reference site for gRPC services.", ext("messaging/grpc", "gRPC docs: a reference site and sandbox from your .proto files") + more(("gRPC", "messaging/grpc"), ("Introduction", "platform/api-docs")))
 
 # ---- Recipes

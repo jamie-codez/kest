@@ -51,7 +51,8 @@ class OrderService(
     }
 }
 
-@ApiTag("Orders", "Placing orders is atomic: stock and order are stored together or not at all.")
+/** Placing orders is atomic: stock and order are stored together or not at all. */
+@ApiTags("Orders")
 @ApiBearerAuth
 @Controller("/orders")
 class OrdersController(private val service: OrderService, private val orders: OrderRepository) {
@@ -81,7 +82,8 @@ class OrdersController(private val service: OrderService, private val orders: Or
     fun mine(ctx: HttpContext): List<Order> = orders.findByUserIdOrderByPlacedAtDesc(ctx.principal!!.id.toLong())
 }
 
-@ApiTag("Admin", "Reads from the MySQL audit log and the MongoDB event store.")
+/** Reads from the MySQL audit log and the MongoDB event store. */
+@ApiTags("Admin")
 @ApiBearerAuth
 @Controller("/admin")
 @Role("ADMIN")

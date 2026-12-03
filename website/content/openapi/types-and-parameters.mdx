@@ -13,17 +13,22 @@ data class CreateOrder(
     @ApiProperty("Delivery notes") val note: String? = null,
 )
 
-@Post fun place(
-    @ApiBody("The order to place", example = "{\"sku\":\"A1\",\"quantity\":2}") @Body order: CreateOrder,
-    @ApiParam("Coupon code", example = "SPRING") @Query coupon: String?,
-): Order = orders.place(order, coupon)
+@ApiOperation(
+    body = ApiBody("The order to place", example = "{\"sku\":\"A1\",\"quantity\":2}"),
+    queries = [ApiQuery("coupon", "Coupon code", example = "SPRING")],
+)
+@Post fun place(@Body order: CreateOrder, @Query coupon: String?): Order = orders.place(order, coupon)
 ```
+
+The parameters and the body are described in the `@ApiOperation` above the route, not on each argument, so the handler's signature stays as it is.
 
 | Annotation | On | Adds |
 |---|---|---|
 | `@ApiProperty(description, example)` | a DTO property | text and an example in the model. `example` is a **JSON literal**: a string is `"\"A1\""`, a number is `"2"` |
-| `@ApiParam(description, example)` | a path, query or header parameter | text and an example (plain text) |
-| `@ApiBody(description, example)` | the handler | text and a full JSON example shown in the **Try it** panel |
+| `ApiBody(description, example)` in `@ApiOperation(body = …)` | the request body | text and a full JSON example shown in the **Try it** panel |
+| `ApiQuery(name, description, example)` in `@ApiOperation(queries = [...])` | a query parameter | text and an example (plain text); `name` is the key in the URL |
+| `ApiParam(name, description, example)` in `@ApiOperation(params = [...])` | a path parameter | text and an example (plain text); `name` is the placeholder in the route |
+| `ApiHeader(name, description, example)` in `@ApiOperation(headers = [...])` | a header parameter | text and an example (plain text); `name` is the header |
 
 ## What is read from the types
 

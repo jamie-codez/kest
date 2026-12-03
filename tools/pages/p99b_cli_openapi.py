@@ -191,11 +191,10 @@ The docs routes skip your global guards, so they open without a token; turn them
 
 | Annotation | On | Adds |
 |---|---|---|
-| `@ApiTag(name, description)` | controller | the section of the sidebar |
-| `@ApiOperation(summary, description, deprecated)` | handler | a title and text; a KDoc comment on the handler is used when there is none |
+| `@ApiTags(name, ...)` | controller or handler | the section of the sidebar (the controller's KDoc describes it); on a handler, the endpoint is listed under that section too |
+| `@ApiOperation(summary, description, deprecated, body, params, queries, headers)` | handler | a title, text, and its parameters and body; a KDoc comment on the handler is used when there is none |
 | `@ApiResponse(status, description, type)` | handler | another documented response (repeatable) |
 | `@ApiProperty(description, example)` | a DTO property | text and an example in the model |
-| `@ApiParam`, `@ApiBody` | parameter | text and examples |
 | `@ApiBearerAuth` | controller or handler | marks it as needing a token |
 | `@ApiHidden` | controller or handler | leaves it out |
 
@@ -251,9 +250,10 @@ Only needed when you change the site itself. `packages/api-docs/ui/build.sh` ins
 
 - **Postman / Insomnia:** import `/docs/openapi.json` to get a ready collection.
 - **Typed clients:** `npx openapi-typescript http://localhost:8080/docs/openapi.json -o api.ts` (TypeScript), or `openapi-generator` for Java, Swift and more.
+- **Groups:** each operation carries its `tags`, and the top-level `tags` list gives every section's description, so generated clients group methods the way the reference does.
 - **Contract checks in CI:** fetch the file in a test and compare it to a saved copy, so an accidental breaking change is visible in review ([Devtools: CI/CD](/docs/devtools/ci-cd) shows the same idea for routes).
 
-<Callout type="note" title="Tested">The docs routes, the spec, the OpenAPI export and the annotations are exercised in `examples/store-api` and the Java example. The theme settings, the shipped fonts and their checks are covered by `DocsThemeTest` in `examples/platform-tests`.</Callout>
+<Callout type="note" title="Tested">The docs routes, the spec and the annotations are exercised in `examples/store-api` (`ApiTest`), which also checks the tags, parameters and descriptions of the OpenAPI export. The Java example builds with the same annotations. The theme settings, the shipped fonts and their checks are covered by `DocsThemeTest` in `examples/platform-tests`.</Callout>
 ''' + more(("Types and parameters", "openapi/types-and-parameters"), ("Operations", "openapi/operations"), ("Security", "openapi/security")))
 
 page("openapi/types-and-parameters", "Types and Parameters", "Describe request and response models, with examples.", '''
@@ -266,17 +266,22 @@ data class CreateOrder(
     @ApiProperty("Delivery notes") val note: String? = null,
 )
 
-@Post fun place(
-    @ApiBody("The order to place", example = "{\\"sku\\":\\"A1\\",\\"quantity\\":2}") @Body order: CreateOrder,
-    @ApiParam("Coupon code", example = "SPRING") @Query coupon: String?,
-): Order = orders.place(order, coupon)
+@ApiOperation(
+    body = ApiBody("The order to place", example = "{\\"sku\\":\\"A1\\",\\"quantity\\":2}"),
+    queries = [ApiQuery("coupon", "Coupon code", example = "SPRING")],
+)
+@Post fun place(@Body order: CreateOrder, @Query coupon: String?): Order = orders.place(order, coupon)
 ```
+
+The parameters and the body are described in the `@ApiOperation` above the route, not on each argument, so the handler's signature stays as it is.
 
 | Annotation | On | Adds |
 |---|---|---|
 | `@ApiProperty(description, example)` | a DTO property | text and an example in the model. `example` is a **JSON literal**: a string is `"\\"A1\\""`, a number is `"2"` |
-| `@ApiParam(description, example)` | a path, query or header parameter | text and an example (plain text) |
-| `@ApiBody(description, example)` | the handler | text and a full JSON example shown in the **Try it** panel |
+| `ApiBody(description, example)` in `@ApiOperation(body = …)` | the request body | text and a full JSON example shown in the **Try it** panel |
+| `ApiQuery(name, description, example)` in `@ApiOperation(queries = [...])` | a query parameter | text and an example (plain text); `name` is the key in the URL |
+| `ApiParam(name, description, example)` in `@ApiOperation(params = [...])` | a path parameter | text and an example (plain text); `name` is the placeholder in the route |
+| `ApiHeader(name, description, example)` in `@ApiOperation(headers = [...])` | a header parameter | text and an example (plain text); `name` is the header |
 
 ## What is read from the types
 
@@ -302,23 +307,27 @@ An **operation** is one endpoint (`POST /orders`). By default Kest groups endpoi
 
 | Annotation | On | Adds |
 |---|---|---|
-| `@ApiTag(name, description)` | controller | the **section** of the sidebar (default: the class name without "Controller") |
-| `@ApiOperation(summary, description, deprecated)` | handler | a title and text; a KDoc comment on the handler is used when there is none |
+| `@ApiTags(name, ...)` | controller or handler | the **section** of the sidebar (default: the class name without "Controller"). The controller's KDoc describes the section. On a handler, the endpoint is listed under that section too, so `@ApiTags("Reports")` on one handler of an `Orders` controller puts it under both |
+| `@ApiOperation(summary, description, deprecated, body, params, queries, headers)` | handler | a title, text, and its parameters and body (see [Types and parameters](/docs/openapi/types-and-parameters)); a KDoc comment on the handler is used when there is none |
 | `@ApiResponse(status, description, type)` | handler | another documented response (repeatable); `type` is the body (`Unit::class` for none) |
 
 ```kotlin
-@Controller("/orders") @ApiTag("Orders", "Place and track orders")
+/** Place and track orders. */                                              // the section's description
+@Controller("/orders") @ApiTags("Orders")
 class OrdersController {
 
     /** Looks an order up by id. */                                         // a KDoc comment: its first sentence is the summary
     @Get("/{id}") fun find(@Param id: String): Order = ...
 
-    @ApiOperation("Place an order", "Reserves stock and charges the card.")
+    @ApiOperation(summary = "Place an order", description = "Reserves stock and charges the card.")
     @ApiResponse(409, "Out of stock", ErrorResponse::class)
     @ApiResponse(402, "Payment declined")
     @Post fun place(@Body order: CreateOrder): Order = ...
 
-    @ApiOperation("Cancel (old)", deprecated = true) @Delete("/{id}") fun cancel(@Param id: String) = ...
+    @ApiTags("Reports")                                                     // listed under Orders and under Reports
+    @Get("/totals") fun totals(): Map<String, Int> = ...
+
+    @ApiOperation(summary = "Cancel (old)", deprecated = true) @Delete("/{id}") fun cancel(@Param id: String) = ...
 }
 ```
 

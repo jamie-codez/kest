@@ -19,14 +19,16 @@ data class CreateProductDto(
     @ApiProperty("Units in stock", "25") @PositiveOrZero val stock: Int,
 )
 
-@ApiTag("Products", "The catalogue. Reading is public.")
+/** The catalogue. Reading is public. */
+@ApiTags("Products")
 @Controller("/products")
 class ProductsController(private val products: ProductRepository) {
 
     /** List products */
     @Public
+    @ApiOperation(queries = [ApiQuery("lowStock", "Only products with fewer than this many in stock", "5")])
     @Get
-    fun list(@ApiParam("Only products with fewer than this many in stock", "5") @Query lowStock: Int?): List<Product> =
+    fun list(@Query lowStock: Int?): List<Product> =
         if (lowStock != null) products.findByStockLessThan(lowStock) else products.findAll()
 
     /** Get a product */

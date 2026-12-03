@@ -2,15 +2,43 @@ package io.kest.apidocs
 
 import kotlin.reflect.KClass
 
-// Documentation annotations, in the spirit of Swagger / @nestjs/swagger. The processor reads them at build time.
+// Documentation annotations, mirroring @nestjs/swagger. The processor reads them at build time.
 
-/** Groups a controller's endpoints under a heading in the sidebar. Default: the class name without "Controller". */
-@Target(AnnotationTarget.CLASS) @Retention(AnnotationRetention.RUNTIME)
-annotation class ApiTag(val name: String, val description: String = "")
+/**
+ * Groups the endpoints of a controller under tag names, as `@ApiTags` does in @nestjs/swagger. On a class it applies to every
+ * endpoint; on a handler it adds tags to that endpoint, which then appears under each of them. A controller without it is grouped
+ * under its class name without "Controller". The KDoc of the controller describes its first tag.
+ */
+@Target(AnnotationTarget.CLASS, AnnotationTarget.FUNCTION) @Retention(AnnotationRetention.RUNTIME)
+annotation class ApiTags(vararg val value: String)
 
-/** Describes a handler. Without it, the KDoc comment is used (first sentence = summary). */
+/**
+ * Describes a handler: its summary and text (a KDoc comment is used when there is none), whether it is deprecated, and its
+ * request body, path, query and header parameters, as `@ApiOperation` with `@ApiBody`, `@ApiParam`, `@ApiQuery` and `@ApiHeader` does
+ * in @nestjs/swagger. The parameters are named as in the route.
+ */
 @Target(AnnotationTarget.FUNCTION) @Retention(AnnotationRetention.RUNTIME)
-annotation class ApiOperation(val summary: String = "", val description: String = "", val deprecated: Boolean = false)
+annotation class ApiOperation(
+    val summary: String = "",
+    val description: String = "",
+    val deprecated: Boolean = false,
+    val body: ApiBody = ApiBody(),
+    val params: Array<ApiParam> = [],
+    val queries: Array<ApiQuery> = [],
+    val headers: Array<ApiHeader> = [],
+)
+
+/** The request body of an [ApiOperation]. [example] is a full JSON document shown in the sandbox. */
+annotation class ApiBody(val description: String = "", val example: String = "")
+
+/** A path parameter of an [ApiOperation]: [name] is the placeholder in the route. [example] is plain text. */
+annotation class ApiParam(val name: String, val description: String = "", val example: String = "")
+
+/** A query parameter of an [ApiOperation]: [name] is the query-string key. [example] is plain text. */
+annotation class ApiQuery(val name: String, val description: String = "", val example: String = "")
+
+/** A header parameter of an [ApiOperation]: [name] is the header. [example] is plain text. */
+annotation class ApiHeader(val name: String, val description: String = "", val example: String = "")
 
 /** Documents a response. Repeat it for several status codes. [type] is the body type (`Unit::class`: no body). */
 @Target(AnnotationTarget.FUNCTION) @Retention(AnnotationRetention.RUNTIME) @Repeatable
@@ -20,15 +48,7 @@ annotation class ApiResponse(val status: Int, val description: String = "", val 
 @Target(AnnotationTarget.VALUE_PARAMETER, AnnotationTarget.PROPERTY, AnnotationTarget.FIELD, AnnotationTarget.FUNCTION) @Retention(AnnotationRetention.RUNTIME)
 annotation class ApiProperty(val description: String = "", val example: String = "")
 
-/** Describes a handler parameter (@Param, @Query, @Header). [example] is plain text. */
-@Target(AnnotationTarget.VALUE_PARAMETER) @Retention(AnnotationRetention.RUNTIME)
-annotation class ApiParam(val description: String = "", val example: String = "")
-
-/** Describes a handler's request body; [example] is a full JSON document shown in the sandbox. */
-@Target(AnnotationTarget.FUNCTION) @Retention(AnnotationRetention.RUNTIME)
-annotation class ApiBody(val description: String = "", val example: String = "")
-
-/** Leaves a controller or handler out of the docs. */
+/** Leaves a controller or handler out of the docs (`@ApiExcludeController` / `@ApiExcludeEndpoint` in @nestjs/swagger). */
 @Target(AnnotationTarget.CLASS, AnnotationTarget.FUNCTION) @Retention(AnnotationRetention.RUNTIME)
 annotation class ApiHidden
 

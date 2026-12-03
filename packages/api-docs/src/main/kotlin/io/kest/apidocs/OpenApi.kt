@@ -13,11 +13,12 @@ internal fun ApiSpec.toOpenApi(schemes: Map<String, Map<String, Any?>> = emptyMa
     }.let { if (t.nullable && t.kind != "object") it + ("nullable" to true) else it }
 
     val paths = linkedMapOf<String, MutableMap<String, Any?>>()
-    for (tag in tags) for (op in tag.operations) {
+    // an endpoint listed under several tags is one operation, carrying all of them
+    for (op in tags.flatMap { it.operations }.distinctBy { it.id }) {
         val d = op.doc
         val path = op.fullPath.replace(Regex("\\{([^}]+)}"), "{$1}")
         val operation = linkedMapOf<String, Any?>(
-            "tags" to listOf(tag.name), "summary" to d.summary, "description" to d.description, "operationId" to op.id,
+            "tags" to d.tags, "summary" to d.summary, "description" to d.description, "operationId" to op.id,
             "parameters" to d.params.map { p ->
                 linkedMapOf("name" to p.name, "in" to p.location, "required" to (p.required || p.location == "path"),
                     "description" to p.description, "schema" to schema(p.type)).also { m -> if (p.example.isNotEmpty()) m["example"] = p.example }
@@ -36,6 +37,7 @@ internal fun ApiSpec.toOpenApi(schemes: Map<String, Map<String, Any?>> = emptyMa
     return linkedMapOf(
         "openapi" to "3.0.3",
         "info" to mapOf("title" to title, "version" to version, "description" to description),
+        "tags" to tags.map { t -> linkedMapOf<String, Any?>("name" to t.name).also { m -> if (t.description.isNotEmpty()) m["description"] = t.description } },
         "paths" to paths,
         "components" to mapOf(
             "schemas" to schemas.mapValues { (_, s) ->

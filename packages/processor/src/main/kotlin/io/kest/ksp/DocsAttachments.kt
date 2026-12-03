@@ -11,12 +11,10 @@ import com.google.devtools.ksp.symbol.KSValueParameter
 object Features { @Volatile var docs = false }
 
 private const val DOCS = "io.kest.apidocs."
-private const val API_TAG = DOCS + "ApiTag"
+private const val API_TAGS = DOCS + "ApiTags"
 private const val API_OPERATION = DOCS + "ApiOperation"
 private const val API_RESPONSE = DOCS + "ApiResponse"
 private const val API_PROPERTY = DOCS + "ApiProperty"
-private const val API_PARAM = DOCS + "ApiParam"
-private const val API_BODY = DOCS + "ApiBody"
 private const val API_HIDDEN = DOCS + "ApiHidden"
 private const val API_BEARER = DOCS + "ApiBearerAuth"
 private const val HTTP_ROLE = "io.kest.http.Role"
@@ -37,12 +35,13 @@ class DocsAttachmentGenerator : AttachmentGenerator {
         if (decl.annotation(API_HIDDEN) != null) return null
 
         val schemas = SchemaCollector()
-        val tag = decl.annotation(API_TAG)
-        val tagName = tag?.string("name")?.ifBlank { null } ?: decl.simpleName.asString().removeSuffix("Controller")
+        val classTags = decl.annotation(API_TAGS)?.strings("value").orEmpty()
+        val defaultTag = classTags.firstOrNull() ?: decl.simpleName.asString().removeSuffix("Controller")
         val classRoles = rolesOf(decl)
-        val ops = provider.routes.filter { it.fn.annotation(API_HIDDEN) == null }.map { operation(decl, it, classRoles, schemas) }
+        val ops = provider.routes.filter { it.fn.annotation(API_HIDDEN) == null }.map { operation(decl, it, classTags, defaultTag, classRoles, schemas) }
         val items = ops.joinToString(",\n$indent        ", "listOf(\n$indent        ", "\n$indent    )")
-        return "io.kest.apidocs.ControllerDoc(tag = ${kstr(tagName)}, tagDescription = ${kstr(tag?.string("description") ?: "")}, " +
+        // the KDoc of the controller describes its first tag
+        return "io.kest.apidocs.ControllerDoc(tag = ${kstr(defaultTag)}, tagDescription = ${kstr(decl.docString?.trim().orEmpty())}, " +
             "operations = ${if (ops.isEmpty()) "listOf()" else items}, schemas = ${schemas.render()})"
     }
 
@@ -54,9 +53,11 @@ class DocsAttachmentGenerator : AttachmentGenerator {
         }
     }.toList()
 
-    private fun operation(owner: KSClassDeclaration, r: RouteInfo, classRoles: List<String>, schemas: SchemaCollector): String {
+    private fun operation(owner: KSClassDeclaration, r: RouteInfo, classTags: List<String>, defaultTag: String, classRoles: List<String>, schemas: SchemaCollector): String {
         val fn = r.fn
         val op = fn.annotation(API_OPERATION)
+        // @ApiTags on the handler adds to the controller's tags, as in @nestjs/swagger
+        val tags = (classTags + (fn.annotation(API_TAGS)?.strings("value").orEmpty())).distinct().ifEmpty { listOf(defaultTag) }
         val doc = fn.docString?.trim().orEmpty()
         val docSummary = doc.lineSequence().firstOrNull { it.isNotBlank() }?.trim()?.removeSuffix(".").orEmpty()
         val summary = op?.string("summary")?.ifBlank { null } ?: docSummary.ifBlank { humanize(fn.simpleName.asString()) }
@@ -68,15 +69,19 @@ class DocsAttachmentGenerator : AttachmentGenerator {
 
         val decorators = (fn.annotations + owner.annotations).mapNotNull { decoratorLabel(it) }.distinct().toList()
 
-        val kotlinParams = fn.parameters.associateBy { it.name?.asString() }
+        // the parameters are documented inside @ApiOperation, named as in the route
+        fun nested(name: String): Map<String, KSAnnotation> = (op?.arg(name) as? List<*>).orEmpty().filterIsInstance<KSAnnotation>().associateBy { it.string("name") }
+        val pathDocs = nested("params")
+        val queryDocs = nested("queries")
+        val headerDocs = nested("headers")
         val params = r.params.filter { it.kind == "PARAM" || it.kind == "QUERY" || it.kind == "HEADER" }.map { p ->
-            val meta = kotlinParams[p.name]?.annotation(API_PARAM) ?: fn.parameters.firstOrNull { it.name?.asString() == p.name }?.annotation(API_PARAM)
+            val meta = when (p.kind) { "PARAM" -> pathDocs[p.name]; "QUERY" -> queryDocs[p.name]; else -> headerDocs[p.name] }
             val location = when (p.kind) { "PARAM" -> "path"; "QUERY" -> "query"; else -> "header" }
             val required = p.kind == "PARAM" || !p.optional
             "io.kest.apidocs.ParamDoc(${kstr(p.name)}, ${kstr(location)}, ${typeExpr(p.type, schemas)}, $required, ${kstr(meta?.string("description") ?: "")}, ${kstr(meta?.string("example") ?: "")})"
         }
         val bodyParam = r.params.firstOrNull { it.kind == "BODY" }
-        val bodyAnn = fn.annotation(API_BODY)
+        val bodyAnn = op?.arg("body") as? KSAnnotation
         val body = bodyParam?.let { "io.kest.apidocs.BodyDoc(${bodyTypeExpr(owner, fn.simpleName.asString(), it, schemas)}, ${kstr(bodyAnn?.string("description") ?: "")}, ${kstr(bodyAnn?.string("example") ?: "")})" }
 
         val declared = fn.annotations.filter { it.fqn() == API_RESPONSE }.toList()
@@ -97,7 +102,7 @@ class DocsAttachmentGenerator : AttachmentGenerator {
         if (roles.isNotEmpty() && declared.none { it.int("status", 0) == 403 }) response(403, "The caller lacks the required role", error)
 
         return "io.kest.apidocs.OperationDoc(method = ${kstr(r.method)}, path = ${kstr(r.path)}, name = ${kstr(fn.simpleName.asString())}, " +
-            "summary = ${kstr(summary)}, description = ${kstr(description)}, deprecated = $deprecated, secured = $secured, " +
+            "tags = ${strList(tags)}, summary = ${kstr(summary)}, description = ${kstr(description)}, deprecated = $deprecated, secured = $secured, " +
             "roles = ${strList(roles)}, decorators = ${strList(decorators)}, " +
             "params = listOf(${params.joinToString(", ")}), body = ${body ?: "null"}, responses = listOf(${responses.joinToString(", ")}))"
     }

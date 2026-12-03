@@ -25,7 +25,8 @@ data class UpdateUserDto(
     @ApiProperty("Set false to block the user") val active: Boolean?,
 )
 
-@ApiTag("Users", "Accounts. Anyone can sign up; everything else is for administrators.")
+/** Accounts. Anyone can sign up; everything else is for administrators. */
+@ApiTags("Users")
 @ApiBearerAuth
 @Controller("/users")
 class UsersController(private val users: UserRepository) {
@@ -47,14 +48,16 @@ class UsersController(private val users: UserRepository) {
 
     /** List users, optionally filtered by name */
     @Role("ADMIN")
+    @ApiOperation(queries = [ApiQuery("name", "Part of the name, case-insensitive", "ann")])
     @Get
-    fun list(@ApiParam("Part of the name, case-insensitive", "ann") @Query name: String?): List<User> =
+    fun list(@Query name: String?): List<User> =
         if (name == null) users.findAll() else users.findByNameContainingOrderByCreatedAtDesc(name)
 
     /** Get a user */
     @Role("ADMIN")
+    @ApiOperation(params = [ApiParam("id", "User id", "1")])
     @Get("/{id}")
-    fun get(@ApiParam("User id", "1") @Param id: Long): User = users.findById(id) ?: throw NotFoundException("User $id not found")
+    fun get(@Param id: Long): User = users.findById(id) ?: throw NotFoundException("User $id not found")
 
     /**
      * Update a user
