@@ -20,7 +20,7 @@ import java.util.UUID
  * The query-result cache of one connection, like TypeORM's `cache` option. Choose the provider with [store]:
  * ```
  * Orm {
- *     postgres("main", "jdbc:postgresql://localhost/shop", "shop", "secret")
+ *     postgres("main", "jdbc:postgresql://localhost/shop", "shop", System.getenv("DB_PASSWORD"))
  *     queryCache("main") {
  *         store = RedisCacheStore("redis", 6379, "shop:orm:")     // any CacheStore: memory, Caffeine, files, Redis, Memcached, layered
  *         duration = Duration.ofMinutes(1)
