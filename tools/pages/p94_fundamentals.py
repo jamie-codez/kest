@@ -347,6 +347,35 @@ class BillingModule
 A forward import behaves like a normal import (the other module's exports are visible, and the module is loaded), but it is not counted when the build looks for circular imports, and the generated code reads it lazily so the two descriptors can refer to each other. Only the **module** cycle is allowed: the providers inside must not form a constructor cycle (use `ForwardRef<T>` above for that).
 
 
+## Cycles between dynamic modules (NestJS `forwardRef` in `imports`)
+
+A configurable module is built by a function call (see [Dynamic modules](/docs/fundamentals/dynamic-modules)), so the NestJS form works there exactly as written: `imports(forwardRef { Other.forRoot() })`.
+
+```kotlin
+@Module class OrdersModule { companion object {
+    fun forRoot() = DynamicModule.create(OrdersModule::class) {
+        provide(OrderService::class) { r -> OrderService(r.get(InvoiceService::class)) }
+        imports(forwardRef { BillingModule.forRoot() })        // NestJS: imports: [forwardRef(() => BillingModule)]
+    }
+} }
+
+@Module class BillingModule { companion object {
+    fun forRoot() = DynamicModule.create(BillingModule::class) {
+        provide(InvoiceService::class) { InvoiceService() }
+        imports(forwardRef { OrdersModule.forRoot() })         // the other way round: allowed
+    }
+} }
+```
+
+The other module is built the first time it is needed, and each module is registered once although both import each other. Kotlin annotations cannot hold a function call, so a `@Module` class marks its forward import with `forwardImports` instead (above). The two forms do the same job.
+
+| NestJS | Kest |
+|---|---|
+| `@Inject(forwardRef(() => B))` on a constructor parameter | a `ForwardRef<B>` parameter, or `by inject()` |
+| `imports: [forwardRef(() => Mod)]` in a `@Module` | `@Module(forwardImports = [Mod::class])` |
+| `imports: [forwardRef(() => Mod)]` in a dynamic module | `imports(forwardRef { Mod.forRoot() })` |
+
+
 ## Read more
 
 - [Providers and injection](/docs/core/providers)

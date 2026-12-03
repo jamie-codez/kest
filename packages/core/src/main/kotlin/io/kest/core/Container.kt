@@ -67,16 +67,32 @@ class DynamicModule @JvmOverloads constructor(
     val exports: List<KClass<*>> = emptyList(),
     /** NestJS `global`. Informational, as above. */
     val global: Boolean = true,
+    /** Imports written with [forwardRef], NestJS `imports: [forwardRef(() => X)]`: built when they are first needed, so two dynamic modules can import each other. */
+    val forwardImports: List<ForwardRef<DynamicModule>> = emptyList(),
 ) {
-    /** This module followed by everything it imports, depth first, each once. */
-    internal fun flatten(seen: MutableSet<DynamicModule> = java.util.Collections.newSetFromMap(java.util.IdentityHashMap())): List<DynamicModule> =
-        if (!seen.add(this)) emptyList() else listOf(this) + imports.flatMap { it.flatten(seen) }
+    /**
+     * This module followed by everything it imports, depth first, each once. A forward import whose module class is already in [seen] is not added again,
+     * which is what stops two dynamic modules that import each other from building one another forever.
+     */
+    internal fun flatten(seen: MutableSet<DynamicModule> = java.util.Collections.newSetFromMap(java.util.IdentityHashMap())): List<DynamicModule> {
+        if (!seen.add(this)) return emptyList()
+        val out = ArrayList<DynamicModule>().apply { add(this@DynamicModule) }
+        imports.forEach { out += it.flatten(seen) }
+        for (ref in forwardImports) { val m = ref.get(); if (seen.none { it.module == m.module }) out += m.flatten(seen) }
+        return out
+    }
 
     /** Builder for your own configurable modules (NestJS `static forRoot(options): DynamicModule { module, imports, providers, exports, global }`). */
     class Builder(private val module: KClass<*>) {
         private val imports = ArrayList<DynamicModule>(); private val providers = ArrayList<ProviderDef>(); private val exports = ArrayList<KClass<*>>()
+        private val forwardImports = ArrayList<ForwardRef<DynamicModule>>()
         var global: Boolean = true
         fun imports(vararg modules: DynamicModule) { imports += modules }
+        /**
+         * NestJS `imports: [forwardRef(() => OtherModule)]`, for two dynamic modules that import each other:
+         * `imports(forwardRef { OtherModule.forRoot() })`. The module is built the first time it is needed, once.
+         */
+        fun imports(vararg modules: ForwardRef<DynamicModule>) { forwardImports += modules }
         fun exports(vararg types: KClass<*>) { exports += types }
         /** A ready value: `provide(PostgresOptions::class, options)`. */
         fun <T : Any> provide(type: KClass<T>, value: T) { providers += ProviderDef(type = type, factory = { value }) }
@@ -86,7 +102,7 @@ class DynamicModule @JvmOverloads constructor(
         fun <T : Any> provide(token: Token<T>, factory: (Resolver) -> T) { providers += ProviderDef(type = Any::class, token = token, factory = factory) }
         inline fun <reified T : Any> provide(value: T) = provide(T::class, value)
         inline fun <reified T : Any> provide(noinline factory: (Resolver) -> T) = provide(T::class, factory)
-        internal fun build() = DynamicModule(module, providers.toList(), imports.toList(), exports.toList(), global)
+        internal fun build() = DynamicModule(module, providers.toList(), imports.toList(), exports.toList(), global, forwardImports.toList())
     }
 
     companion object {
