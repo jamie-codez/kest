@@ -1,10 +1,10 @@
 ---
 title: "Router module"
-description: "Put a whole module's routes under a path."
+description: "Serve a module's controllers under a path, nested, without changing the controllers."
 ---
 {/* gen-pages */}
 
-`routeModule` serves every controller of a module below a path, without touching the controllers:
+`routeModule` serves every controller of a module below a path. The controllers do not change. Mount it on the server:
 
 ```kotlin
 app.http(adapter) {
@@ -15,14 +15,31 @@ app.http(adapter) {
 }
 ```
 
-With `UsersController` at `@Controller("/list")` that gives `GET /api/dashboard/users/list`. The global prefix still comes first.
+With `UsersController` at `@Controller("/list")`, the route is `GET /api/dashboard/users/list`. The global prefix comes first, then the module paths, then the controller's own path.
 
-This lets two modules use the same controller paths: `AdminModule` and `PublicModule` can each have `@Controller("/items")` if they are mounted under `/admin` and `/public`. Duplicate routes are still refused, but the check is per module path (at build time within one module, at start-up across the whole application).
+## Why use it
 
-The API reference (`useDocs`), the devtools route list and error messages all show the **served** path, prefix and module path included.
+Two modules can use the same controller paths, because they are mounted at different paths. `AdminModule` and `PublicModule` can each have `@Controller("/items")`, mounted under `/admin` and `/public`. A public site and an admin area can share one application without renaming anything.
+
+## Rules
+
+- **A module is mounted once.** The path is stored per module class, so a second `routeModule` for the same module replaces the first. To serve a module under two paths, you need two module classes.
+- **Nested paths add up.** `routeModule(UsersModule::class, "/users")` inside `routeModule(AdminModule::class, "/admin")` serves at `/admin/users`.
+- **Duplicate routes are refused.** At build time, two controllers in one module with the same route fail the build. At start-up, two routes with the same method and path anywhere in the application fail with `Duplicate route: GET /x`. Mounting two modules at the same path makes their routes collide at start-up.
+
+## Where the path shows
+
+Everything that describes your routes shows the **served** path, with the global prefix and the module path included: the API reference (`useDocs`), the devtools route list, and error messages.
+
+## Read more
+
+- [Controllers](/docs/http/controllers)
+- [Versioning](/docs/http/versioning)
+- [Global path prefix](/docs/faq/global-path-prefix)
 
 
 ## Read more
 
 - [Controllers](/docs/http/controllers)
 - [Versioning](/docs/http/versioning)
+- [Global path prefix](/docs/faq/global-path-prefix)

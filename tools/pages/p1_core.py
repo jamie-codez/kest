@@ -102,8 +102,146 @@ page("concepts/exception-filters", "Exception filters", "Turn exceptions into re
 page("fundamentals/custom-providers", "Custom providers", "Values, factories, aliases and tokens: everything that is not a plain class.", ext("core/providers", "Custom providers") + "\n\n## Tokens\n\n" + ext("core/providers", "Tokens: injecting things that are not classes") + more(("Providers and injection", "core/providers"), ("Asynchronous providers", "fundamentals/async-providers")))
 page("fundamentals/async-providers", "Asynchronous providers", "Providers that need to connect or load something before the application starts.", ext("core/providers", "Async providers") + more(("Custom providers", "fundamentals/custom-providers"), ("Lifecycle events", "core/lifecycle")))
 page("fundamentals/injection-scopes", "Injection scopes", "One instance for the application, one per request, or a new one each time.", ext("core/providers", "Scopes") + more(("Providers and injection", "core/providers"), ("Circular dependency", "fundamentals/circular-dependency")))
-page("fundamentals/module-reference", "Module reference", "Create and resolve providers by hand when you need to.", ext("core/providers", "Creating and resolving by hand") + more(("Lazy-loading modules", "fundamentals/lazy-loading-modules"), ("Discovery service", "fundamentals/discovery-service")))
-page("fundamentals/lazy-loading-modules", "Lazy-loading modules", "Load a module after start-up, when it is first needed.", ext("platform/reliability", "Lazy-loaded modules") + more(("Dynamic modules", "fundamentals/dynamic-modules"), ("Module reference", "fundamentals/module-reference")))
+page("fundamentals/module-reference", "Module reference", "Look up, create and load providers at run time, and what each call does when it cannot succeed.", r'''
+Normally a class gets what it needs in its constructor. Sometimes you must get a provider **by a type chosen at run time**, or **create an object** that no module registers. NestJS calls this `ModuleRef`. In Kest you inject the `Container`, or the `LazyModuleLoader` when you also need to load modules.
+
+```kotlin
+@Injectable
+class ReportRunner(private val container: Container) {
+
+    fun run(kind: KClass<out Report>): String =
+        container.get(kind).render()                       // a registered provider, chosen at run time
+
+    fun parse(text: String): List<Row> {
+        val parser = container.create(CsvParser::class)    // a class NO module registers, built with its constructor arguments from the container
+        return parser.parse(text)
+    }
+}
+```
+
+## The calls
+
+| Call | Does | When it fails |
+|---|---|---|
+| `container.get(Type::class)` | returns the provider (the shared one for a singleton, a new one for a transient) | `ProviderNotFoundException` when none is registered. `RequestScopeRequired` for a request-scoped provider: take it from `ctx.scope` inside a request |
+| `container.getOrNull(Type::class)` | the provider, or `null` when none is registered | never throws for a missing provider |
+| `container.get(token)` | a provider registered under a `Token<T>` key, the way you give several providers of the same type different names | `ProviderNotFoundException` |
+| `container.resolve(Type::class)` | for a **transient** provider, a new instance on every call. For any other scope, the shared instance | `ProviderNotFoundException` |
+| `container.create(Type::class)` | builds a class that is **not registered**, filling its constructor from the container | see below |
+| `container.load(Module::class)` | registers a module after start-up. See [Lazy-loading modules](/docs/fundamentals/lazy-loading-modules) | `DuplicateProviderException` (see there) |
+
+`get` and `resolve` differ only for transient providers. Use `resolve` when you want a fresh object each time, and `get` when a shared one is what you want.
+
+## What `create` does
+
+`create` uses the public constructor with the **most parameters**, and gets each parameter from the container. The object it returns:
+
+- is **not** kept by the container, so the next `create` makes another one;
+- gets **no lifecycle calls** (`onInit`, `onModuleInit` and the rest are not run);
+- fails with `ProviderNotFoundException` when a parameter type is not a registered provider, so a `String` or `Int` parameter cannot be filled. Pass those in another way.
+
+Reflection is used here, unlike the generated providers, so prefer constructor injection wherever the class is known in advance.
+
+## Errors you can get
+
+| Exception | Cause |
+|---|---|
+| `ProviderNotFoundException` | a type was asked for that no module registers, or a `create` parameter has no provider |
+| `RequestScopeRequired` | a request-scoped provider was asked for outside a request |
+| `CircularDependencyException` | while building providers, a cycle was found. The message lists the chain |
+| `DuplicateProviderException` | a provider key is registered twice, including by loading a module that is already loaded with new providers |
+| `KestException` | `create` was given a class with no public constructor |
+
+## When (not) to use it
+
+Prefer constructor injection. It is checked when the application starts and it is visible in the class. Reach for the container when:
+
+- you pick an implementation at run time, such as a strategy named in the request;
+- a framework-style component must find providers, like a plugin system (see the [discovery service](/docs/fundamentals/discovery-service));
+- you must create short-lived helper objects that take injected services.
+
+A **registry** is often cleaner than the container. Inject `List<Strategy>`, or a map of providers, and choose one.
+
+## Read more
+
+- [Lazy-loading modules](/docs/fundamentals/lazy-loading-modules)
+- [Discovery service](/docs/fundamentals/discovery-service)
+- [Custom providers](/docs/fundamentals/custom-providers)
+''' + more(("Lazy-loading modules", "fundamentals/lazy-loading-modules"), ("Discovery service", "fundamentals/discovery-service"), ("Custom providers", "fundamentals/custom-providers")))
+page("fundamentals/lazy-loading-modules", "Lazy-loading modules", "Load a module after start-up, when it is first needed, and what loading does in order.", r'''
+By default every module is loaded when the application starts. A rarely used part, such as an admin report or an import tool, can instead be loaded **on demand**. That keeps start-up fast and memory small.
+
+```kotlin
+@Injectable
+class ReportController(private val loader: LazyModuleLoader, private val container: Container) {
+
+    @Get("/reports/{id}")
+    fun report(@Param id: String): String {
+        loader.load(ReportsModule::class)                       // registers the module and its imports, then runs their start-up hooks
+        return container.get(ReportService::class).build(id)
+    }
+}
+```
+
+```mermaid
+sequenceDiagram
+  participant R as First request
+  participant L as LazyModuleLoader
+  participant C as Container
+  R->>L: load(ReportsModule)
+  L->>C: register providers, run onModuleInit
+  C-->>R: ReportService available
+  Note over R,C: later requests: load() does nothing
+```
+
+## What `load` does, in order
+
+1. It collects the module and its imports (including forward imports) that are not loaded yet.
+2. It fails with `DuplicateProviderException` when one of their providers has a key that is already registered.
+3. It registers their providers and controllers.
+4. It creates the new **singleton** providers now. A **request-scoped** provider cannot be created before a request exists, so it is created on first use.
+5. For each provider it creates, it calls `onInit`, then `onModuleInit`. After all of them, it calls `onApplicationBootstrap`.
+
+It returns the modules it loaded, or an empty list when they were all loaded already.
+
+## Loading the same thing twice
+
+| What you load | Second load |
+|---|---|
+| a module class (`ReportsModule::class`) | does nothing and returns an empty list. Safe to call on every request |
+| a dynamic module (`SearchModule.forRoot { ... }`) | **throws** `DuplicateProviderException`, because its providers are registered again. Load it once, for example behind a flag, or in a `lazy` holder |
+
+Loading is synchronised. When several requests call `load` at the same moment, one loads the module and the others wait, then find it loaded.
+
+## Dynamic modules
+
+A dynamic module with settings is loaded the same way:
+
+```kotlin
+container.load(SearchModule.forRoot { index = "orders"; url = "http://search:9200" })
+```
+
+## What works, and what does not
+
+| Works | Does **not** happen automatically |
+|---|---|
+| the module's **providers** become available, and its singletons are created | **HTTP routes** of its controllers: routes are read when the server starts |
+| `onInit`, `onModuleInit` and `onApplicationBootstrap` run for what was created | handlers found at start-up: `@OnEvent`, `@Cron`, `@MessagePattern`, `@Processor` |
+
+So a lazily loaded module is for **services and logic** you call from code that exists already, as above. A module that must serve routes or listen for events belongs in the normal `imports`.
+
+## Practical advice
+
+- Measure first. JVM start-up is rarely dominated by module loading. Lazy loading mostly helps rarely used, heavy modules, such as large libraries or big caches.
+- Do not use it to hide missing imports. The build-time checks do not see lazily loaded modules, so a wrong wiring shows up the first time the module is loaded.
+- Load in one place. A module loaded from several call sites is easier to reason about when all the calls go through one service.
+
+## Read more
+
+- [Dynamic modules](/docs/fundamentals/dynamic-modules)
+- [Module reference](/docs/fundamentals/module-reference)
+- [Injection scopes](/docs/fundamentals/injection-scopes)
+''' + more(("Dynamic modules", "fundamentals/dynamic-modules"), ("Module reference", "fundamentals/module-reference"), ("Injection scopes", "fundamentals/injection-scopes")))
 
 page('fundamentals/circular-dependency', 'Circular dependency', 'Two classes that need each other.', r'''**Constructor injection builds a class by first building what it needs.** If `A` needs `B` and `B` needs `A`, neither can be built first. This is a **circular dependency**.
 

@@ -1,47 +1,77 @@
 ---
 title: "Module reference"
-description: "Look up and create providers by hand."
+description: "Look up, create and load providers at run time, and what each call does when it cannot succeed."
 ---
 {/* gen-pages */}
 
-Normally a class gets what it needs in its constructor. Sometimes you must get a provider **dynamically**, by type chosen at run time, or **create an object** that is not registered. NestJS calls this `ModuleRef`; in Kest you inject the `Container`:
+Normally a class gets what it needs in its constructor. Sometimes you must get a provider **by a type chosen at run time**, or **create an object** that no module registers. NestJS calls this `ModuleRef`. In Kest you inject the `Container`, or the `LazyModuleLoader` when you also need to load modules.
 
 ```kotlin
 @Injectable
 class ReportRunner(private val container: Container) {
 
     fun run(kind: KClass<out Report>): String =
-        container.get(kind).render()                                   // a registered provider, chosen at run time
+        container.get(kind).render()                       // a registered provider, chosen at run time
 
     fun parse(text: String): List<Row> {
-        val parser = container.create(CsvParser::class)                // builds a class that is NOT registered, taking constructor arguments from the container
+        val parser = container.create(CsvParser::class)    // a class NO module registers, built with its constructor arguments from the container
         return parser.parse(text)
     }
 }
 ```
 
-| Call | Does |
-|---|---|
-| `container.get(Type::class)` | the provider (a singleton: the shared one; a transient: a new one) |
-| `container.getOrNull(Type::class)` | the provider, or `null` when none |
-| `container.resolve(Type::class)` | like `get`, for transient providers: a new instance each call |
-| `container.create(Type::class)` | builds a class **not** registered anywhere, filling its constructor from the container |
-| `container.load(Module::class)` | registers a module after start-up ([Lazy-loading modules](/docs/fundamentals/lazy-loading-modules)) |
+## The calls
 
-`create` uses reflection (the public constructor with the most parameters), and the object it builds gets **no lifecycle calls** and is not tracked by the container.
+| Call | Does | When it fails |
+|---|---|---|
+| `container.get(Type::class)` | returns the provider (the shared one for a singleton, a new one for a transient) | `ProviderNotFoundException` when none is registered. `RequestScopeRequired` for a request-scoped provider: take it from `ctx.scope` inside a request |
+| `container.getOrNull(Type::class)` | the provider, or `null` when none is registered | never throws for a missing provider |
+| `container.get(token)` | a provider registered under a `Token<T>` key, the way you give several providers of the same type different names | `ProviderNotFoundException` |
+| `container.resolve(Type::class)` | for a **transient** provider, a new instance on every call. For any other scope, the shared instance | `ProviderNotFoundException` |
+| `container.create(Type::class)` | builds a class that is **not registered**, filling its constructor from the container | see below |
+| `container.load(Module::class)` | registers a module after start-up. See [Lazy-loading modules](/docs/fundamentals/lazy-loading-modules) | `DuplicateProviderException` (see there) |
+
+`get` and `resolve` differ only for transient providers. Use `resolve` when you want a fresh object each time, and `get` when a shared one is what you want.
+
+## What `create` does
+
+`create` uses the public constructor with the **most parameters**, and gets each parameter from the container. The object it returns:
+
+- is **not** kept by the container, so the next `create` makes another one;
+- gets **no lifecycle calls** (`onInit`, `onModuleInit` and the rest are not run);
+- fails with `ProviderNotFoundException` when a parameter type is not a registered provider, so a `String` or `Int` parameter cannot be filled. Pass those in another way.
+
+Reflection is used here, unlike the generated providers, so prefer constructor injection wherever the class is known in advance.
+
+## Errors you can get
+
+| Exception | Cause |
+|---|---|
+| `ProviderNotFoundException` | a type was asked for that no module registers, or a `create` parameter has no provider |
+| `RequestScopeRequired` | a request-scoped provider was asked for outside a request |
+| `CircularDependencyException` | while building providers, a cycle was found. The message lists the chain |
+| `DuplicateProviderException` | a provider key is registered twice, including by loading a module that is already loaded with new providers |
+| `KestException` | `create` was given a class with no public constructor |
 
 ## When (not) to use it
 
-Prefer constructor injection: it is checked at build time and visible in the class. Reach for the container when:
+Prefer constructor injection. It is checked when the application starts and it is visible in the class. Reach for the container when:
 
-- you pick an implementation at run time (a strategy chosen by a name in the request);
-- a framework-style component needs to find providers, like a plugin system (also see the [discovery service](/docs/fundamentals/discovery-service));
+- you pick an implementation at run time, such as a strategy named in the request;
+- a framework-style component must find providers, like a plugin system (see the [discovery service](/docs/fundamentals/discovery-service));
 - you must create short-lived helper objects that take injected services.
 
-A **registry** is often cleaner than the container: inject `List<Strategy>` or a map of providers and pick one.
+A **registry** is often cleaner than the container. Inject `List<Strategy>`, or a map of providers, and choose one.
+
+## Read more
+
+- [Lazy-loading modules](/docs/fundamentals/lazy-loading-modules)
+- [Discovery service](/docs/fundamentals/discovery-service)
+- [Custom providers](/docs/fundamentals/custom-providers)
 
 
 ## Read more
 
 - [Lazy-loading modules](/docs/fundamentals/lazy-loading-modules)
 - [Discovery service](/docs/fundamentals/discovery-service)
+- [Custom providers](/docs/fundamentals/custom-providers)

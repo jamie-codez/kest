@@ -50,10 +50,12 @@ fun interface Interceptor {
 
 /** `@UseInterceptors(LoggingInterceptor::class)` on a controller or handler. */
 @Target(AnnotationTarget.CLASS, AnnotationTarget.FUNCTION, AnnotationTarget.ANNOTATION_CLASS) @Retention(AnnotationRetention.RUNTIME)
+@Repeatable
 annotation class UseInterceptors(vararg val value: KClass<out Interceptor>)
 
 /** Turns your own annotation into a decorator that applies an interceptor: `@Intercepted(CacheInterceptor::class) annotation class Cached(val ttl: Int)`. */
 @Target(AnnotationTarget.ANNOTATION_CLASS) @Retention(AnnotationRetention.RUNTIME)
+@Repeatable
 annotation class Intercepted(val interceptor: KClass<out Interceptor>)
 
 // ---- Exception filters ----
@@ -132,10 +134,12 @@ interface ExceptionFilter {
 annotation class Catch(vararg val value: KClass<out Throwable> = [], val global: Boolean = false)
 
 @Target(AnnotationTarget.CLASS, AnnotationTarget.FUNCTION, AnnotationTarget.ANNOTATION_CLASS) @Retention(AnnotationRetention.RUNTIME)
+@Repeatable
 annotation class UseFilters(vararg val value: KClass<out ExceptionFilter>)
 
 /** Pipes for every parameter of a controller or handler (global ones come from `usePipes`). */
 @Target(AnnotationTarget.CLASS, AnnotationTarget.FUNCTION, AnnotationTarget.ANNOTATION_CLASS) @Retention(AnnotationRetention.RUNTIME)
+@Repeatable
 annotation class UsePipes(vararg val value: KClass<out Pipe>)
 
 // ---- Response decorators ----

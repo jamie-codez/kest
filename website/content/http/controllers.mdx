@@ -47,6 +47,47 @@ data class SearchDto(@NotBlank val q: String?, @Min(1) val page: Int = 1, val ta
 
 Several `@Body("field")` parameters are allowed together; a missing non-nullable field is a 400. Only **one** whole `@Body` is allowed.
 
+### A nested part, or one item of a list
+
+The name is a path. Each dot goes one level deeper, and a number picks an item of a list:
+
+```kotlin
+@Post("/shipping")
+fun ship(
+    @Body("user.address") address: Address,     // { "user": { "address": { ... } } }
+    @Body("items.0.sku") firstSku: String,      // { "items": [ { "sku": "A1" }, ... ] }
+    @Body("discount.code") code: String?,       // optional: null when absent
+) = ...
+```
+
+A key that literally contains a dot (`{"a.b": 1}`) is matched first, so existing bodies keep working. A missing part is named in the 400: `Missing body field 'user.address'`.
+
+The API reference documents the selection as it is read. `user.address` appears as an object with a `user` property, whose `address` is an `Address`, not as an `Address` on its own.
+
+## Several guards, interceptors, filters and pipes
+
+Put as many decorators of one kind as you need, the way NestJS does. They run in the order they are written:
+
+```kotlin
+@Get("/reports")
+@UseGuards(AuthenticatedGuard::class)
+@UseGuards(RolesGuard::class)                   // both guards run, the first one first
+@UseInterceptors(TimingInterceptor::class)
+@UseInterceptors(AuditInterceptor::class)
+fun reports(): List<Report> = ...
+```
+
+The vararg form works too: `@UseGuards(AuthenticatedGuard::class, RolesGuard::class)`. The four `Use*` annotations, and `@Guarded` and `@Intercepted` on your own decorators, are repeatable, so a composite decorator can carry several guards:
+
+```kotlin
+@Guarded(AuthenticatedGuard::class)
+@Guarded(RolesGuard::class)
+@Target(AnnotationTarget.FUNCTION) @Retention(AnnotationRetention.RUNTIME)
+annotation class Staff
+```
+
+Your own guards must be providers: annotate each one `@Injectable` and list it in a module's `providers`. Kest reports `Guard X is not a provider` otherwise. The built-in guards need no registration.
+
 ## The raw request and response
 
 Most handlers just return a value. When you need the objects themselves, as NestJS's `@Req()` and `@Res()` do:
@@ -72,6 +113,8 @@ fun export(@Request req: HttpRequest, @Response res: RawResponse) {
 ## Status codes, headers, redirects
 
 `@HttpCode`, `@SetHeader` and `@Redirect` (or returning `RedirectTo`) work as in NestJS. Return an `HttpResponse` for complete control. A POST answers 201 by default, a `Unit` handler 204. Exceptions such as `NotFoundException` or `BadRequestException` become the NestJS error shape `{statusCode, message, error}`.
+
+Headers can be set in five places, and the response object you return wins over the rest. The full list, the precedence rules and the error-response behaviour are in [Response headers](/docs/http/response-headers). To read what the client sent, including required and defaulted headers, see [Request headers](/docs/http/request-headers).
 
 ## Sub-domain routing
 

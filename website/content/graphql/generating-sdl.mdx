@@ -73,12 +73,54 @@ data class Product(
 | Annotation | On | Effect |
 |---|---|---|
 | `@GqlType(name, description)` | a class | rename the type, add a description |
-| `@GqlField(description, deprecated)` | a property | describe it; mark it `@deprecated(reason: ...)` |
+| `@GqlField(name, description, deprecated)` | a property | rename it in the schema; describe it; mark it `@deprecated(reason: ...)` |
+| `@GqlArg(name)` | a resolver parameter | rename the argument in the schema |
 | `@GqlIgnore` | a property | leave it out |
 | `@GqlInterface(implementations, description)` | an interface | a GraphQL `interface` |
 | `@GqlUnion(members, description)` | a class or interface | a GraphQL `union` |
 
 Descriptions show up in the explorer and in tools, and `deprecated` warns clients before you remove a field.
+
+## Custom names
+
+Any name the schema shows can differ from the Kotlin name, so the API can follow its own conventions (snake_case fields, a short query name) and your code keeps its own:
+
+```kotlin
+data class Customer(@GqlField(name = "full_name") val name: String, @GqlField(name = "ext_id") val externalId: String)
+data class NewCustomer(@GqlField(name = "full_name") val name: String, @GqlField(name = "ext_id") val externalId: String)
+
+@Resolver class CustomerResolver {
+    @Query("customerById") fun byId(@GqlArg("customer_id") id: String): Customer?       // customerById(customer_id: String!): Customer
+    @Query("customers") fun list(@GqlArg("page_size") size: Int?): List<Customer>        // customers(page_size: Int): [Customer!]!
+    @Mutation("createCustomer") fun create(@GqlArg("customer") input: NewCustomer): Customer
+    @ResolveField(type = "Customer", field = "greeting") fun greeting(c: Customer): String
+}
+```
+
+| You name | With | The schema shows |
+|---|---|---|
+| a query, mutation or subscription | `@Query("name")`, `@Mutation("name")`, `@Subscription("name")` | the given name (default: the method name) |
+| a field added to a type | `@ResolveField(type, field = "name")` | the given name |
+| a field of a class | `@GqlField(name = "...")` on the property | the given name, for output and input fields alike |
+| an argument | `@GqlArg("name")` on the parameter | the given name; the Kotlin parameter still receives the value |
+| a type | `@GqlType(name = "...")` on the class | the given name |
+
+A renamed input field is read into the Kotlin property of the same class, nested inputs included, so `createCustomer(customer: { full_name: "Bob" })` arrives as `NewCustomer(name = "Bob", ...)`. The Kotlin names are not part of the API: `customerById(id: ...)` and `byId(...)` are unknown to clients.
+
+## Choosing the resolvers, and saving the schema
+
+By default the generated schema covers every resolver in the application. Like NestJS's `GraphQLSchemaFactory.create([...])`, you can build it from only some of them, and have it written to a file (NestJS's `autoSchemaFile`) so you can review or commit it:
+
+```kotlin
+val sdl = SdlGenerator.generate(container, listOf(CatalogResolver::class))   // only these resolvers, and the types they use
+
+useGraphQL {
+    resolvers = listOf(CatalogResolver::class)     // the generated schema uses only these
+    autoSchemaFile = "build/schema.graphql"        // written at start-up, when Kest generates the schema
+}
+```
+
+Queries from other resolvers are not in a schema built this way, so calling them is an error.
 
 ## Interfaces and unions
 
@@ -113,7 +155,6 @@ An interface needs its implementations listed (or to be `sealed`) so they are in
 
 ## Limits and when to go schema-first
 
-- Argument names and property names are used as they are, so renaming a *field* is not supported (rename the Kotlin property).
 - Directives, and descriptions on arguments, are not generated: write the SDL when you need them.
 - A class that is both returned and taken as an argument becomes a `type` **and** an `input`, which is correct but doubles it: use a separate input class when they differ.
 

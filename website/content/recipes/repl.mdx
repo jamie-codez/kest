@@ -1,15 +1,15 @@
 ---
 title: "REPL"
-description: "Try your services from a console."
+description: "An interactive console on the running container: call a service method without writing a request or a test."
 ---
 {/* gen-pages */}
 
-`Repl` is an interactive console on the running container: call a service method without writing a request or a test.
+`Repl` is an interactive console on the container. It lets you call a service method, or inspect a provider, without writing a request or a test.
 
 ```kotlin
 fun main(args: Array<String>) {
     val app = Kest.create<AppModule>()
-    Repl(app).run()
+    Repl(app).run()                            // reads commands from the keyboard until you type exit
 }
 ```
 
@@ -27,13 +27,43 @@ UserService@3b9a45b3
 > exit
 ```
 
-| Command | |
-|---|---|
-| `providers` | the providers in the container |
-| `get <Type>` | the instance |
-| `call <Type>.<method> [json arguments]` | calls a method; arguments are a JSON array, converted to the parameter types (numbers, strings, enums) |
+## Commands
 
-A method that throws prints `threw ...` and the console carries on. `suspend` functions are not called, and methods are found by name and number of arguments. For anything more, `jshell` or a Kotlin script with `Kest.create<AppModule>()` still works.
+| Command | What it does |
+|---|---|
+| `help` | a one-line summary of the commands |
+| `providers` | the provider class names, sorted, one per line |
+| `get <Type>` | the provider instance, printed with its `toString` |
+| `call <Type>.<method> [arguments]` | calls the method. The arguments are a JSON array |
+| `exit` or `quit` | leaves the console |
+
+Results print as follows: `null` prints `null`, a method that returns nothing prints `ok`, a `String` prints in quotes, and anything else prints its `toString`.
+
+## Arguments
+
+The arguments of `call` are a JSON array, such as `["42", 3]`. Each value is converted to the parameter's type:
+
+- numbers become `Int`, `Long`, `Double`, `Float` or `Short` when the parameter asks for one;
+- an enum parameter takes the constant's name, in any case;
+- any other parameter gets the JSON value as it is, so a string parameter takes `"42"` and a number parameter takes `42`. A mismatch prints `error: ...`.
+
+## How methods are found
+
+`call` uses the first method with that name and that number of arguments. Overloads with the same count are not told apart. `suspend` functions are skipped, because the console cannot await them. If a method throws, the console prints `threw <exception>` and carries on. A missing provider or method prints a message such as `No provider 'X'. Type providers to list them.`
+
+## Running it without a keyboard
+
+`Repl` takes its input and output streams, so a test or a script can drive it:
+
+```kotlin
+val out = ByteArrayOutputStream()
+Repl(app, "call UserService.count\nexit\n".byteInputStream(), PrintStream(out)).run()
+```
+
+## Good practice
+
+- Run it from a local `main` for development. Do not start it from a server's `main` in production: anyone who can type into that process can call your services.
+- Keep the methods you want to try public and simple (a query with a few arguments). Complex objects are hard to type as JSON.
 
 
 ## Read more
