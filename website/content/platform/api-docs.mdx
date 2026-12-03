@@ -43,7 +43,8 @@ The docs routes skip your global guards, so they open without a token; turn them
 
 | Annotation | On | Adds |
 |---|---|---|
-| `@ApiTags(name, ...)` | controller or handler | the section of the sidebar (the controller's KDoc describes it); on a handler, the endpoint is listed under that section too |
+| `@ApiTag(name, description)` | controller | the section of the sidebar, with its description (the controller's KDoc is used when it is left out) |
+| `@ApiTags(name, ...)` | controller or handler | more sections of the sidebar, by name; on a handler, the endpoint is listed under them too |
 | `@ApiOperation(summary, description, deprecated, body, params, queries, headers)` | handler | a title, text, and its parameters and body; a KDoc comment on the handler is used when there is none |
 | `@ApiResponse(status, description, type)` | handler | another documented response (repeatable) |
 | `@ApiProperty(description, example)` | a DTO property | text and an example in the model |

@@ -11,6 +11,7 @@ import com.google.devtools.ksp.symbol.KSValueParameter
 object Features { @Volatile var docs = false }
 
 private const val DOCS = "io.kest.apidocs."
+private const val API_TAG = DOCS + "ApiTag"
 private const val API_TAGS = DOCS + "ApiTags"
 private const val API_OPERATION = DOCS + "ApiOperation"
 private const val API_RESPONSE = DOCS + "ApiResponse"
@@ -35,13 +36,16 @@ class DocsAttachmentGenerator : AttachmentGenerator {
         if (decl.annotation(API_HIDDEN) != null) return null
 
         val schemas = SchemaCollector()
-        val classTags = decl.annotation(API_TAGS)?.strings("value").orEmpty()
+        // @ApiTag names the controller's tag and describes it; @ApiTags adds more names. The tag comes first.
+        val apiTag = decl.annotation(API_TAG)
+        val classTags = (listOfNotNull(apiTag?.string("name")) + decl.annotation(API_TAGS)?.strings("value").orEmpty()).distinct()
         val defaultTag = classTags.firstOrNull() ?: decl.simpleName.asString().removeSuffix("Controller")
+        // the description of the tag: @ApiTag's when given, otherwise the KDoc of the controller
+        val tagDescription = apiTag?.string("description")?.takeIf { it.isNotBlank() } ?: decl.docString?.trim().orEmpty()
         val classRoles = rolesOf(decl)
         val ops = provider.routes.filter { it.fn.annotation(API_HIDDEN) == null }.map { operation(decl, it, classTags, defaultTag, classRoles, schemas) }
         val items = ops.joinToString(",\n$indent        ", "listOf(\n$indent        ", "\n$indent    )")
-        // the KDoc of the controller describes its first tag
-        return "io.kest.apidocs.ControllerDoc(tag = ${kstr(defaultTag)}, tagDescription = ${kstr(decl.docString?.trim().orEmpty())}, " +
+        return "io.kest.apidocs.ControllerDoc(tag = ${kstr(defaultTag)}, tagDescription = ${kstr(tagDescription)}, " +
             "operations = ${if (ops.isEmpty()) "listOf()" else items}, schemas = ${schemas.render()})"
     }
 

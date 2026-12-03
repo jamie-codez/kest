@@ -8,13 +8,13 @@ An **operation** is one endpoint (`POST /orders`). By default Kest groups endpoi
 
 | Annotation | On | Adds |
 |---|---|---|
-| `@ApiTags(name, ...)` | controller or handler | the **section** of the sidebar (default: the class name without "Controller"). The controller's KDoc describes the section. On a handler, the endpoint is listed under that section too, so `@ApiTags("Reports")` on one handler of an `Orders` controller puts it under both |
+| `@ApiTag(name, description)` | controller | the **section** of the sidebar, with its description. The description comes from the KDoc of the controller when it is left out |
+| `@ApiTags(name, ...)` | controller or handler | more sections, by name, with no description. On a handler, the endpoint is listed under them too, so `@ApiTags("Reports")` on one handler of an `Orders` controller puts it under both |
 | `@ApiOperation(summary, description, deprecated, body, params, queries, headers)` | handler | a title, text, and its parameters and body (see [Types and parameters](/docs/openapi/types-and-parameters)); a KDoc comment on the handler is used when there is none |
 | `@ApiResponse(status, description, type)` | handler | another documented response (repeatable); `type` is the body (`Unit::class` for none) |
 
 ```kotlin
-/** Place and track orders. */                                              // the section's description
-@Controller("/orders") @ApiTags("Orders")
+@Controller("/orders") @ApiTag("Orders", "Place and track orders.")
 class OrdersController {
 
     /** Looks an order up by id. */                                         // a KDoc comment: its first sentence is the summary

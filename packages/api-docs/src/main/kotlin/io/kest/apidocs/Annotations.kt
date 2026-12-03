@@ -5,9 +5,19 @@ import kotlin.reflect.KClass
 // Documentation annotations, mirroring @nestjs/swagger. The processor reads them at build time.
 
 /**
+ * Groups the endpoints of a controller under one tag, and describes it, as the tags of `DocumentBuilder.addTag(name, description)`
+ * do in @nestjs/swagger. The description is shown in the sidebar and the OpenAPI `tags` list; when it is left out, the KDoc of
+ * the controller is used. Caveats, compared with [ApiTags]: it names one tag, it is valid on a controller only, and it is the
+ * first tag of the controller. For several tags, or tags on a handler, use [ApiTags].
+ */
+@Target(AnnotationTarget.CLASS) @Retention(AnnotationRetention.RUNTIME)
+annotation class ApiTag(val name: String, val description: String = "")
+
+/**
  * Groups the endpoints of a controller under tag names, as `@ApiTags` does in @nestjs/swagger. On a class it applies to every
- * endpoint; on a handler it adds tags to that endpoint, which then appears under each of them. A controller without it is grouped
- * under its class name without "Controller". The KDoc of the controller describes its first tag.
+ * endpoint; on a handler it adds tags to that endpoint, which then appears under each of them. A controller without any tag is
+ * grouped under its class name without "Controller". Names carry no description: that comes from [ApiTag] or the KDoc of the
+ * controller. Use [ApiTag] for a described tag.
  */
 @Target(AnnotationTarget.CLASS, AnnotationTarget.FUNCTION) @Retention(AnnotationRetention.RUNTIME)
 annotation class ApiTags(vararg val value: String)

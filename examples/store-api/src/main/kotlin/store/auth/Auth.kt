@@ -70,7 +70,7 @@ data class TokenDto(
 )
 
 /** Sign in to get a bearer token. */
-@ApiTags("Auth")
+@ApiTag("Auth", "Sign in and get a bearer token; the token is sent as `Authorization: Bearer ...`.")
 @Controller("/auth")
 class AuthController(private val users: UserRepository, private val tokens: TokenStore) {
 
