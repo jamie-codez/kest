@@ -3,7 +3,7 @@ plugins {
     id("com.google.devtools.ksp")
     application
 }
-kotlin { jvmToolchain(21) }
+kotlin { jvmToolchain(11) }
 dependencies {
     implementation(project(":core"))
     implementation(project(":http-server"))

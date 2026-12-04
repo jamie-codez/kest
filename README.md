@@ -9,7 +9,7 @@ A NestJS-style framework for the JVM/Kotlin: modules, DI, controllers, pipes and
 ## Install the CLI
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/jamie-codez/kest/main/install.sh | bash      # needs Java 21+
+curl -fsSL https://raw.githubusercontent.com/jamie-codez/kest/main/install.sh | bash      # needs Java 11+
 kest new shop --package com.acme.shop && cd shop && gradle wrapper && ./gradlew run
 ```
 

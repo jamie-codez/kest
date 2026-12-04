@@ -1,5 +1,7 @@
 package io.kest.microservices.kafka
 
+import io.kest.core.Threads
+
 import io.kest.microservices.*
 import org.apache.kafka.clients.consumer.ConsumerRebalanceListener
 import org.apache.kafka.clients.consumer.KafkaConsumer
@@ -111,7 +113,7 @@ class KafkaClient @JvmOverloads constructor(private val bootstrap: String = "loc
             override fun onPartitionsRevoked(partitions: Collection<TopicPartition>) {}
             override fun onPartitionsAssigned(partitions: Collection<TopicPartition>) { if (partitions.isNotEmpty()) assigned.countDown() }
         })
-        Thread.ofVirtual().name("kest-kafka-replies").start {
+        Threads.start("kest-kafka-replies") {
             try { while (running.get()) for (r in c.poll(Duration.ofMillis(200))) pending.complete(r.key(), r.value()) } finally { runCatching { c.close() } }
         }
         check(assigned.await(60, TimeUnit.SECONDS)) { "Kafka reply consumer did not get partitions assigned" }

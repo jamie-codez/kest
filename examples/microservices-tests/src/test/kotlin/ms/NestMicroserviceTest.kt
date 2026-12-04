@@ -118,7 +118,7 @@ class NestMicroserviceTest {
         val port = freePort()
         Testing.createModule<NestCallerModule> { import(ClientsModule.register { client("SHOP", TcpOptions(port, retryAttempts = 50, retryDelay = Duration.ofMillis(100))) }) }.use { caller ->
             val shop = caller.get<Clients>()["SHOP"]
-            val late = Thread.ofVirtual().start { Thread.sleep(600); createMicroservice<NestServiceModule>(TcpOptions(port)).listen().also { lateService = it } }
+            val late = Threads.start { Thread.sleep(600); createMicroservice<NestServiceModule>(TcpOptions(port)).listen().also { lateService = it } }
             assertEquals(5, shop.send<Int>("sum", listOf(2, 3)), "the first call retries until the service listens")
             late.join(); lateService?.close()
         }
@@ -153,7 +153,7 @@ class NestMicroserviceTest {
     @Test fun `closing the service frees its port and releases await`() {
         val port = freePort()
         val service = createMicroservice<NestServiceModule>(TcpOptions(port)).listen()
-        val waiter = Thread.ofVirtual().start { service.await() }
+        val waiter = Threads.start { service.await() }
         service.close()
         waiter.join(5_000)
         assertFalse(waiter.isAlive, "await() returns after close()")

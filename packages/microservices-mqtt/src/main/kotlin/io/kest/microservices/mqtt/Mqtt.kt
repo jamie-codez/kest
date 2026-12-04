@@ -1,5 +1,7 @@
 package io.kest.microservices.mqtt
 
+import io.kest.core.Threads
+
 import io.kest.microservices.*
 import org.eclipse.paho.client.mqttv3.MqttClient
 import org.eclipse.paho.client.mqttv3.MqttConnectOptions
@@ -56,7 +58,7 @@ class MqttServer @JvmOverloads constructor(
     override fun listen(patterns: Set<String>, handler: (String, MessageMeta) -> Sequence<String>?) {
         val m = withRetries("connecting to MQTT at $url", retryAttempts, retryDelay) { connect(url, user, password, "kest-srv") }; mqtt = m; val c = m.client
         for (p in patterns) m.subscribe(p) { topic, msg ->
-            Thread.ofVirtual().start {
+            Threads.start {
                 try {
                     val text = String(msg.payload, Charsets.UTF_8)
                     val meta = MessageMeta(name, MqttContext(topic, msg.qos, msg.isRetained))

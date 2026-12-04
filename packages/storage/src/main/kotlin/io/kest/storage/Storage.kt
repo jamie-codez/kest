@@ -84,7 +84,7 @@ class LocalStorage(root: Path) : StorageDriver {
         if (!Files.isDirectory(root)) return emptyList()
         Files.walk(root).use { s ->
             return s.filter { Files.isRegularFile(it) && !it.fileName.toString().endsWith(".kest-type") && !it.fileName.toString().startsWith(".kest-") }
-                .map { root.relativize(it).toString().replace('\\', '/') }.filter { it.startsWith(prefix) }.sorted().limit(limit.toLong()).map { head(it)!! }.toList()
+                .map { root.relativize(it).toString().replace('\\', '/') }.filter { it.startsWith(prefix) }.sorted().limit(limit.toLong()).map { head(it)!! }.collect(java.util.stream.Collectors.toList())
         }
     }
 }

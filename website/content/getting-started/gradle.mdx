@@ -6,7 +6,7 @@ description: "Create a Kest application by hand with a normal Gradle build, in K
 
 You do not need the `kest` tool. A Kest application is an ordinary Gradle project with three extra lines: the **KSP plugin** and the **processor** (which does the wiring at build time) and the Kest dependencies. This page builds one from an empty folder, in Kotlin and in Java.
 
-You need **JDK 21** and **Gradle** (`brew install gradle`, or use a project's `./gradlew`). Run `gradle --version` to check.
+You need **JDK 11 or newer** (21 is what new projects use) and **Gradle** (`brew install gradle`, or use a project's `./gradlew`). Run `gradle --version` to check.
 
 ## Where the Kest packages come from
 
@@ -187,7 +187,7 @@ A complete, tested Java application (database, validation, guards) is `examples/
 |---|---|
 | `Could not resolve io.kest.framework:...` | the repository block or token is missing; check `gpr.user` and `gpr.token`, or `mavenLocal()` |
 | `'X' is listed in 'controllers' but is not annotated...` | a class is in a module list but has no Kest annotation |
-| KSP or Kotlin errors straight away | `JAVA_HOME` is not JDK 21 |
+| KSP or Kotlin errors straight away | `JAVA_HOME` is older than JDK 11 |
 
 Maven is not supported yet (planned, next). Scala, Groovy and Clojure work now: see [JVM languages](/docs/getting-started/jvm-languages).
 

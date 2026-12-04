@@ -1,5 +1,7 @@
 package io.kest.websocket
 
+import io.kest.core.Threads
+
 import io.kest.core.Json
 import io.kest.core.Logger
 import io.kest.http.HttpException
@@ -122,7 +124,7 @@ internal class SocketIoHandler(private val namespaces: Map<String, Gateway>, pri
         val name = arr.firstOrNull() as? String ?: return
         // the first argument is the payload; a trailing function on the client side is the acknowledgement, which arrives as the ack id
         val data = Json.stringify(arr.getOrNull(1))
-        Thread.ofVirtual().start {
+        Threads.start {
             try {
                 val result = gateway.dispatch(client, s.handshake, name, data)
                 if (ackId.isNotEmpty()) s.ack(ackId, if (result == null || result == Unit) "" else server.encode(result))

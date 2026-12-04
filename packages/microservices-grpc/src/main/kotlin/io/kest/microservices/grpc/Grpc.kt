@@ -1,5 +1,7 @@
 package io.kest.microservices.grpc
 
+import io.kest.core.Threads
+
 import com.squareup.wire.schema.ProtoType
 import com.squareup.wire.schema.Rpc
 import io.grpc.CallOptions
@@ -160,7 +162,7 @@ fun Container.grpc(port: Int, schema: ProtoSchema, tls: GrpcTls? = null, reflect
     fun inbound(): Inbound = Inbound(headersOf(), Context.current())
 
     /** Runs a handler on a virtual thread that carries the call's gRPC context, so its deadline reaches the calls the handler makes. */
-    fun inVirtual(caller: Inbound, block: () -> Unit) { Thread.startVirtualThread { caller.context.run { block() } } }
+    fun inVirtual(caller: Inbound, block: () -> Unit) { Threads.start { caller.context.run { block() } } }
 
     /** Blocks the handler's thread until the next message of a request stream arrives. */
     class Inbox { val queue = LinkedBlockingQueue<Any>(); val observer = object : StreamObserver<Map<String, Any?>> {

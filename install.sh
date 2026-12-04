@@ -5,7 +5,7 @@
 #   curl -fsSL .../install.sh | KEST_VERSION=0.2.0 bash          # a specific version
 #   curl -fsSL .../install.sh | KEST_HOME=$HOME/tools/kest bash  # another folder
 #
-# It needs Java 21 or newer (the tool is a JVM program) and curl and unzip.
+# It needs Java 11 or newer (the tool is a JVM program) and curl and unzip.
 set -euo pipefail
 
 REPO="${KEST_REPO:-jamie-codez/kest}"
@@ -18,12 +18,12 @@ need() { command -v "$1" >/dev/null 2>&1 || fail "'$1' is required but was not f
 
 need curl; need unzip
 
-# Java 21+ is required at run time.
+# Java 11+ is required at run time.
 if command -v java >/dev/null 2>&1; then
   major="$(java -version 2>&1 | sed -n '1s/.*version "\([0-9]*\).*/\1/p')"
-  [ "${major:-0}" -ge 21 ] 2>/dev/null || fail "Java 21 or newer is required (found Java ${major:-unknown}). Install a JDK 21 and try again."
+  [ "${major:-0}" -ge 11 ] 2>/dev/null || fail "Java 11 or newer is required (found Java ${major:-unknown}). Install a JDK 11 or newer and try again."
 else
-  fail "Java 21 or newer is required but 'java' was not found on PATH."
+  fail "Java 11 or newer is required but 'java' was not found on PATH."
 fi
 
 api="https://api.github.com/repos/$REPO/releases"

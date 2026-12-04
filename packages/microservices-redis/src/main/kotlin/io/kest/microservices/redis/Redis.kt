@@ -1,5 +1,7 @@
 package io.kest.microservices.redis
 
+import io.kest.core.Threads
+
 import io.kest.microservices.*
 import redis.clients.jedis.Jedis
 import redis.clients.jedis.JedisPool
@@ -68,7 +70,7 @@ class RedisServer @JvmOverloads constructor(private val host: String = "localhos
     override fun listen(patterns: Set<String>, handler: (String, MessageMeta) -> Sequence<String>?) {
         if (patterns.isEmpty()) return
         subscriber = ResilientSubscriber(host, port, password, patterns.toTypedArray(), { channel, message ->
-            Thread.ofVirtual().start {
+            Threads.start {
                 try {
                     val replyTo = Envelope.parse(message).replyTo ?: "$channel.reply"
                     val meta = MessageMeta(name, RedisContext(channel, replyTo))

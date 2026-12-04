@@ -1,6 +1,8 @@
 import org.gradle.api.publish.PublishingExtension
 import org.gradle.api.publish.maven.MavenPublication
 import org.jetbrains.kotlin.gradle.dsl.KotlinJvmProjectExtension
+import org.gradle.jvm.toolchain.JavaLanguageVersion
+import org.gradle.jvm.toolchain.JavaToolchainService
 
 // Versions are placeholders: bump to the latest Kotlin and the matching KSP / library releases.
 plugins {
@@ -17,6 +19,12 @@ allprojects { repositories { mavenCentral() } }
  */
 val packageNames = file("packages").listFiles { f -> f.isDirectory && File(f, "build.gradle.kts").exists() }!!.map { it.name }.toSet()
 val noCoreDependency = setOf("core", "processor")   // everything else depends on core automatically
+
+/**
+ * The Java version the tests run on: `./gradlew test -Pkest.testJava=21`. Code is always compiled to Java 11 bytecode,
+ * so running the same tests on 11, 17, 21 and 25 checks that the one build works on each.
+ */
+val testJava: Int = (findProperty("kest.testJava") as String?)?.toInt() ?: 11
 
 
 // ---- publishing: shared by every package and the BOM ----
@@ -63,13 +71,20 @@ fun PublishingExtension.kestRepositories() {
     }
 }
 
+// Every test task, in packages, examples and bench, runs on the chosen Java; the code itself is compiled to Java 11.
+subprojects {
+    tasks.withType<Test>().configureEach {
+        javaLauncher.set(project.extensions.getByType(JavaToolchainService::class.java).launcherFor { languageVersion.set(JavaLanguageVersion.of(testJava)) })
+    }
+}
+
 configure(subprojects.filter { it.name in packageNames }) {
     apply(plugin = "org.jetbrains.kotlin.jvm")
     apply(plugin = "java-library")
     apply(plugin = "maven-publish")
 
     extensions.configure<KotlinJvmProjectExtension> {
-        jvmToolchain(21)
+        jvmToolchain(11)
         // Kotlin interface methods with bodies become real Java default methods, so Java classes can implement Kotlin interfaces.
         compilerOptions { freeCompilerArgs.add("-Xjvm-default=all") }
     }
