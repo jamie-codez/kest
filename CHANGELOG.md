@@ -1,3 +1,32 @@
+## [0.8.0](https://github.com/jamie-codez/kest/compare/v0.7.0...v0.8.0) (2026-12-04)
+
+### Features
+
+* **core:** check a dynamic module's exports at start-up; typed StorageModule.forRootAsync ([63f8b54](https://github.com/jamie-codez/kest/commit/63f8b54155ca720b0944dd59b23c783a56464dfb))
+* **core:** every module factory has forRoot, forRootAsync, register and registerAsync ([04b8f58](https://github.com/jamie-codez/kest/commit/04b8f5898802b4c11ccdeac0c37a23761f77c6e8))
+* **examples:** fifteen NestJS tutorials as runnable packages with tests ([4faac0d](https://github.com/jamie-codez/kest/commit/4faac0dda75c79148b7c78c553a918bcc4220f62))
+* **java:** run on Java 11 and later, using virtual threads only when the JVM has them ([d95ce57](https://github.com/jamie-codez/kest/commit/d95ce57b0a25e548062efde5dd6b19269f4a9dc3))
+* **ktorm:** run SQL migrations on a Ktorm database with KtormMigrator ([26cd3d1](https://github.com/jamie-codez/kest/commit/26cd3d1929c752e10b2a300c2af8f1019fb9eebd))
+* **ktorm:** the Ktorm service is provided by the processor ([8fe7946](https://github.com/jamie-codez/kest/commit/8fe7946faf1d756ec56b8d51c53bbb8095d3fe3b))
+* **microservices:** handlers, transport contexts, @Router, trace propagation, client buffering, NestJS interop ([d13e2bd](https://github.com/jamie-codez/kest/commit/d13e2bdd0c0971b93acabc6b27df4ece4161e8b8))
+* **microservices:** streamed replies, cluster failover, payload serializers, typed gRPC stubs, Ktorm module ([5e0cbe4](https://github.com/jamie-codez/kest/commit/5e0cbe43a5576b429bb42ab76bd174251f3b33db))
+* NestJS parity for middleware, pipes, guards, interceptors, dynamic modules and OpenAPI ([97b2c0b](https://github.com/jamie-codez/kest/commit/97b2c0bb0bd48a671068fe1e6475a8c8fc1338d4))
+* **orm:** @OneToOne, with the key on either side or in a junction table ([a970cd0](https://github.com/jamie-codez/kest/commit/a970cd0d3aa5f262e7deab1696bb94d84641f513))
+* **orm:** @Query runs raw SQL straight through JDBC, with the native options ([c260e2b](https://github.com/jamie-codez/kest/commit/c260e2bd565756a48cad13a0be2eb37bfd96870a))
+* **orm:** grouped queries with groupBy, aggregates, having and queryRaw ([b521252](https://github.com/jamie-codez/kest/commit/b5212527d2a478dfc110112769b7c2e6f6a3e3ef))
+* **orm:** query builder gains andWhere, orWhere, addOrderBy, take, skip and three terminal calls ([cfbb58d](https://github.com/jamie-codez/kest/commit/cfbb58d82cc7a70b193f3f71f639791bdd251268))
+* **orm:** query builder joins with innerJoin and leftJoinAndSelect ([1c99e1a](https://github.com/jamie-codez/kest/commit/1c99e1aa1562e792dbb79ff554082b670d2d7d14))
+* **orm:** QueryRunner holds one connection for raw SQL and step-by-step transactions ([3aff956](https://github.com/jamie-codez/kest/commit/3aff95692dab76cacae98d24400de124736b3e02))
+* **orm:** single-table inheritance with @TableInheritance and @ChildEntity ([c09c72e](https://github.com/jamie-codez/kest/commit/c09c72e8e7409a57b07e6f75356328733b888d8a))
+
+### Bug Fixes
+
+* **docs:** escape semicolons in two Mermaid sequence diagrams ([34afd57](https://github.com/jamie-codez/kest/commit/34afd571b7c244b87c59b777d5395a39f34dfd07)), closes [#59](https://github.com/jamie-codez/kest/issues/59)
+* **examples:** compile the tutorials to Java 11 bytecode ([5dba19d](https://github.com/jamie-codez/kest/commit/5dba19d553fc9e7e3d5ed9103c7057df44d902af))
+* **http-jdk:** flush the response headers before the first streamed event ([e08b8e5](https://github.com/jamie-codez/kest/commit/e08b8e502c4af7aae4f25f354783863074d45af7))
+* **http:** @Param and @Query default their pipes to none, so Java callers need not pass them ([61eb9d4](https://github.com/jamie-codez/kest/commit/61eb9d4762ab0042b6dcc36e07e5c0ad07874215))
+* **http:** built-in exceptions have a Java constructor that takes only the message ([9754be7](https://github.com/jamie-codez/kest/commit/9754be715a13a3e9e0e6cea9ae25d498a36b8732))
+
 ## [0.7.0](https://github.com/jamie-codez/kest/compare/v0.6.0...v0.7.0) (2026-12-04)
 
 ### Features
