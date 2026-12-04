@@ -1,0 +1,49 @@
+---
+title: "Multi-tenant SaaS"
+description: "One application for many customers: each request names its tenant, data is scoped to it, and the plan limits what it may hold."
+---
+{/* gen-pages */}
+
+## What you build
+
+A widgets API used by several customers (tenants). The tenant comes from the `x-tenant` header. A tenant sees only its own widgets, a widget of another tenant is not found even by its id, and the plan sets how many widgets a tenant may hold.
+
+## The code
+
+Everything is in `examples/tutorials/src/main/kotlin/tutorials/tenants/`.
+
+- `Tenants.kt`: the tables, the `@CurrentTenant` parameter decorator, the `WidgetService` (every query is scoped by tenant) and the controller.
+- `src/test/kotlin/tutorials/tenants/TenantsTest.kt`: two tenants on one application.
+
+```kotlin
+@ParamDecorator(TenantResolver::class)
+annotation class CurrentTenant
+
+@Get("/{id}")
+fun one(@CurrentTenant tenant: String, @Param("id") id: Long): WidgetView = widgets.get(tenant, id)
+```
+
+`get` filters by tenant and id together, so a foreign id produces the same 404 as an unknown one.
+
+## What the test proves
+
+- A request without `x-tenant` is 400; an unknown tenant is 404.
+- Each tenant lists only its own widgets; the header is case-insensitive.
+- A free-plan tenant stops at two widgets (403); a pro-plan tenant holds three.
+- Another tenant's widget id is 404 for read and for delete.
+- Deleting a widget frees a place on the plan.
+
+## Run it
+
+```bash
+./gradlew :examples:tutorials:test --tests 'tutorials.tenants.*'
+```
+
+The test starts the application on a random port and talks to it over real HTTP. It needs no external service unless the tutorial says so.
+
+
+## Read more
+
+- [Tutorials overview](/docs/tutorials/overview)
+- [Validation](/docs/http/validation)
+- [Security](/docs/security/authentication)

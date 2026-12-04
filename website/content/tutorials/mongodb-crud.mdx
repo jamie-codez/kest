@@ -1,0 +1,55 @@
+---
+title: "MongoDB CRUD"
+description: "A product catalogue in MongoDB: create, list, read, partial update and delete, with the ORM's repository."
+---
+{/* gen-pages */}
+
+## What you build
+
+A product catalogue stored in MongoDB. Products are created, listed, read, changed in part and deleted over HTTP. The repository is generated from an interface, so the service never writes a query.
+
+## The code
+
+Everything is in `examples/tutorials/src/main/kotlin/tutorials/mongocrud/`.
+
+- `ProductCatalog.kt`: the `@Entity`, the `@Repository` interface, the service, the controller and the `OrmModule` configuration.
+- `src/test/kotlin/tutorials/mongocrud/ProductCatalogTest.kt`: the HTTP test. It skips when no MongoDB is listening on port 57017.
+
+```kotlin
+@Entity("products")
+data class Product(@Id @Generated val id: String? = null, val name: String, val sku: String, val priceCents: Long, val active: Boolean = true)
+
+@Repository("products")
+interface ProductRepository : CrudRepository<Product, String>
+
+fun mongoCatalogOptions(uri: String) = OrmModule.forRoot {
+    synchronize = true
+    mongo("products", uri, database = "kest_tutorials")
+}
+```
+
+`PATCH` reads the product, copies in the fields that were sent, and writes the whole document back.
+
+## What the test proves
+
+- Create returns 201 with the generated id; the price and name are stored.
+- A partial update changes only the fields sent and keeps the rest.
+- A new product appears in the list; a deleted one is 404 and cannot be deleted twice.
+- A blank name and a negative price are refused with 400.
+
+> The replica set (`?replicaSet=rs0`) is needed for transactions. The tutorial's `mongo(...)` setting turns them on by default.
+
+## Run it
+
+```bash
+./gradlew :examples:tutorials:test --tests 'tutorials.mongocrud.*'
+```
+
+The test starts the application on a random port and talks to it over real HTTP. It needs no external service unless the tutorial says so.
+
+
+## Read more
+
+- [Tutorials overview](/docs/tutorials/overview)
+- [Validation](/docs/http/validation)
+- [Security](/docs/security/authentication)

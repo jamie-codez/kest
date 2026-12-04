@@ -1,0 +1,56 @@
+---
+title: "RabbitMQ microservices"
+description: "Two services that talk over RabbitMQ: an HTTP API that asks billing for invoices and tells it about cancellations."
+---
+{/* gen-pages */}
+
+## What you build
+
+An API service and a billing service. The API sends a request to billing and gets an invoice back. It also emits a cancellation event, which billing receives and nothing comes back for. Billing has no HTTP at all; it is only a microservice on a queue.
+
+## The code
+
+Everything is in `examples/tutorials/src/main/kotlin/tutorials/rabbit/`.
+
+- `Services.kt`: the billing handlers (`@MessagePattern` and `@EventPattern`), the billing application and its queue, the API controller, and the API module that registers the client.
+- `src/test/kotlin/tutorials/rabbit/RabbitServicesTest.kt`: both services on one real broker.
+
+```kotlin
+@Handler
+class BillingHandler(private val invoices: Invoices) {
+    @MessagePattern("invoice.create")
+    fun create(request: InvoiceRequest): Invoice = ...
+
+    @EventPattern("order.cancelled")
+    fun cancelled(event: Cancellation) { invoices.cancelled += event.orderId }
+}
+
+fun apiApp(uri: String, queue: String): Container = Kest.create<ApiModule> {
+    import(ClientsModule.register { client("billing", RmqOptions(uri, queue)) })
+}
+```
+
+The API reaches billing through the `Clients` registry by name, so the controller does not know the queue.
+
+## What the test proves
+
+- A new order gets an invoice from billing over the queue, numbered by billing.
+- An order that fails validation is refused before anything is sent.
+- The cancellation event reaches billing's handler.
+
+The test needs RabbitMQ on port 55672 (`tools/test-infra.sh up brokers`). Without it the test is skipped.
+
+## Run it
+
+```bash
+./gradlew :examples:tutorials:test --tests 'tutorials.rabbit.*'
+```
+
+The test starts the application on a random port and talks to it over real HTTP. It needs no external service unless the tutorial says so.
+
+
+## Read more
+
+- [Tutorials overview](/docs/tutorials/overview)
+- [Validation](/docs/http/validation)
+- [Security](/docs/security/authentication)

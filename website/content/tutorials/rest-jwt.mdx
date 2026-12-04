@@ -1,0 +1,54 @@
+---
+title: "REST API with JWT"
+description: "Sign up, log in, refresh tokens, and a notes API where each user sees only their own notes."
+---
+{/* gen-pages */}
+
+## What you build
+
+A notes API. Users sign up and log in and get an access token and a refresh token. Every notes route needs a valid access token, and a user can only read and delete their own notes. A refresh token is not accepted as an access token.
+
+## The code
+
+Everything is in `examples/tutorials/src/main/kotlin/tutorials/restjwt/`.
+
+- `NotesApi.kt`: the tables (Ktorm), the stores, `CurrentUser` (a parameter decorator that reads the signed-in user), the `AuthController` and the `NotesController`, and the module.
+- `src/test/kotlin/tutorials/restjwt/NotesApiTest.kt`: the end-to-end test.
+
+```kotlin
+@Public @Post("/login")
+fun login(@Body dto: LoginDto): TokenPair { ... }
+
+@Controller("/notes")
+class NotesController(private val notes: NoteStore) {
+    @Get fun list(@CurrentUser user: Long): List<NoteView> = notes.list(user)
+    @Delete("/{id}") fun remove(@CurrentUser user: Long, @Param("id") id: Long): Map<String, Boolean> { ... }
+}
+```
+
+The guard is installed once for the application (`useGuards(JwtAuthGuard::class)`); routes marked `@Public` are the exceptions. Passwords are stored as PBKDF2 hashes from `PasswordHasher`.
+
+## What the test proves
+
+- A bad email, a short password, or a duplicate email on sign-up gives 400, 400 and 409.
+- Wrong passwords give 401; the right ones give tokens.
+- A request without a token is 401; a note is 404 for another user.
+- Refresh returns a new pair (201, since it is a POST); an access token cannot be used to refresh.
+- Every response carries the security headers.
+
+> `POST` routes answer 201 by default, as in NestJS. That is why login and refresh return 201 here too.
+
+## Run it
+
+```bash
+./gradlew :examples:tutorials:test --tests 'tutorials.restjwt.*'
+```
+
+The test starts the application on a random port and talks to it over real HTTP. It needs no external service unless the tutorial says so.
+
+
+## Read more
+
+- [Tutorials overview](/docs/tutorials/overview)
+- [Validation](/docs/http/validation)
+- [Security](/docs/security/authentication)

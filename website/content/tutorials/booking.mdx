@@ -1,0 +1,54 @@
+---
+title: "Booking system"
+description: "Rooms that can be booked for a time, where two bookings may never overlap and a cancelled slot is free again."
+---
+{/* gen-pages */}
+
+## What you build
+
+Rooms and bookings. A booking has a start and an end; it is refused when it overlaps another booking of the same room. A booking may start the moment another ends. A booking can be cancelled.
+
+## The code
+
+Everything is in `examples/tutorials/src/main/kotlin/tutorials/booking/`.
+
+- `Bookings.kt`: the tables, the seed rooms, the `BookingService` with the overlap check, and the controllers.
+- `src/test/kotlin/tutorials/booking/BookingsTest.kt`: the rules over HTTP.
+
+```kotlin
+synchronized(lock) {
+    db.useTransaction {
+        val clash = db.from(Bookings).select().where {
+            (Bookings.roomId eq roomId) and (Bookings.startsAt less dto.endsAt) and (Bookings.endsAt greater dto.startsAt)
+        }.totalRecords
+        if (clash > 0) throw ConflictException("The room is already booked for part of that time")
+        ...
+    }
+}
+```
+
+The overlap rule is: an existing booking clashes when it starts before the new one ends and ends after the new one starts.
+
+## What the test proves
+
+- Half an hour into a booked slot is 409; a booking that starts when another ends is 201.
+- The same time in another room is free.
+- An end before the start is 400; an unknown room is 404.
+- After a cancel, the same slot can be booked again; a second cancel is 404.
+
+The lock makes the check and the insert one step inside this process. Across several instances, a unique constraint on the room and the time range is the check that holds; the tutorial does not cover that.
+
+## Run it
+
+```bash
+./gradlew :examples:tutorials:test --tests 'tutorials.booking.*'
+```
+
+The test starts the application on a random port and talks to it over real HTTP. It needs no external service unless the tutorial says so.
+
+
+## Read more
+
+- [Tutorials overview](/docs/tutorials/overview)
+- [Validation](/docs/http/validation)
+- [Security](/docs/security/authentication)

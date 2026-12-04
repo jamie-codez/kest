@@ -1,0 +1,55 @@
+---
+title: "Payments with signed webhooks"
+description: "Create a payment, then accept the provider's webhook only when it is signed, fresh, and applied once."
+---
+{/* gen-pages */}
+
+## What you build
+
+A payments API. The app creates a payment and waits for the provider to report the outcome by webhook. A webhook is accepted only with a valid signature and a recent timestamp, and an event that arrives twice is applied once.
+
+## The code
+
+Everything is in `examples/tutorials/src/main/kotlin/tutorials/payments/`.
+
+- `Payments.kt`: the payment ledger with event de-duplication, the signature guard, the webhook controller, and the module.
+- `src/test/kotlin/tutorials/payments/PaymentsTest.kt`: signed and forged deliveries.
+
+```kotlin
+@Injectable
+class PspWebhookGuard(secret: WebhookSecret) : Guard {
+    private val verifier = WebhookVerifier(secret.value)
+    override suspend fun canActivate(ctx: ExecutionContext): Boolean {
+        try { verifier.verify(ctx.request) } catch (e: WebhookVerificationException) { throw UnauthorizedException(...) }
+        return true
+    }
+}
+
+@Post("/psp") @HttpCode(200)
+@UseGuards(PspWebhookGuard::class)
+fun receive(@Body event: ProviderEvent): Map<String, Any?> = ...
+```
+
+The verifier checks the Standard Webhooks signature over the raw body, and the timestamp against a five-minute tolerance.
+
+## What the test proves
+
+- A webhook without a signature, with another secret, with a timestamp an hour old, or with a changed body is 401, and the payment stays as it was.
+- A valid webhook marks the payment paid.
+- The same event sent again is acknowledged with 200 and not applied again.
+- An event type the app does not know is 400.
+
+## Run it
+
+```bash
+./gradlew :examples:tutorials:test --tests 'tutorials.payments.*'
+```
+
+The test starts the application on a random port and talks to it over real HTTP. It needs no external service unless the tutorial says so.
+
+
+## Read more
+
+- [Tutorials overview](/docs/tutorials/overview)
+- [Validation](/docs/http/validation)
+- [Security](/docs/security/authentication)
