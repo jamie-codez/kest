@@ -128,6 +128,50 @@ Derived names are translated **at build time**: `findBy`, `readBy`, `getBy`, `qu
 
 `@NativeQuery("select * from items where name ilike :p")` passes SQL through (SQL only), `findWhere(Query...)` is the escape hatch for dynamic queries.
 
+## Query builder and query runner
+
+The typed query builder is `query { }` on any repository. Its names follow TypeORM's select query builder: `where` replaces the condition and `andWhere` or `orWhere` adds to it; `orderBy` replaces the ordering and `addOrderBy` adds to it; `take` and `skip` page (`limit` and `offset` are the same).
+
+```kotlin
+val open = orders.query {
+    where(Order::status eq "open")
+    andWhere(Order::total gt 100L)                // or orWhere(...)
+    addOrderBy(Order::createdAt.desc())
+    take(20); skip(40)
+}
+val one = orders.queryOneOrFail { where(Order::id eq id) }                     // throws EntityNotFoundException
+val (rows, total) = orders.queryManyAndCount { where(Order::status eq "open"); take(20) }   // total ignores the paging
+val owners = owners.queryWith("accounts") { orderBy(Owner::name.asc()) }      // the relation, loaded in one batch per level
+```
+
+A query runner holds one connection across several calls, like TypeORM's `QueryRunner`. Use it for raw SQL and for a transaction you control step by step:
+
+```kotlin
+val runner = orm.queryRunner("main")
+try {
+    runner.startTransaction(Isolation.SERIALIZABLE)
+    runner.onConnection { accounts.save(a.copy(balance = a.balance - 10)) }     // repositories join the transaction
+    runner.execute("update audit set entries = entries + 1 where id = ?", listOf(1))
+    runner.commitTransaction()
+} catch (e: Exception) {
+    if (runner.isTransactionActive) runner.rollbackTransaction()
+    throw e
+} finally {
+    runner.release()
+}
+
+val rows = runner.query("select holder, balance from accounts where balance >= ?", listOf(50L))   // each row: column label to value
+```
+
+- `query` and `execute` take positional `?` parameters. `execute` returns the number of changed rows.
+- Inside `onConnection` with no transaction open, each repository call still runs in its own transaction, on the held connection.
+- `release()` returns the connection to the pool and rolls back a transaction that is still open. A released runner refuses calls.
+- A runner belongs to one thread at a time. MongoDB does not offer one: use `transaction { }` there.
+
+<Callout type="note" title="Not in the query builder yet">
+Joins in the builder (`leftJoinAndSelect`), `groupBy` and `having`, aggregates and `getRawMany`, subqueries, row locks, and update and delete builders are still to come. Use `@Query`, `@NativeQuery` or a query runner for them in the meantime.
+</Callout>
+
 ## Query caching
 
 Like TypeORM's `cache` option: the results of the queries you mark are kept in a cache, and a write through a repository drops the cached results of its connection. The provider is any `CacheStore`, so the same code runs on memory, Caffeine, files, Redis or Memcached.

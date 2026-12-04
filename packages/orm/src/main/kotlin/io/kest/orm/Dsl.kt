@@ -38,15 +38,30 @@ private fun <E, V> cmp(p: KProperty1<E, V>, op: Op, value: Any?): Where = Where 
 fun KProperty1<*, *>.asc() = SortOrder(name, false)
 fun KProperty1<*, *>.desc() = SortOrder(name, true)
 
+/**
+ * The filters, ordering and paging of one query. Named as in TypeORM's select query builder: `where` replaces the condition, `andWhere` and
+ * `orWhere` add to it; `orderBy` replaces the ordering and `addOrderBy` adds to it; `take` and `skip` page (`limit` and `offset` are the same).
+ * ```
+ * repo.query { where(Order::status eq "open"); andWhere(Order::total gt 100L); addOrderBy(Order::createdAt.desc()); take(20) }
+ * ```
+ */
 class QueryBuilder<T : Any> {
-    private var where: Where? = null; private var orders: List<SortOrder> = emptyList(); private var max: Int? = null; private var skip: Int? = null
+    private var where: Where? = null; private var orders: List<SortOrder> = emptyList(); private var max: Int? = null; private var skipCount: Int? = null
     fun where(w: Where) { where = w }
+    /** Adds [w] to the condition with AND (the first call just sets it). */
+    fun andWhere(w: Where) { where = where?.and(w) ?: w }
+    /** Adds [w] to the condition with OR (the first call just sets it). */
+    fun orWhere(w: Where) { where = where?.or(w) ?: w }
     fun orderBy(vararg o: SortOrder) { orders = o.toList() }
+    /** Adds ordering after the existing one. */
+    fun addOrderBy(vararg o: SortOrder) { orders = orders + o }
     fun limit(n: Int) { max = n }
-    fun offset(n: Int) { skip = n }
+    fun take(n: Int) = limit(n)
+    fun offset(n: Int) { skipCount = n }
+    fun skip(n: Int) = offset(n)
     internal fun compile(): Pair<Query, Array<Any?>> {
         val args = ArrayList<Any?>(); val cond = where?.build?.invoke(args)
-        return Query(cond, orders.map { Order(it.property, it.descending) }, max, skip) to args.toTypedArray()
+        return Query(cond, orders.map { Order(it.property, it.descending) }, max, skipCount) to args.toTypedArray()
     }
 }
 
@@ -55,3 +70,19 @@ fun <T : Any> CrudRepository<T, *>.queryOne(block: QueryBuilder<T>.() -> Unit): 
 fun <T : Any> CrudRepository<T, *>.queryCount(block: QueryBuilder<T>.() -> Unit = {}): Long = QueryBuilder<T>().apply(block).compile().let { (q, a) -> countWhere(q, *a) }
 fun <T : Any> CrudRepository<T, *>.queryPage(page: Pageable, block: QueryBuilder<T>.() -> Unit = {}): Page<T> = QueryBuilder<T>().apply(block).compile().let { (q, a) -> findPage(q, page, *a) }
 fun <T : Any> CrudRepository<T, *>.querySlice(page: Pageable, block: QueryBuilder<T>.() -> Unit = {}): Slice<T> = QueryBuilder<T>().apply(block).compile().let { (q, a) -> findSlice(q, page, *a) }
+
+/** Like `queryOne`, but throws [EntityNotFoundException] when no row matches (TypeORM `getOneOrFail`). */
+fun <T : Any> CrudRepository<T, *>.queryOneOrFail(block: QueryBuilder<T>.() -> Unit): T =
+    queryOne(block) ?: throw EntityNotFoundException("no row matched the query")
+
+/**
+ * The rows for the query and the count of all matching rows, ignoring `take` and `skip`: the count is for paging controls (TypeORM `getManyAndCount`).
+ */
+fun <T : Any> CrudRepository<T, *>.queryManyAndCount(block: QueryBuilder<T>.() -> Unit = {}): Pair<List<T>, Long> {
+    val (q, a) = QueryBuilder<T>().apply(block).compile()
+    return findWhere(q, *a) to countWhere(Query(q.where), *a)
+}
+
+/** `query`, then loads the named relations of the rows in one batch per level (TypeORM `leftJoinAndSelect`, without the join). */
+fun <T : Any> CrudRepository<T, *>.queryWith(vararg relations: String, block: QueryBuilder<T>.() -> Unit = {}): List<T> =
+    fetch(query(block), *relations)

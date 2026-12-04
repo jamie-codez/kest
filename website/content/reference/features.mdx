@@ -7,6 +7,9 @@ Entries are listed newest first. See [Changelog](/docs/reference/changelog) for 
 
 ## Unreleased
 
+- **orm**: `QueryRunner` holds one connection for raw SQL (`query`, `execute`), a transaction you control step by step (`startTransaction`, `commitTransaction`, `rollbackTransaction`), and repositories on the same connection (`onConnection`). Use `orm.queryRunner("main")`. See [ORM: Query builder and query runner](/docs/data/orm#query-builder-and-query-runner).
+- **orm**: the typed query builder gains `andWhere`, `orWhere`, `addOrderBy`, `take` and `skip`, and the terminal functions `queryOneOrFail`, `queryManyAndCount` and `queryWith`. See [ORM: Query builder and query runner](/docs/data/orm#query-builder-and-query-runner).
+
 - **ktorm**: `KtormMigrator` runs SQL migrations on a Ktorm database, with the same history table, checksums, PostgreSQL and MySQL locks, and `revert` as the ORM migrator. Use `KtormMigrator(db).migrate(Migration.fromClasspath("db/ktorm"))`. See [Ktorm: Migrations](/docs/data/ktorm#migrations).
 - **ktorm**: pagination with `limit(offset, count)` works once the PostgreSQL or MySQL support artifact is on the classpath, because Ktorm detects the dialect. `KtormOptions.dialect` sets it explicitly when both are present. See [Ktorm: Pagination](/docs/data/ktorm#pagination).
 - **docs**: a Ktorm page covering setup, relations, transactions, pagination, migrations, and Java usage with its limits. Relations, Transactions, Migrations and Pagination each gained a Ktorm section. Drizzle now points to Ktorm as the DSL-typed implementation for Kotlin.
