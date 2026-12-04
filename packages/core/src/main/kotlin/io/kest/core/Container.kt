@@ -240,6 +240,15 @@ class Container internal constructor(
             }
         }
         defsByKey.putAll(overrides)
+        // NestJS `exports` for a dynamic module: each exported type must be provided by it, or by a module it imports (re-export).
+        // Static @Module exports are checked at build time by the processor; a dynamic module is only known here, so it is checked here.
+        for (dm in dynamic + configured) {
+            val reachable = dm.flatten().flatMap { it.providers }.flatMap { it.keys }.toSet()
+            for (e in dm.exports) {
+                if (e in reachable || modules.any { it.type == e }) continue
+                throw KestException("${dm.module.simpleName} exports ${e.simpleName}, but does not provide it and does not import a module that does.")
+            }
+        }
         // The container can be injected (NestJS `ModuleRef`): packages use it to discover handlers at startup.
         if (Container::class !in defsByKey) defsByKey[Container::class] = ProviderDef(type = Container::class, factory = { this })
         if (LazyModuleLoader::class !in defsByKey) defsByKey[LazyModuleLoader::class] = ProviderDef(type = LazyModuleLoader::class, factory = { LazyModuleLoader(this) })
