@@ -273,5 +273,33 @@ abstract class BaseRepository<T : Any, ID : Any>(
     protected fun nativeOne(sql: String, args: Array<Any?>): T? = store.nativeQuery(meta, sql, args).firstOrNull()?.let { attach(it) }
     protected fun nativeUpdate(sql: String, args: Array<Any?>): Long = store.nativeUpdate(sql, args)
 
+    // ---- @Query methods (io.kest.orm.jdbc.Query): the generated code calls these ----
+
+    /** The window of a request: a [io.kest.core.Pageable]'s sort and page, or else a [io.kest.core.Sort]; [extra] rows past the page (for a slice). */
+    private fun windowOf(paging: io.kest.core.Pageable?, sort: io.kest.core.Sort?, entity: Boolean, extra: Int = 0): NativeWindow {
+        val s = sort ?: paging?.sort
+        val order = s?.orders.orEmpty().map { o ->
+            if (entity && meta.columns.none { it.property == o.property }) throw io.kest.core.InvalidPagingException("Cannot sort by '${o.property}'. Sortable: ${meta.columns.joinToString { it.property }}")
+            Order(o.property, o.descending)
+        }
+        return NativeWindow(order, paging?.let { it.size + extra }, paging?.offset)
+    }
+    protected fun rawList(sql: String, args: Array<Any?>, paging: io.kest.core.Pageable?, sort: io.kest.core.Sort?): List<T> =
+        attach(store.nativeQuery(meta, sql, args, windowOf(paging, sort, entity = true)))
+    protected fun rawOne(sql: String, args: Array<Any?>): T? = store.nativeQuery(meta, sql, args, NativeWindow(limit = 1)).firstOrNull()?.let { attach(it) }
+    protected fun rawRows(sql: String, args: Array<Any?>, paging: io.kest.core.Pageable?, sort: io.kest.core.Sort?): List<Map<String, Any?>> =
+        store.nativeRows(sql, args, windowOf(paging, sort, entity = false))
+    protected fun rawPage(sql: String, args: Array<Any?>, countSql: String, countArgs: Array<Any?>, p: io.kest.core.Pageable): io.kest.core.Page<T> {
+        val total = (store.nativeValue(countSql, countArgs) as? Number)?.toLong() ?: 0L
+        return io.kest.core.Page(rawList(sql, args, p, null), p.page, p.size, total, p.sort)
+    }
+    protected fun rawSlice(sql: String, args: Array<Any?>, p: io.kest.core.Pageable): io.kest.core.Slice<T> {
+        val found = attach(store.nativeQuery(meta, sql, args, windowOf(p, null, entity = true, extra = 1)))
+        return io.kest.core.Slice(found.take(p.size), p.page, p.size, found.size > p.size, p.sort)
+    }
+    protected fun rawScalar(sql: String, args: Array<Any?>): Any? = store.nativeValue(sql, args)
+    protected fun rawNull(): Nothing = throw OrmException("the query returned no value, but the method's result is not nullable")
+    protected fun rawUpdate(sql: String, args: Array<Any?>): Long = store.nativeUpdate(sql, args)
+
     private companion object { val NO_ARGS = emptyArray<Any?>() }
 }

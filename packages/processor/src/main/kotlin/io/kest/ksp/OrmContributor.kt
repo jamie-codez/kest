@@ -26,6 +26,9 @@ private const val ORM_ONE_TO_MANY = "io.kest.orm.OneToMany"
 private const val ORM_MANY_TO_ONE = "io.kest.orm.ManyToOne"
 private const val ORM_MANY_TO_MANY = "io.kest.orm.ManyToMany"
 private const val ORM_NATIVE = "io.kest.orm.NativeQuery"
+private const val ORM_QUERY = "io.kest.orm.jdbc.Query"
+private const val ORM_MODIFYING = "io.kest.orm.jdbc.Modifying"
+internal const val ORM_PARAM = "io.kest.orm.jdbc.Param"
 private const val ORM_QUERY_CACHE = "io.kest.orm.QueryCache"
 private const val CRUD = "io.kest.orm.CrudRepository"
 
@@ -560,23 +563,12 @@ private fun method(fn: KSFunctionDeclaration, entity: KSClassDeclaration, props:
     val cacheSpec = fn.annotation(ORM_QUERY_CACHE)?.let { a ->
         "io.kest.orm.QueryCacheSpec(${(a.arg("seconds") as? Long) ?: -1L}L, ${kstr((a.arg("id") as? String) ?: "")})"
     }
-    val nativeSql = fn.annotation(ORM_NATIVE)?.string("value")
-    if (nativeSql != null) {
-        if (cacheSpec != null) throw IllegalArgumentException("@QueryCache is not supported on a @NativeQuery method: use a derived query or a @Query method")
-        val (sql, order) = rewriteNamed(nativeSql, params.map { it.first })
-        val args = "arrayOf<Any?>(${order.joinToString(", ")})"
-        val q = ksq(sql)
-        return when {
-            retQ.startsWith("kotlin.collections.") && retQ.endsWith("List") -> "$head = nativeList($q, $args)$toRet"
-            retQ == "java.util.Optional" -> "$head = java.util.Optional.ofNullable(nativeOne($q, $args))"
-            retQ == entity.fqn -> if (ret!!.isMarkedNullable || javaFn) "$head = nativeOne($q, $args)"
-                else "$head = nativeOne($q, $args) ?: throw io.kest.orm.EntityNotFoundException(\"${entity.simpleName.asString()} not found\")"
-            retQ == "kotlin.Unit" -> "$head { nativeUpdate($q, $args) }"
-            retQ == "kotlin.Long" -> "$head = nativeUpdate($q, $args)"
-            retQ == "kotlin.Int" -> "$head = nativeUpdate($q, $args).toInt()"
-            retQ == "kotlin.Boolean" -> "$head = nativeUpdate($q, $args) > 0"
-            else -> throw IllegalArgumentException("a @NativeQuery method must return List<${entity.simpleName.asString()}>, ${entity.simpleName.asString()}?, or Int/Long/Boolean/Unit for a statement")
-        }
+    // @Query (io.kest.orm.jdbc) and @NativeQuery both run raw SQL; @NativeQuery is the older form with only the statement
+    val spec = fn.annotation(ORM_QUERY) ?: fn.annotation(ORM_NATIVE)
+    if (spec != null) {
+        if (cacheSpec != null) throw IllegalArgumentException("@QueryCache is not supported on a raw SQL (@Query) method: use a derived query")
+        val modifying = fn.annotation(ORM_MODIFYING) != null
+        return rawMethod(fn, head, ret, retQ, toRet, entity, qparams.map { it.first }, pageParam?.first, sortParam?.first, spec, modifying, javaFn)
     }
 
     val d = parseName(name, props)
@@ -606,31 +598,6 @@ private fun method(fn: KSFunctionDeclaration, entity: KSClassDeclaration, props:
         }
     }
 }
-
-/** `:name` -> `?`, returning the argument names in order of appearance. Skips string literals and `::` casts. */
-private fun rewriteNamed(sql: String, known: List<String>): Pair<String, List<String>> {
-    val out = StringBuilder(); val order = ArrayList<String>()
-    var i = 0; var quote: Char? = null
-    while (i < sql.length) {
-        val ch = sql[i]
-        when {
-            quote != null -> { out.append(ch); if (ch == quote) quote = null; i++ }
-            ch == '\'' || ch == '"' -> { quote = ch; out.append(ch); i++ }
-            ch == ':' && i + 1 < sql.length && sql[i + 1] == ':' -> { out.append("::"); i += 2 }
-            ch == ':' && i + 1 < sql.length && (sql[i + 1].isLetter() || sql[i + 1] == '_') -> {
-                var j = i + 1
-                while (j < sql.length && (sql[j].isLetterOrDigit() || sql[j] == '_')) j++
-                val n = sql.substring(i + 1, j)
-                if (n !in known) throw IllegalArgumentException("@NativeQuery uses :$n but the method has no parameter named '$n'")
-                order += n; out.append('?'); i = j
-            }
-            else -> { out.append(ch); i++ }
-        }
-    }
-    return out.toString() to order
-}
-
-private fun ksq(s: String) = kstr(s)
 
 private val VERBS = listOf("find", "read", "get", "query", "count", "exists", "delete", "remove")
 

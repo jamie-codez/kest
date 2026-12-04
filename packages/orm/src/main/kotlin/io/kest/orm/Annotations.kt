@@ -91,7 +91,7 @@ annotation class TableInheritance(val column: String = "dtype")
 @Target(AnnotationTarget.CLASS) @Retention(AnnotationRetention.RUNTIME)
 annotation class ChildEntity(val value: String = "")
 
-/** A hand-written SQL statement for a repository method. `:name` parameters are rewritten to `?` at build time. SQL datastores only. */
+/** The older form of `io.kest.orm.jdbc.Query`: a hand-written SQL statement with `:name` parameters, and no count query, paging or `@Modifying`. SQL datastores only. */
 @Target(AnnotationTarget.FUNCTION) @Retention(AnnotationRetention.RUNTIME)
 annotation class NativeQuery(val value: String)
 

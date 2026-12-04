@@ -470,9 +470,11 @@ class SqlDatastore(
         c.prepareStatement(built.sql).use { ps -> bindAll(ps, meta, built, args); ps.executeUpdate().toLong() }
     }
 
-    override fun <T : Any> nativeQuery(meta: EntityMeta<T>, sql: String, args: Array<Any?>): List<T> = withConnection { c ->
-        c.prepareStatement(sql).use { ps ->
-            args.forEachIndexed { i, a -> bindAny(ps, i + 1, a, dialect) }
+    override fun <T : Any> nativeQuery(meta: EntityMeta<T>, sql: String, args: Array<Any?>, window: NativeWindow): List<T> = withConnection { c ->
+        val (text, bound) = expandCollections(sql, args)
+        val windowed = windowed(text, window) { name -> dialect.quote(meta.column(name).name) }
+        c.prepareStatement(windowed).use { ps ->
+            bound.forEachIndexed { i, a -> bindAny(ps, i + 1, a, dialect) }
             ps.executeQuery().use { rs ->
                 val map = IntArray(meta.columns.size) { i -> rs.findColumn(meta.columns[i].name) }
                 val reader = JdbcReader(rs, dialect, map)
@@ -483,11 +485,73 @@ class SqlDatastore(
         }
     }
 
+    override fun nativeRows(sql: String, args: Array<Any?>, window: NativeWindow): List<Map<String, Any?>> = withConnection { c ->
+        val (text, bound) = expandCollections(sql, args)
+        val windowed = windowed(text, window) { name ->
+            if (!Regex("[A-Za-z_][A-Za-z0-9_]*").matches(name)) throw OrmException("Cannot sort by '$name': a column name is letters, digits and underscores")
+            dialect.quote(name)
+        }
+        c.prepareStatement(windowed).use { ps ->
+            bound.forEachIndexed { i, a -> bindAny(ps, i + 1, a, dialect) }
+            ps.executeQuery().use { rs ->
+                val labels = (1..rs.metaData.columnCount).map { rs.metaData.getColumnLabel(it) }
+                val out = ArrayList<Map<String, Any?>>()
+                while (rs.next()) out += labels.withIndex().associate { (i, label) -> label to rs.getObject(i + 1) }
+                out
+            }
+        }
+    }
+
+    override fun nativeValue(sql: String, args: Array<Any?>): Any? = withConnection { c ->
+        val (text, bound) = expandCollections(sql, args)
+        c.prepareStatement(text).use { ps ->
+            bound.forEachIndexed { i, a -> bindAny(ps, i + 1, a, dialect) }
+            ps.executeQuery().use { rs -> if (rs.next()) rs.getObject(1) else null }
+        }
+    }
+
     override fun nativeUpdate(sql: String, args: Array<Any?>): Long = withConnection { c ->
-        c.prepareStatement(sql).use { ps ->
-            args.forEachIndexed { i, a -> bindAny(ps, i + 1, a, dialect) }
+        val (text, bound) = expandCollections(sql, args)
+        c.prepareStatement(text).use { ps ->
+            bound.forEachIndexed { i, a -> bindAny(ps, i + 1, a, dialect) }
             if (ps.execute()) 0L else ps.updateCount.toLong()      // a SELECT (e.g. an advisory lock call) has no update count
         }
+    }
+
+    /** The statement as a sub-select with the window's order, limit and offset outside it. [column] quotes an order name. */
+    private fun windowed(sql: String, window: NativeWindow, column: (String) -> String): String {
+        if (window == NativeWindow.NONE) return sql
+        val sb = StringBuilder("SELECT * FROM (").append(sql).append(") kest_page")
+        if (window.order.isNotEmpty()) sb.append(" ORDER BY ").append(window.order.joinToString(", ") { "${column(it.property)} ${if (it.desc) "DESC" else "ASC"}" })
+        window.limit?.let { sb.append(" LIMIT ").append(it) }
+        window.offset?.let { sb.append(" OFFSET ").append(it) }
+        return sb.toString()
+    }
+
+    /**
+     * Each `?` takes one argument; a collection argument takes one `?` per element, so `in (?)` with a list works. An empty collection
+     * becomes `NULL`, which matches nothing. Quoted text is left alone.
+     */
+    private fun expandCollections(sql: String, args: Array<Any?>): Pair<String, Array<Any?>> {
+        if (args.none { it is Collection<*> }) return sql to args
+        val out = StringBuilder(); val values = ArrayList<Any?>()
+        var next = 0; var quote: Char? = null
+        for (ch in sql) {
+            if (quote != null) { out.append(ch); if (ch == quote) quote = null; continue }
+            when (ch) {
+                '\'', '"' -> { quote = ch; out.append(ch) }
+                '?' -> {
+                    if (next >= args.size) throw OrmException("The statement has more ? placeholders than the ${args.size} argument(s) given")
+                    val v = args[next++]
+                    if (v is Collection<*>) {
+                        if (v.isEmpty()) out.append("NULL") else { out.append(v.joinToString(", ") { "?" }); values.addAll(v) }
+                    } else { out.append('?'); values.add(v) }
+                }
+                else -> out.append(ch)
+            }
+        }
+        if (next != args.size) throw OrmException("The statement has ${next} ? placeholders but ${args.size} argument(s) were given")
+        return out.toString() to values.toTypedArray()
     }
 
     /** Runs any SELECT and returns each row as a map keyed by lower-case column label. Joins the open transaction. For libraries built on the datastore (outbox, workflows). */
