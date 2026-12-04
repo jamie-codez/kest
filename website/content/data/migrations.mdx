@@ -129,3 +129,16 @@ The history lives in the collection `kest_migrations`, and a lock document that 
 <Callout type="note" title="What is tested">
 On PostgreSQL and MySQL: generating a create, applying it, hand-made drift (an extra column, a dropped column, a changed type, a dropped index) detected and repaired by the next generated migration, reverting with the down file, and re-applying. On MongoDB: the same flow for indexes and collections.
 </Callout>
+
+
+## With Ktorm
+
+Ktorm's documentation does not cover schema migrations, so the Ktorm database uses the same migrator as the ORM. Write the migrations as SQL files and run them with `KtormMigrator`:
+
+```kotlin
+val migrations = Migration.fromClasspath("db/ktorm")    // reads db/ktorm/migrations.txt
+KtormMigrator(db).migrate(migrations)                   // applies the pending ones, once each
+KtormMigrator(db).revert(migrations, steps = 1)         // undoes the newest one with its U script
+```
+
+Two limits apply to Ktorm. `MigrationGenerator` cannot compare Ktorm tables, because they are not Kest entities, so write them by hand. A code migration (`Migration.code`) runs only on the ORM datastore, so Ktorm migrations are SQL. See [Ktorm](/docs/data/ktorm#migrations) for the file layout, which runs as a test.

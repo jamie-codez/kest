@@ -41,4 +41,5 @@ SECTIONS = [
  ("Devtools", [("Overview","devtools/overview",D),("CI/CD integration","devtools/ci-cd",D)]),
  ("Kest", [("Roadmap","reference/roadmap",D),("Migration guide","reference/migrating-from-nestjs",D),("Going to production","reference/production",D),("Architecture","architecture",D),("Concurrency model","concurrency",D),("Using Kest from Java","guides/java",D),
    ("Examples","reference/examples",P),("Package catalogue","reference/packages",D),("What is not built yet","reference/gaps",D),("API reference","reference/api",T),("Benchmarks","reference/benchmarks",D)]),
+ ("Changelog", [("Overview","reference/changelog",D),("New features","reference/features",D),("Fixes","reference/fixes",D),("Patches","reference/patches",D)]),
 ]

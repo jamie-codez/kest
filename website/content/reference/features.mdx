@@ -1,0 +1,23 @@
+---
+title: "New features"
+description: "What Kest added, module by module, in each release, and under Unreleased for the next one."
+---
+
+Entries are listed newest first. See [Changelog](/docs/reference/changelog) for the format.
+
+## Unreleased
+
+- **ktorm**: `KtormMigrator` runs SQL migrations on a Ktorm database, with the same history table, checksums, PostgreSQL and MySQL locks, and `revert` as the ORM migrator. Use `KtormMigrator(db).migrate(Migration.fromClasspath("db/ktorm"))`. See [Ktorm: Migrations](/docs/data/ktorm#migrations).
+- **ktorm**: pagination with `limit(offset, count)` works once the PostgreSQL or MySQL support artifact is on the classpath, because Ktorm detects the dialect. `KtormOptions.dialect` sets it explicitly when both are present. See [Ktorm: Pagination](/docs/data/ktorm#pagination).
+- **docs**: a Ktorm page covering setup, relations, transactions, pagination, migrations, and Java usage with its limits. Relations, Transactions, Migrations and Pagination each gained a Ktorm section. Drizzle now points to Ktorm as the DSL-typed implementation for Kotlin.
+- **orm-migrations**: the migration algorithm lives in `MigrationRunner`, over a `MigrationStore`. Ktorm uses it, and the ORM `Migrator` keeps its API. See [Migrations](/docs/data/migrations).
+
+## Template
+
+Copy this block for a new release entry, and remove the lines you do not need.
+
+```markdown
+## <version> (<date>)
+
+- **<module>**: <what it adds, in one sentence>. Use <the call or option>. See the page for it, linked as `/docs/<section>/<page>`.
+```

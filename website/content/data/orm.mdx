@@ -343,3 +343,16 @@ Send `nextCursor` to the client and take it back as `?after=...`. The sort prope
 ### Typed queries with paging
 
 `orders.queryPage(PageRequest.of(1, 20)) { where(Order::status eq "open") }` and `querySlice(...)` combine the [typed query DSL](/docs/data/drizzle) with paging.
+
+
+### With Ktorm
+
+Ktorm pages with `limit(offset, count)`, and the total is counted over every row, not the page. Pagination needs a SQL dialect, which Ktorm detects from the `ktorm-support-*` artifact on the classpath (`ktorm-support-postgresql` or `ktorm-support-mysql`):
+
+```kotlin
+val query = db.from(Catalog).select().orderBy(Catalog.id.asc()).limit(2, 2)   // page 2 of 2 items
+query.map { it[Catalog.title] }                // the two items on the page
+query.totalRecordsInAllPages                   // every row, not just the page
+```
+
+Standard SQL cannot paginate, so the call throws without a dialect. See [Ktorm](/docs/data/ktorm#pagination), where the PostgreSQL example runs as a test.

@@ -113,3 +113,23 @@ On SQL one hop becomes an `EXISTS` semi-join (a parent appears once however many
 <Callout type="note" title="Java records">
 Relations are not supported on Java **records**, because a record cannot be copied with a loaded relation. Use a Java class with setters, or a Kotlin data class.
 </Callout>
+
+
+## With Ktorm
+
+On the Ktorm DSL a reference is a column declared with `references`. Ktorm loads the referenced row with an automatic left join, and an explicit join names both sides:
+
+```kotlin
+object Employees : Table<Employee>("docs_employee") {
+    val departmentId = int("department_id").references(Departments) { it.department }
+}
+
+val vince = db.sequenceOf(Employees).filter { it.name eq "vince" }.single()
+vince.department.name                      // loaded with the employee
+
+db.from(Employees)
+    .leftJoin(Departments, on = Employees.departmentId eq Departments.id)
+    .select(Employees.name, Departments.name)
+```
+
+Ktorm models many-to-one through the reference. For one department with many employees, query the child table by its foreign key. See [Ktorm](/docs/data/ktorm#relations) for the full example, which runs as a test.

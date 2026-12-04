@@ -1,0 +1,21 @@
+---
+title: "Patches"
+description: "Small, compatible updates to Kest: refactors with no API change, dependency bumps, docs corrections and build changes."
+---
+
+Entries are listed newest first. See [Changelog](/docs/reference/changelog) for the format. A patch does not change what your code calls. If it does, it is a feature or a breaking change.
+
+## Unreleased
+
+- **orm-migrations**: the migration algorithm moved from `Migrator` into `MigrationRunner`, over a new `MigrationStore` interface. `Migrator` keeps the same constructor and methods, so no code changes. Code migrations still run on the ORM datastore only.
+- **ktorm**: the Ktorm module depends on `orm-migrations`, so `KtormMigrator` is available wherever Ktorm is. The PostgreSQL and MySQL dialects are still added by the application, as the Ktorm page describes.
+
+## Template
+
+Copy this block for a new patch, and remove the lines you do not need.
+
+```markdown
+## <version> (<date>)
+
+- **<module>**: <what was refactored, bumped or corrected>. No change to how you call it.
+```

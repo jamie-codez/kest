@@ -270,6 +270,12 @@ export const NAV: NavSection[] = [
     { title: "API reference", slug: "reference/api", status: "todo" },
     { title: "Benchmarks", slug: "reference/benchmarks", status: "done" },
   ] },
+  { title: "Changelog", items: [
+    { title: "Overview", slug: "reference/changelog", status: "done" },
+    { title: "New features", slug: "reference/features", status: "done" },
+    { title: "Fixes", slug: "reference/fixes", status: "done" },
+    { title: "Patches", slug: "reference/patches", status: "done" },
+  ] },
 ];
 
 /** Every sidebar entry, in order. */
