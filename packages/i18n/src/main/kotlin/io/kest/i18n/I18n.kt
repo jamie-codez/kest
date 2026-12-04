@@ -136,6 +136,10 @@ class I18nMiddleware(private val service: I18nService, private val options: I18n
 @Module(global = true)
 class I18nModule {
     companion object {
+        @JvmStatic fun register(configure: I18nOptions.() -> Unit = {}): DynamicModule = forRoot(configure)
+        @JvmStatic fun forRootAsync(configure: I18nOptions.(io.kest.core.Resolver) -> Unit): DynamicModule =
+            DynamicModule.async(I18nModule::class, listOf(I18nService::class, I18nOptions::class)) { r -> forRoot { configure(r) } }
+        @JvmStatic fun registerAsync(configure: I18nOptions.(io.kest.core.Resolver) -> Unit): DynamicModule = forRootAsync(configure)
         /** `import(I18nModule.forRoot { path = "i18n"; fallbackLanguage = "en"; messages("fr", "hi" to "Salut {name}") })`. Add `useMiddleware(I18nMiddleware(service, options))` to resolve the language per request. */
         @JvmStatic fun forRoot(configure: I18nOptions.() -> Unit = {}): DynamicModule {
             val options = I18nOptions().apply(configure)

@@ -80,7 +80,7 @@ class AsyncAspect : AspectWrapper {
 
     companion object {
         /** The executor for @Async methods: one virtual thread per call. Replace it to bound the concurrency (`AsyncAspect.executor = Executors.newFixedThreadPool(8)`). */
-        @JvmStatic @Volatile var executor: Executor = Executors.newVirtualThreadPerTaskExecutor()
+        @JvmStatic @Volatile var executor: Executor = Threads.executor()
     }
 }
 

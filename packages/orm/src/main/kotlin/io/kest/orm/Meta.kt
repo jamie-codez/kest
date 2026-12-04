@@ -37,6 +37,12 @@ class ColumnMeta(
     val sqlKind: String = "",
 )
 
+/**
+ * Single-table inheritance: the column that names the class of each row, and the value this class stores in it. Set on the
+ * children of a `@TableInheritance` base. Repositories of a child see only rows whose column holds [value].
+ */
+class Discriminator(val column: ColumnMeta, val value: String)
+
 /** An index or composite unique constraint over [properties] (stored property names). */
 class IndexMeta(val name: String, val properties: List<String>, val unique: Boolean)
 
@@ -107,6 +113,9 @@ interface EntityMeta<T : Any> {
     fun isNew(e: T): Boolean = idStrategy != null && when (val id = idOf(e)) { null -> true; is Number -> id.toLong() == 0L; else -> false }
 
     val deleteColumn: ColumnMeta? get() = columns.firstOrNull { it.deleteDate }
+
+    /** Set on the children of a `@TableInheritance` base (see [Discriminator]); null for every other entity. */
+    val discriminator: Discriminator? get() = null
 
     fun column(property: String): ColumnMeta =
         columns.firstOrNull { it.property == property } ?: throw OrmException("${type.simpleName} has no property '$property'")

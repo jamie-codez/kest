@@ -1,6 +1,6 @@
 // A backend written in Scala on Kest. No processor: Kest reads the annotations at start-up (the `reflect` package).
 plugins { scala }
-java { toolchain { languageVersion.set(JavaLanguageVersion.of(21)) } }
+java { toolchain { languageVersion.set(JavaLanguageVersion.of(11)) } }
 dependencies {
     implementation("org.scala-lang:scala-library:2.13.16")
     implementation("com.fasterxml.jackson.module:jackson-module-scala_2.13:2.18.2")

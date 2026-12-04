@@ -19,20 +19,60 @@ fun interface Middleware {
     suspend fun handle(request: HttpRequest, next: suspend (HttpRequest) -> HttpResponse): HttpResponse
 }
 
-class MiddlewareBinding(val middleware: Middleware, private val forRoutes: List<String>, private val exclude: List<String>, val methods: Set<HttpMethod>?, val nonBlocking: Boolean = false) {
-    private val include = forRoutes.map(::glob)
-    private val skip = exclude.map(::glob)
+/**
+ * Where a middleware runs. [forRoutes] and [exclude] are route patterns (see [compileRoute]); [scoped] and [excludeScoped] are the same with a method
+ * per pattern (NestJS `forRoutes({ path, method })`, null = every method). [bare] means the patterns are declared without the global prefix, as
+ * NestJS's `consumer.apply(...).forRoutes(...)` declares them, so they are matched against the path without it.
+ */
+class MiddlewareBinding(
+    val middleware: Middleware,
+    private val forRoutes: List<String> = emptyList(),
+    private val exclude: List<String> = emptyList(),
+    val methods: Set<HttpMethod>? = null,
+    val nonBlocking: Boolean = false,
+    val bare: Boolean = false,
+    private val scoped: List<Pair<String, Set<HttpMethod>?>> = emptyList(),
+    private val excludeScoped: List<Pair<String, Set<HttpMethod>?>> = emptyList(),
+) {
+    private val include: List<Pair<Regex, Set<HttpMethod>?>> = forRoutes.map { compileRoute(it) to null } + scoped.map { compileRoute(it.first) to it.second }
+    private val skip: List<Pair<Regex, Set<HttpMethod>?>> = exclude.map { compileRoute(it) to null } + excludeScoped.map { compileRoute(it.first) to it.second }
 
     /** The same path settings with a (resolved) middleware instance. */
-    fun with(m: Middleware) = MiddlewareBinding(m, forRoutes, exclude, methods, nonBlocking)
-    fun applies(r: HttpRequest): Boolean {
+    fun with(m: Middleware) = MiddlewareBinding(m, forRoutes, exclude, methods, nonBlocking, bare, scoped, excludeScoped)
+
+    /** Whether the middleware runs for [r]. [path] is the path to match: the request path, or the path without the global prefix when [bare]. */
+    fun applies(r: HttpRequest, path: String = r.path): Boolean {
         if (methods != null && r.method !in methods) return false
-        if (skip.any { it.matches(r.path) }) return false
-        return include.isEmpty() || include.any { it.matches(r.path) }
+        fun hit(entry: Pair<Regex, Set<HttpMethod>?>) = entry.first.matches(path) && (entry.second == null || r.method in entry.second!!)
+        if (skip.any(::hit)) return false
+        return include.isEmpty() || include.any(::hit)
     }
-    private fun glob(p: String): Regex = Regex(
-        p.trimEnd('/').split("**").joinToString(".*") { part -> part.split('*').joinToString("[^/]*") { Regex.escape(it) } }.let { if (it.isEmpty()) "/?" else "$it/?" }
-    )
+}
+
+/**
+ * Compiles a route pattern. Kest's own patterns still work: `*` is one path segment and `**` any depth. The NestJS forms are accepted too:
+ * `*name` (a named wildcard, any depth: `*splat`), `:name` (one segment) and `{...}` (an optional part, so `abcd/{*splat}` also matches `abcd`).
+ * A trailing slash is optional. A plain path matches only itself, so add a wildcard such as `cats/{*splat}` to include the routes below it.
+ */
+internal fun compileRoute(pattern: String): Regex {
+    val p = pattern.trim('/')          // written with or without the leading slash, as NestJS allows
+    val sb = StringBuilder()
+    var i = 0
+    fun identifierEnd(from: Int): Int { var j = from; while (j < p.length && (p[j].isLetterOrDigit() || p[j] == '_')) j++; return j }
+    while (i < p.length) {
+        val c = p[i]
+        when {
+            c == '*' && i + 1 < p.length && p[i + 1] == '*' -> { sb.append(".*"); i += 2; continue }
+            c == '*' && i + 1 < p.length && p[i + 1].isLetter() -> { sb.append(".+"); i = identifierEnd(i + 1); continue }
+            c == '*' -> sb.append("[^/]*")
+            c == ':' && i + 1 < p.length && p[i + 1].isLetter() -> { sb.append("[^/]+"); i = identifierEnd(i + 1); continue }
+            c == '{' -> sb.append("(?:")
+            c == '}' -> sb.append(")?")
+            else -> sb.append(Regex.escape(c.toString()))
+        }
+        i++
+    }
+    return Regex("/?${sb}/?")
 }
 
 // ---- Interceptors ----
@@ -61,15 +101,31 @@ annotation class Intercepted(val interceptor: KClass<out Interceptor>)
 // ---- Exception filters ----
 
 /** The JSON error every built-in handler writes: `{"statusCode":404,"message":"...","error":"Not Found"}` (`message` is a list when [details] has several entries). */
-internal fun jsonError(status: Int, message: String, extra: Map<String, String> = emptyMap(), error: String = reasonPhrase(status), details: List<String> = emptyList()): HttpResponse {
-    fun quote(s: String): String = buildString {
-        append('"')
-        for (c in s) when { c == '"' -> append("\\\""); c == '\\' -> append("\\\\"); c < ' ' -> append("\\u%04x".format(c.code)); else -> append(c) }
-        append('"')
-    }
-    val msg = if (details.isEmpty()) quote(message) else details.joinToString(",", "[", "]") { quote(it) }
-    val body = """{"statusCode":$status,"message":$msg,"error":${quote(error)}}"""
+internal fun jsonError(status: Int, message: String, extra: Map<String, String> = emptyMap(), error: String = reasonPhrase(status), details: List<String> = emptyList(), errorCode: String? = null): HttpResponse {
+    val msg = if (details.isEmpty()) jsonQuote(message) else details.joinToString(",", "[", "]") { jsonQuote(it) }
+    val code = errorCode?.let { ",\"errorCode\":${jsonQuote(it)}" }.orEmpty()
+    val body = """{"statusCode":$status,"message":$msg,"error":${jsonQuote(error)}$code}"""
     return HttpResponse(status, mapOf("content-type" to "application/json") + extra, body.toByteArray())
+}
+
+/** A JSON string literal. */
+internal fun jsonQuote(s: String): String = buildString {
+    append('"')
+    for (c in s) when { c == '"' -> append("\\\""); c == '\\' -> append("\\\\"); c < ' ' -> append("\\u%04x".format(c.code)); else -> append(c) }
+    append('"')
+}
+
+/** Serializes the body an [HttpException] was built with (`HttpException.withBody`). Maps, lists, strings, numbers, booleans and nulls. */
+internal fun jsonValue(v: Any?): String = when (v) {
+    null -> "null"
+    is String -> jsonQuote(v)
+    is Boolean, is Int, is Long, is Short, is Byte -> v.toString()
+    is Double, is Float -> if (v.toDouble().isFinite()) v.toString() else "null"
+    is Number -> v.toString()
+    is Map<*, *> -> v.entries.joinToString(",", "{", "}") { (k, x) -> "${jsonQuote(k.toString())}:${jsonValue(x)}" }
+    is Iterable<*> -> v.joinToString(",", "[", "]") { jsonValue(it) }
+    is Array<*> -> v.joinToString(",", "[", "]") { jsonValue(it) }
+    else -> jsonQuote(v.toString())
 }
 
 /**
@@ -96,7 +152,10 @@ open class BaseExceptionFilter : ExceptionFilter {
 
     /** The standard answer for [exception]. [extraHeaders] are added to it (for example `allow` on a 405). */
     open fun respond(exception: Throwable, request: HttpRequest?, extraHeaders: Map<String, String> = emptyMap()): HttpResponse = when (exception) {
-        is HttpException -> jsonError(exception.status, exception.message ?: reasonPhrase(exception.status), extraHeaders, exception.error, exception.details)
+        is HttpException -> exception.body?.let { body ->
+            // NestJS: a whole body was given (`HttpException.withBody`); it is sent as it is, and the cause is only for logging
+            HttpResponse(exception.status, mapOf("content-type" to "application/json") + extraHeaders, jsonValue(body).toByteArray())
+        } ?: jsonError(exception.status, exception.message ?: reasonPhrase(exception.status), extraHeaders, exception.error, exception.details, exception.errorCode)
         is io.kest.core.InvalidPagingException -> jsonError(400, exception.message ?: "Invalid paging", extraHeaders)
         else -> {
             io.kest.core.Logger("ExceptionsHandler").error("Unhandled exception${request?.let { " on ${it.method} ${it.path}" } ?: ""}: ${exception.message ?: exception.javaClass.simpleName}", exception)
@@ -315,3 +374,12 @@ class TimeoutInterceptor(private val millis: Long) : Interceptor {
         val TIMER = java.util.concurrent.ScheduledThreadPoolExecutor(1) { r -> Thread(r, "kest-timeout").apply { isDaemon = true } }.apply { removeOnCancelPolicy = true }
     }
 }
+
+/**
+ * NestJS `{ provide: APP_INTERCEPTOR, useClass: LoggingInterceptor }`: an interceptor class that wraps every route of the application. List it in a
+ * module's `providers` with this annotation; it is resolved from the container.
+ */
+@io.kest.core.Injectable
+@io.kest.core.Discoverable
+@Target(AnnotationTarget.CLASS) @Retention(AnnotationRetention.RUNTIME)
+annotation class AppInterceptor

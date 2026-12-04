@@ -34,7 +34,7 @@ class Dep(
 }
 
 /** How one handler parameter is filled: PARAM | QUERY | HEADER | BODY | REQUEST | CONTEXT. */
-class ParamInfo(val kind: String, val name: String, val type: KSType, val default: String? = null, val optional: Boolean = type.isMarkedNullable, val groups: List<String> = emptyList(), val objectBinding: Boolean = false)
+class ParamInfo(val kind: String, val name: String, val type: KSType, val default: String? = null, val optional: Boolean = type.isMarkedNullable, val groups: List<String> = emptyList(), val objectBinding: Boolean = false, /** Pipe classes named on the parameter (`@Param("id", ParseIntPipe::class)`). */ val pipes: List<String> = emptyList())
 
 class RouteInfo(
     val fn: KSFunctionDeclaration,
@@ -78,7 +78,9 @@ val KSClassDeclaration.fqn: String get() = qualifiedName?.asString() ?: simpleNa
 fun KSAnnotated.annotation(fqn: String): KSAnnotation? =
     annotations.firstOrNull { it.annotationType.resolve().declaration.qualifiedName?.asString() == fqn }
         // a stereotype: an annotation that is itself annotated @Injectable (like Spring's @Component), e.g. `@Resolver`
-        ?: if (fqn == INJECTABLE) annotations.firstNotNullOfOrNull { a -> a.annotationType.resolve().declaration.annotations.firstOrNull { it.annotationType.resolve().declaration.qualifiedName?.asString() == INJECTABLE } } else null
+        ?: if (fqn == INJECTABLE) (annotations.firstNotNullOfOrNull { a -> a.annotationType.resolve().declaration.annotations.firstOrNull { it.annotationType.resolve().declaration.qualifiedName?.asString() == INJECTABLE } }
+            // @Repository on a class is a stereotype of @Injectable too (on an interface it is the ORM repository, handled before this check)
+            ?: annotations.firstOrNull { it.annotationType.resolve().declaration.qualifiedName?.asString() == ORM_REPOSITORY }) else null
 
 fun KSAnnotation.arg(name: String): Any? = arguments.firstOrNull { it.name?.asString() == name }?.value
 
@@ -167,6 +169,7 @@ fun buildRoutes(decl: KSClassDeclaration, report: (String) -> Unit): List<RouteI
                 bound != null && bound.first == "BODY" -> ParamInfo("BODY", bound.second.string("value"), t, groups = p.annotation(HTTP + "Validated")?.classList("groups")?.map { it.fqn } ?: emptyList())
                 bound != null -> ParamInfo(bound.first, bound.second.string("value").ifBlank { p.name?.asString() ?: "" }, t,
                     objectBinding = bound.second.string("value").isEmpty() && (bound.first == "QUERY" || bound.first == "PARAM") && isObjectType(t),
+                    pipes = bound.second.classList("pipes").map { it.fqn },
                     groups = p.annotation(HTTP + "Validated")?.classList("groups")?.map { it.fqn } ?: emptyList(),
                     default = if (bound.first == "FILE" || bound.first == "FILES") ((bound.second.arg("maxSize") as? Number)?.toLong() ?: 2097152L).toString()      // the size limit
                         else bound.second.string("defaultValue").takeIf { it.isNotEmpty() && it != "\u0000" },
@@ -217,7 +220,7 @@ fun buildProvider(decl: KSClassDeclaration, report: (String) -> Unit): ProviderI
         val injectRepo = p.annotation("io.kest.orm.InjectRepository")
         if (injectRepo != null && target != null) {
             val entity = injectRepo.classList("entity").firstOrNull()
-            val entityAnn = entity?.annotation(ORM_ENTITY)
+            val entityAnn = entity?.entityAnn()
             val kind = when (target.fqn) { "io.kest.orm.sql.Repository" -> "io.kest.orm.sql.SqlRepositories"; "io.kest.orm.mongo.MongoRepository" -> "io.kest.orm.mongo.MongoRepositories"; else -> null }
             val arg = t.arguments.firstOrNull()?.type?.resolve()?.declaration as? KSClassDeclaration
             when {

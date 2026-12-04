@@ -62,6 +62,10 @@ class LockService(val store: LockStore = InMemoryLockStore()) {
 @Module(global = true, providers = [LockedAspect::class])
 class LocksModule {
     companion object {
+        @JvmStatic fun register(store: LockStore = InMemoryLockStore()): DynamicModule = forRoot(store)
+        @JvmStatic fun forRootAsync(configure: (io.kest.core.Resolver) -> LockStore): DynamicModule =
+            DynamicModule.async(LocksModule::class, listOf(LockService::class)) { r -> forRoot(configure(r)) }
+        @JvmStatic fun registerAsync(configure: (io.kest.core.Resolver) -> LockStore): DynamicModule = forRootAsync(configure)
         /** `LocksModule.forRoot(RedisLockStore(...))`. Without a store, locks work inside this process only. */
         @JvmStatic @JvmOverloads fun forRoot(store: LockStore = InMemoryLockStore()): DynamicModule =
             DynamicModule(LocksModule::class, listOf(ProviderDef(type = LockService::class, factory = { LockService(store) })))

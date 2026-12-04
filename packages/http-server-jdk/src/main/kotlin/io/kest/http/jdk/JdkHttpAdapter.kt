@@ -1,5 +1,7 @@
 package io.kest.http.jdk
 
+import io.kest.core.Threads
+
 import com.sun.net.httpserver.HttpExchange
 import com.sun.net.httpserver.HttpServer
 import io.kest.http.HttpAdapter
@@ -27,10 +29,10 @@ class JdkHttpAdapter @JvmOverloads constructor(
     override fun start(app: HttpApplication): RunningServer {
         check(!app.hasWebSockets) { "The JDK engine does not support WebSockets. Use NettyHttpAdapter." }
         val server = HttpServer.create(InetSocketAddress(host, port), 0)
-        val executor = Executors.newVirtualThreadPerTaskExecutor()
+        val executor = Threads.executor()
         server.executor = executor
         server.createContext("/") { exchange ->
-            exchange.use {
+            exchange.closing {
                 val response = try {
                     val request = toRequest(it)
                     if (request == null) HttpResponse(501) else runSuspend { app.handle(request) }
@@ -44,7 +46,7 @@ class JdkHttpAdapter @JvmOverloads constructor(
         server.start()
         return object : RunningServer {
             override val port: Int get() = server.address.port
-            override fun stop() { server.stop(0); executor.close() }
+            override fun stop() { server.stop(0); Threads.close(executor) }
         }
     }
 
@@ -74,6 +76,8 @@ class JdkHttpAdapter @JvmOverloads constructor(
             val length = r.headers["x-kest-content-length"]?.toLongOrNull()
             ex.sendResponseHeaders(r.status, length ?: 0)          // 0 = chunked
             val out = ex.responseBody
+            // Send the headers now: a client waiting for them must not wait for the first event (a stream can be quiet for a long time).
+            out.flush()
             try {
                 stream.writeTo(object : io.kest.http.StreamSink {
                     override fun write(bytes: ByteArray) { out.write(bytes) }
@@ -92,3 +96,6 @@ class JdkHttpAdapter @JvmOverloads constructor(
 
     private fun decode(s: String) = URLDecoder.decode(s, StandardCharsets.UTF_8)
 }
+
+/** Runs [block] with this exchange, and closes it afterwards. HttpExchange is not AutoCloseable before Java 18, so `use` does not apply. */
+private inline fun <T> HttpExchange.closing(block: (HttpExchange) -> T): T = try { block(this) } finally { close() }

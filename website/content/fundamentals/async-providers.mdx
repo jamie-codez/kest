@@ -33,6 +33,10 @@ sequenceDiagram
 | `provideAsync(TOKEN) { ... }` | the provider lives under a [token](/docs/fundamentals/custom-providers#tokens-injecting-plain-values) |
 | Java: `o.provideAsync(SearchClient.class, r -> ...)` | Java |
 
+## Inside a dynamic module
+
+A [configurable module](/docs/fundamentals/dynamic-modules#named-in-imports-configurablemodule) builds its async providers with the same `provideAsync` on its `DynamicModule` builder. The container waits for them in the same order, before the classes that depend on them are built.
+
 ## Failure and time limits
 
 - A failed future stops start-up with the **original exception**, not a wrapper, so the stack trace points at the real cause (wrong password, host unreachable).

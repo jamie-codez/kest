@@ -22,6 +22,9 @@ import io.kest.core.ProviderDef
 @Module(global = true)
 class OrmModule {
     companion object {
+        @JvmStatic fun register(configure: Orm.Builder.() -> Unit): DynamicModule = forRoot(configure)
+        @JvmStatic fun register(configure: java.util.function.Consumer<Orm.Builder>): DynamicModule = forRoot(configure)
+        @JvmStatic fun registerAsync(configure: Orm.Builder.(io.kest.core.Resolver) -> Unit): DynamicModule = forRootAsync(configure)
         @JvmStatic
         fun forRoot(configure: Orm.Builder.() -> Unit): DynamicModule {
             val orm = Orm(configure)

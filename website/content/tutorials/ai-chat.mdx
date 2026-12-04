@@ -1,0 +1,55 @@
+---
+title: "AI chat backend"
+description: "A chat endpoint whose agent can call a tool before it answers, with the history kept per conversation."
+---
+{/* gen-pages */}
+
+## What you build
+
+A chat backend. Each message is answered by an agent. The agent may call an `@AiTool` method (here an order lookup) and answers from the result. The messages of a conversation are kept, so the next message sees the earlier ones.
+
+## The code
+
+Everything is in `examples/tutorials/src/main/kotlin/tutorials/aichat/`.
+
+- `AiChat.kt`: the order tool, the conversation store, the chat controller, and the module that receives the model.
+- `src/test/kotlin/tutorials/aichat/AiChatTest.kt`: a scripted model, so the test needs no API key.
+
+```kotlin
+@Injectable
+class OrderTools(private val orders: Orders) {
+    @AiTool(name = "order_status", description = "Looks up the status of a customer's order by its id, such as A-100.")
+    fun orderStatus(orderId: String): String { ... }
+}
+
+@Post("/{id}/messages")
+fun send(@Param("id") id: String, @Body dto: ChatDto): ChatReply {
+    val result = ai.agent(system, maxSteps = 4).run(dto.message, conversations.history(id))
+    conversations.save(id, result.messages)
+    ...
+}
+```
+
+In production the model is `AnthropicModel(env("ANTHROPIC_API_KEY"))`. The test passes a `FakeChatModel` with scripted replies.
+
+## What the test proves
+
+- The model asks for `order_status`, the tool's result goes back to it, and the reply comes from that result.
+- The second message carries the first one in its history.
+- The transcript shows user and assistant messages only; tool results are not shown.
+- An empty message is 400.
+
+## Run it
+
+```bash
+./gradlew :examples:tutorials:test --tests 'tutorials.aichat.*'
+```
+
+The test starts the application on a random port and talks to it over real HTTP. It needs no external service unless the tutorial says so.
+
+
+## Read more
+
+- [Tutorials overview](/docs/tutorials/overview)
+- [Validation](/docs/http/validation)
+- [Security](/docs/security/authentication)

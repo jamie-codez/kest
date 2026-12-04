@@ -28,7 +28,7 @@ fun main(args: Array<String>) {
 
     val reconnects = AtomicLong()
     val threads = (0 until conns).map { id ->
-        Thread.ofPlatform().daemon().start {
+        platformThread(daemon = true) {
             while (!stop.get()) {
                 try {
                     Socket("localhost", port).use { s ->
@@ -77,3 +77,6 @@ fun main(args: Array<String>) {
     println("rps=%.0f p50=%dus p99=%dus p999=%dus cpu=%.1fus/req errors=%d reconnects=%d".format(total.get() / elapsed, pct(0.5), pct(0.99), pct(0.999), cpuPerReq, errors.get(), reconnects.get()))
     System.exit(0)
 }
+
+/** A platform thread (not virtual), started at once. Java 11 has no Thread.ofPlatform(). */
+internal fun platformThread(daemon: Boolean = false, block: () -> Unit): Thread = Thread(Runnable { block() }).apply { isDaemon = daemon; start() }

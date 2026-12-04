@@ -24,7 +24,7 @@ import java.util.concurrent.atomic.AtomicBoolean
  * ```
  * val queue = Supervisor("queue", Strategy.ONE_FOR_ONE, maxRestarts = 5, withinSeconds = 30)
  *     .add(ChildSpec("emails") { ctx -> while (true) { ctx.heartbeat(); handleNext() } })
- * Thread.ofVirtual().start { queue.run() }                     // blocks until stopped or escalated
+ * Threads.start { queue.run() }                     // blocks until stopped or escalated
  * ```
  */
 enum class Strategy { ONE_FOR_ONE, ONE_FOR_ALL, REST_FOR_ONE }
@@ -99,7 +99,7 @@ class Supervisor(
 
     /** Starts [run] on its own thread and returns at once. */
     fun start(): Supervisor = apply {
-        Thread.ofVirtual().name("kest-supervisor-$name").start {
+        Threads.start("kest-supervisor-$name") {
             try { run() } catch (e: SupervisorEscalation) { log.error(e.message ?: "escalated") }
         }
     }
@@ -114,7 +114,7 @@ class Supervisor(
         synchronized(specs) { specs.forEach { children += Child(it) } }
         val restartTimes = ArrayDeque<Long>()
         var escalation: Throwable? = null
-        val watchdog = if (heartbeatTimeoutMillis > 0) Thread.ofVirtual().name("kest-watchdog-$name").start {
+        val watchdog = if (heartbeatTimeoutMillis > 0) Threads.start("kest-watchdog-$name") {
             val period = maxOf(10L, heartbeatTimeoutMillis / 4)
             try {
                 while (running.get()) {
@@ -195,7 +195,7 @@ class Supervisor(
         c.ctx.stopping = false
         c.ctx.heartbeat()
         c.alive = true
-        val t = Thread.ofVirtual().name("kest-$name-${c.spec.name}").unstarted {
+        val t = Threads.unstarted("kest-$name-${c.spec.name}") {
             var crash: Throwable? = null
             try { c.spec.body(c.ctx) } catch (e: InterruptedException) { /* stopped */ } catch (e: Throwable) { crash = e }
             queue.put(Exited(c, gen, crash))
@@ -214,7 +214,7 @@ class Supervisor(
     private fun restartLater(c: Child, waitMillis: Long, queue: LinkedBlockingQueue<Event>) {
         stopChild(c)
         val gen = c.generation
-        Thread.ofVirtual().start { Thread.sleep(waitMillis); queue.put(Start(c, gen)) }
+        Threads.start { Thread.sleep(waitMillis); queue.put(Start(c, gen)) }
     }
 }
 

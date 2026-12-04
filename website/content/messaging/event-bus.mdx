@@ -1,0 +1,20 @@
+---
+title: "Event bus"
+description: "A publish/subscribe queue with per-subscriber delivery, retries and dead letters, next to the job queues."
+---
+
+`QueueEventBus` is a publish/subscribe bus in the queue module. Each subscriber gets every event published on its topic, on its own thread, so one slow subscriber does not hold up the others.
+
+```kotlin
+val bus = app.get(QueueEventBus::class)
+
+bus.subscribe("orders", "mailer") { payload -> mailer.sendReceipt(payload) }
+bus.publish("orders", order)
+```
+
+- **Every subscriber of a topic** receives every event, in publish order.
+- **A failing delivery is retried** `eventBusRetries` times, `eventBusRetryDelay` apart, in `QueueOptions`. The defaults are 3 retries, 100 ms apart.
+- **An event that fails every retry** goes to `bus.deadLetters`, with the subscriber and the error. The other subscribers still receive it.
+- **A topic with no subscribers** drops the event.
+
+`QueueEventBus` is a different class from the CQRS `EventBus` in `io.kest.cqrs`: the first is a queue with retries, the second dispatches to in-process handlers. Use the one your import names.

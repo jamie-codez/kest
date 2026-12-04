@@ -9,11 +9,11 @@ This page takes you from an empty machine to a running Kest application. The doc
 
 | Tool | Version | Check with |
 |---|---|---|
-| JDK | 21 or newer (Kest is compiled for Java 21) | `java -version` |
+| JDK | 11 or newer; Kest is tested on 11, 17, 21 and 25. New projects default to 21 | `java -version` |
 | Gradle | 9.x, or use the project's `./gradlew` wrapper | `gradle -version` |
 | Git | any recent version | `git --version` |
 
-Set `JAVA_HOME` to the JDK 21 installation if `java -version` reports an older version. The `kest` command line tool refuses to start on an older JVM.
+Set `JAVA_HOME` to a JDK 11 or newer installation if `java -version` reports an older version. The `kest` command line tool refuses to start on an older JVM.
 
 ## 2. Install the `kest` command line tool
 
@@ -40,7 +40,7 @@ kest new shop --package com.acme.shop --kest-version 0.4.0
 cd shop
 ```
 
-**Always pass `--kest-version`.** The tool's default is an unreleased snapshot (`0.1.0-SNAPSHOT`) that is not published anywhere, so a project created without the flag will not resolve its dependencies.
+`--kest-version` pins the framework version the project is built against. Without it, the project uses the version of the installed `kest` CLI, so the two agree. Pin the version for reproducible builds, so the project does not change when you upgrade the CLI.
 
 The generated `build.gradle.kts` imports the framework's bill of materials, so every Kest package uses one version:
 
@@ -116,6 +116,6 @@ Then open `http://localhost:8080`. The generated controller answers there, and t
 
 ## Troubleshooting
 
-- **`Could not find io.kest.framework:...`**: the token is missing or lacks `read:packages`, or the project was created without `--kest-version`.
-- **`UnsupportedClassVersionError`**: the JVM is older than 21. Set `JAVA_HOME` to a JDK 21.
+- **`Could not find io.kest.framework:...`**: the token is missing or lacks `read:packages`, or the `--kest-version` you pinned is not a published release.
+- **`UnsupportedClassVersionError`**: the JVM is older than the one the project was compiled for (Kest itself runs from Java 11). Set `JAVA_HOME` to a newer JDK.
 - **`No generated descriptor ...`**: the `ksp` lines are missing from the build file. The processor generates the module wiring, so it has to run.

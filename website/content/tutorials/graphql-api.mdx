@@ -1,0 +1,52 @@
+---
+title: "GraphQL API"
+description: "A GraphQL API built from plain resolver classes: the schema is generated from them, with a nested field and a mutation."
+---
+{/* gen-pages */}
+
+## What you build
+
+A recipes API. Queries list recipes by tag and read one recipe with its author, a mutation adds a recipe, and another deletes one. Nothing is written as SDL by hand: the schema is generated from the resolvers and the data classes.
+
+## The code
+
+Everything is in `examples/tutorials/src/main/kotlin/tutorials/graphql/`.
+
+- `RecipesApi.kt`: the data classes, the store, the `@Resolver` class, the module and the HTTP setup.
+- `src/test/kotlin/tutorials/graphql/RecipesApiTest.kt`: the schema check and the queries over HTTP.
+
+```kotlin
+@Resolver
+class RecipeResolver(private val store: RecipeStore) {
+    @Query fun recipes(tag: String?): List<Recipe> = store.all(tag)
+    @Query fun recipe(id: String): Recipe? = store.find(id)
+    @Mutation fun addRecipe(input: NewRecipeInput): Recipe = store.add(input)
+    @ResolveField("Recipe") fun author(recipe: Recipe): Author? = store.author(recipe.authorId)
+}
+```
+
+`useGraphQL { maxDepth = 6; maxComplexity = 200 }` limits how deep and how large a query may be. A business error is thrown as `BadRequestException`, so the client sees its message; any other exception is reported as an internal error without its details.
+
+## What the test proves
+
+- `SdlGenerator.generate` produces `type Query`, `type Recipe`, the input type and the mutation signature.
+- `recipes(tag:)` filters; `recipe(id:)` returns null for an unknown id, and nested `author` is resolved.
+- A new recipe can be queried; a deleted one is null afterwards.
+- A blank title is returned as an error with the message `A recipe needs a title`.
+
+> Known gap: a constructor parameter with a Kotlin default value is still marked required in the generated input type. The tutorial sends every input field for that reason. See the [what is not built yet](/docs/reference/gaps) page.
+
+## Run it
+
+```bash
+./gradlew :examples:tutorials:test --tests 'tutorials.graphql.*'
+```
+
+The test starts the application on a random port and talks to it over real HTTP. It needs no external service unless the tutorial says so.
+
+
+## Read more
+
+- [Tutorials overview](/docs/tutorials/overview)
+- [Validation](/docs/http/validation)
+- [Security](/docs/security/authentication)

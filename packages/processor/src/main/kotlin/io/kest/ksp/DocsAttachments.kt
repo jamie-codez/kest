@@ -22,6 +22,9 @@ private const val HTTP_ROLE = "io.kest.http.Role"
 private const val HTTP_ROLES = "io.kest.http.Roles"
 private const val HTTP_GUARDED = "io.kest.http.Guarded"
 private const val HTTP_METADATA = "io.kest.http.Metadata"
+private const val HTTP_AUTHENTICATED = "io.kest.http.Authenticated"
+private const val HTTP_PRIVATE = "io.kest.http.Private"
+private const val HTTP_PUBLIC = "io.kest.security.Public"
 
 /**
  * io.kest.apidocs: turns each controller into a `ControllerDoc` (operations, parameter and body types, response shapes,
@@ -69,7 +72,11 @@ class DocsAttachmentGenerator : AttachmentGenerator {
         val deprecated = op?.bool("deprecated") == true || fn.annotation("kotlin.Deprecated") != null
 
         val roles = rolesOf(fn).ifEmpty { classRoles }
-        val secured = roles.isNotEmpty() || fn.annotation(API_BEARER) != null || owner.annotation(API_BEARER) != null
+        // @Authenticated and @Private close a route (on the class or the method) as they do at runtime; @Public on the method opens it again
+        val closing = setOf(HTTP_AUTHENTICATED, HTTP_PRIVATE)
+        val publicRoute = fn.annotation(HTTP_PUBLIC) != null || (fn.annotations.none { it.fqn() in closing } && owner.annotation(HTTP_PUBLIC) != null && owner.annotations.none { it.fqn() in closing })
+        val closed = !publicRoute && (fn.annotations.any { it.fqn() in closing } || owner.annotations.any { it.fqn() in closing })
+        val secured = roles.isNotEmpty() || fn.annotation(API_BEARER) != null || owner.annotation(API_BEARER) != null || closed
 
         val decorators = (fn.annotations + owner.annotations).mapNotNull { decoratorLabel(it) }.distinct().toList()
 
@@ -86,9 +93,15 @@ class DocsAttachmentGenerator : AttachmentGenerator {
         }
         val bodyParam = r.params.firstOrNull { it.kind == "BODY" }
         val bodyAnn = op?.arg("body") as? KSAnnotation
-        val body = bodyParam?.let { "io.kest.apidocs.BodyDoc(${bodyTypeExpr(owner, fn.simpleName.asString(), it, schemas)}, ${kstr(bodyAnn?.string("description") ?: "")}, ${kstr(bodyAnn?.string("example") ?: "")})" }
+        // @ApiBody(type = Dto::class) describes the body with that class; otherwise the body parameter's type is used
+        val described = (bodyAnn?.arg("type") as? KSType)?.takeIf { it.declaration.qualifiedName?.asString() != "kotlin.Unit" }
+        val body = bodyParam?.let {
+            val shape = if (described != null && it.name.isEmpty()) typeExpr(described, schemas) else bodyTypeExpr(owner, fn.simpleName.asString(), it, schemas)
+            "io.kest.apidocs.BodyDoc($shape, ${kstr(bodyAnn?.string("description") ?: "")}, ${kstr(bodyAnn?.string("example") ?: "")})"
+        }
 
-        val declared = fn.annotations.filter { it.fqn() == API_RESPONSE }.toList()
+        // responses come from repeated @ApiResponse on the handler and from @ApiOperation(responses = [...]), in that order
+        val declared = (fn.annotations.filter { it.fqn() == API_RESPONSE }.toList() + (op?.arg("responses") as? List<*>).orEmpty().filterIsInstance<KSAnnotation>()).toList()
         val responses = ArrayList<String>()
         fun response(status: Int, text: String, type: String?) = responses.add("io.kest.apidocs.ResponseDoc($status, ${kstr(text)}, ${type ?: "null"})")
         for (a in declared) {

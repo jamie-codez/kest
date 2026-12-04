@@ -129,8 +129,18 @@ class HttpConfig(val container: Container) {
 /** Starts an HTTP server for this container's controllers. */
 fun Container.http(adapter: HttpAdapter, codec: Codec? = null, configure: HttpConfig.() -> Unit = {}): RunningServer {
     val config = HttpConfig(this).apply(configure)
-    val pipes = config.pipes.map { if (it is KClass<*>) @Suppress("UNCHECKED_CAST") get(it as KClass<Any>) as Pipe else it as Pipe }
-    val guards = config.guards.map { if (it is KClass<*>) @Suppress("UNCHECKED_CAST") (it as KClass<Guard>).let { t -> getOrNull(t) ?: (builtinFor(t, this) as Guard?) ?: throw io.kest.core.KestException("Guard ${t.qualifiedName} is not a provider") } else it as Guard }
+    // NestJS `NestModule.configure(consumer)`: every module that implements it binds its middleware here
+    modules.forEach { m ->
+        if (io.kest.http.NestModule::class.java.isAssignableFrom(m.type.java)) {
+            val module = (getOrNull(m.type as KClass<Any>) ?: create(m.type as KClass<Any>)) as io.kest.http.NestModule
+            module.configure(MiddlewareConsumer(config, this))
+        }
+    }
+    val pipes = config.pipes.map { if (it is KClass<*>) @Suppress("UNCHECKED_CAST") get(it as KClass<Any>) as Pipe else it as Pipe } + classesWith(AppPipe::class).mapNotNull { it.first as? Pipe }
+    // @AppGuard / @AppInterceptor classes are providers that apply to every route (NestJS APP_GUARD / APP_INTERCEPTOR)
+    val appGuards = classesWith(AppGuard::class).mapNotNull { it.first as? Guard }
+    val appInterceptors = classesWith(AppInterceptor::class).mapNotNull { it.first as? Interceptor }
+    val guards = config.guards.map { if (it is KClass<*>) @Suppress("UNCHECKED_CAST") (it as KClass<Guard>).let { t -> getOrNull(t) ?: (builtinFor(t, this) as Guard?) ?: throw io.kest.core.KestException("Guard ${t.qualifiedName} is not a provider") } else it as Guard } + appGuards
     fun <T : Any> resolveAll(items: List<Any>, what: String): List<T> = items.map {
         @Suppress("UNCHECKED_CAST")
         if (it is KClass<*>) ((it as KClass<T>).let { t -> getOrNull(t) ?: (builtinFor(t, this) as T?) ?: throw io.kest.core.KestException("$what ${t.qualifiedName} is not a provider") }) else it as T
@@ -144,7 +154,7 @@ fun Container.http(adapter: HttpAdapter, codec: Codec? = null, configure: HttpCo
     // @Catch(global = true) filters: after the filters given to useFilters, before controller advice
     val catchAll = classesWith(Catch::class).filter { it.second.global }.mapNotNull { it.first as? ExceptionFilter }
     val advice = AdviceFilter(this).takeIf { !it.isEmpty }       // @ControllerAdvice: after the explicit filters, before the default error
-    val options = HttpOptions(resolveAll(config.interceptors, "Interceptor"), (resolveAll<ExceptionFilter>(config.filters, "Filter") + catchAll).distinct() + listOfNotNull(advice), middleware, config.prefix, config.prefixExclude, config.versioning, providers().map { it.second }.filterIsInstance<ErrorReporter>(), config.modulePaths.toMap(), config.notFound)
+    val options = HttpOptions(resolveAll<Interceptor>(config.interceptors, "Interceptor") + appInterceptors,(resolveAll<ExceptionFilter>(config.filters, "Filter") + catchAll).distinct() + listOfNotNull(advice), middleware, config.prefix, config.prefixExclude, config.versioning, providers().map { it.second }.filterIsInstance<ErrorReporter>(), config.modulePaths.toMap(), config.notFound)
     val app = HttpApplication(this, codec, pipes, guards, config.mounted, options, config.webSockets)
     val resolver = io.kest.core.Logger("RoutesResolver"); val explorer = io.kest.core.Logger("RouterExplorer")
     // like NestJS: the controller, then each route as {path, METHOD}

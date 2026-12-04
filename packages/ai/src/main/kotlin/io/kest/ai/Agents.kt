@@ -117,6 +117,8 @@ class AiService(val model: ChatModel, val tools: ToolRegistry, val embeddings: E
 @Module(global = true)
 class AiModule {
     companion object {
+        @JvmStatic fun register(configure: AiOptions.() -> Unit): DynamicModule = forRoot(configure)
+        @JvmStatic fun registerAsync(configure: AiOptions.(io.kest.core.Resolver) -> Unit): DynamicModule = forRootAsync(configure)
         /** `import(AiModule.forRoot { model = AnthropicModel(env("ANTHROPIC_API_KEY")); embeddings = OpenAiEmbeddings(env("OPENAI_API_KEY")) })` */
         @JvmStatic fun forRoot(configure: AiOptions.() -> Unit): DynamicModule {
             val o = AiOptions().apply(configure)

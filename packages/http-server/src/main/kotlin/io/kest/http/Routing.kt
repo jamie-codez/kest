@@ -224,6 +224,40 @@ class HttpContext(
         return v
     }
 
+    private val ownPipes = java.util.concurrent.ConcurrentHashMap<KClass<*>, Pipe>()
+    /** A pipe named on a parameter (`@Param("id", ParseIntPipe::class)`): from the container when it is a provider, else created. */
+    fun ownPipe(cls: KClass<out Pipe>): Pipe = ownPipes.getOrPut(cls) {
+        (scope.getOrNull(cls as KClass<Any>) as? Pipe) ?: (cls.java.getDeclaredConstructor().newInstance() as Pipe)
+    }
+
+    /**
+     * The raw text of one parameter, through the parameter's own pipes and then the global ones. The first own pipe receives the text.
+     * Used by `@Param(pipes)`, `@Query(pipes)` and `@Header(pipes)`; the handler's parameter type is the output of the last pipe.
+     */
+    fun pipedRaw(raw: String, kind: ParamKind, name: String, type: KType, own: List<KClass<out Pipe>>): Any? {
+        var v: Any? = raw
+        for (cls in own) v = ownPipe(cls).transform(v, ArgumentMetadata(kind, name, type, emptyList()))
+        return piped(v, kind, name, type)
+    }
+
+    @Suppress("UNCHECKED_CAST")
+    inline fun <reified T : Any> paramPiped(name: String, own: List<KClass<out Pipe>>): T =
+        pipedRaw(pathParams[name] ?: throw BadRequestException("Missing path parameter '$name'"), ParamKind.PARAM, name, typeOf<T>(), own) as T
+
+    @Suppress("UNCHECKED_CAST")
+    inline fun <reified T : Any> queryPiped(name: String, own: List<KClass<out Pipe>>, optional: Boolean, default: String?): T? {
+        val raw = request.query[name]?.firstOrNull() ?: default
+        if (raw == null) { if (optional) return null; throw BadRequestException("Missing query parameter '$name'") }
+        return pipedRaw(raw, ParamKind.QUERY, name, typeOf<T>(), own) as T?
+    }
+
+    @Suppress("UNCHECKED_CAST")
+    inline fun <reified T : Any> headerPiped(name: String, own: List<KClass<out Pipe>>, optional: Boolean, default: String?): T? {
+        val raw = request.header(name) ?: default
+        if (raw == null) { if (optional) return null; throw BadRequestException("Missing header '$name'") }
+        return pipedRaw(raw, ParamKind.HEADER, name, typeOf<T>(), own) as T?
+    }
+
     @Suppress("UNCHECKED_CAST")
     inline fun <reified T : Any> param(name: String): T =
         piped(Converters.convert(pathParams[name] ?: throw BadRequestException("Missing path parameter '$name'"), T::class, name),
@@ -504,10 +538,23 @@ class HttpApplication(
     /** Entry point for engines: runs middleware, routing, guards, interceptors, the handler and exception filters. */
     suspend fun handle(request: HttpRequest): HttpResponse = runMiddleware(request, 0)
 
+    /** The request path without the global prefix (paths in `prefixExclude` have none to remove). NestJS middleware patterns are written without it. */
+    private val prefixSegment = options.globalPrefix.trim('/').takeIf { it.isNotEmpty() }?.let { "/$it" }
+    private fun barePath(path: String): String {
+        val p = prefixSegment ?: return path
+        if (options.prefixExclude.any { ex -> val e = "/" + ex.trim('/'); path == e || path.startsWith("$e/") }) return path
+        return when {
+            path == p -> "/"
+            path.startsWith("$p/") -> path.substring(p.length)
+            else -> path
+        }
+    }
+
     private suspend fun runMiddleware(request: HttpRequest, from: Int): HttpResponse {
         var i = from
         val list = options.middleware
-        while (i < list.size && !list[i].applies(request)) i++
+        val bare by lazy { barePath(request.path) }
+        while (i < list.size && !list[i].applies(request, if (list[i].bare) bare else request.path)) i++
         if (i >= list.size) return dispatch(request)
         val next = i + 1
         return try {

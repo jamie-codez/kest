@@ -90,34 +90,47 @@ fun reasonPhrase(status: Int): String = HttpStatus.fromCode(status)?.reason ?: "
  * [details] lets one error carry several messages; the response then has `"message": [...]`, as in NestJS
  * (used by validation: one entry per failed constraint).
  */
-open class HttpException(
+open class HttpException @JvmOverloads constructor(
     val status: Int,
     message: String,
+    /** NestJS `description`: the `error` field of the response (the reason phrase by default). */
     val error: String = reasonPhrase(status),
     val details: List<String> = emptyList(),
-) : RuntimeException(message) {
+    /** NestJS `errorCode`: a stable, machine-readable identifier clients can branch on. Serialized into the body. */
+    val errorCode: String? = null,
+    /** NestJS `cause`: kept for logging and never sent to the client. */
+    cause: Throwable? = null,
+    /** NestJS `new HttpException({ ... }, status)`: a whole JSON body to send instead of `{statusCode, message, error}`. */
+    val body: Map<String, Any?>? = null,
+) : RuntimeException(message, cause) {
     constructor(status: HttpStatus, message: String = status.reason) : this(status.code, message, status.reason)
+
+    companion object {
+        /** NestJS `throw new HttpException({ status: 403, error: 'x' }, 403, { cause })`: the body is the map, the status is [status]. */
+        @JvmStatic @JvmOverloads
+        fun withBody(body: Map<String, Any?>, status: Int, cause: Throwable? = null) = HttpException(status, body["message"]?.toString() ?: reasonPhrase(status), cause = cause, body = body)
+    }
 }
 
-open class BadRequestException(message: String = "Bad Request") : HttpException(HttpStatus.BAD_REQUEST, message)
-open class UnauthorizedException(message: String = "Unauthorized") : HttpException(HttpStatus.UNAUTHORIZED, message)
-open class ForbiddenException(message: String = "Forbidden") : HttpException(HttpStatus.FORBIDDEN, message)
-open class NotFoundException(message: String = "Not Found") : HttpException(HttpStatus.NOT_FOUND, message)
-open class MethodNotAllowedException(message: String = "Method Not Allowed") : HttpException(HttpStatus.METHOD_NOT_ALLOWED, message)
-open class ConflictException(message: String = "Conflict") : HttpException(HttpStatus.CONFLICT, message)
-open class GoneException(message: String = "Gone") : HttpException(HttpStatus.GONE, message)
-open class PayloadTooLargeException(message: String = "Payload Too Large") : HttpException(HttpStatus.PAYLOAD_TOO_LARGE, message)
-open class UnsupportedMediaTypeException(message: String = "Unsupported Media Type") : HttpException(HttpStatus.UNSUPPORTED_MEDIA_TYPE, message)
-open class UnprocessableEntityException(message: String = "Unprocessable Entity") : HttpException(HttpStatus.UNPROCESSABLE_ENTITY, message)
-open class TooManyRequestsException(message: String = "Too Many Requests") : HttpException(HttpStatus.TOO_MANY_REQUESTS, message)
-open class InternalServerErrorException(message: String = "Internal Server Error") : HttpException(HttpStatus.INTERNAL_SERVER_ERROR, message)
-open class ServiceUnavailableException(message: String = "Service Unavailable") : HttpException(HttpStatus.SERVICE_UNAVAILABLE, message)
-open class NotAcceptableException(message: String = "Not Acceptable") : HttpException(HttpStatus.NOT_ACCEPTABLE, message)
-open class RequestTimeoutException(message: String = "Request Timeout") : HttpException(HttpStatus.REQUEST_TIMEOUT, message)
-open class PreconditionFailedException(message: String = "Precondition Failed") : HttpException(HttpStatus.PRECONDITION_FAILED, message)
-open class ImATeapotException(message: String = "I'm a teapot") : HttpException(HttpStatus.I_AM_A_TEAPOT, message)
-open class MisdirectedException(message: String = "Misdirected Request") : HttpException(HttpStatus.MISDIRECTED_REQUEST, message)
-open class NotImplementedException(message: String = "Not Implemented") : HttpException(HttpStatus.NOT_IMPLEMENTED, message)
-open class BadGatewayException(message: String = "Bad Gateway") : HttpException(HttpStatus.BAD_GATEWAY, message)
-open class GatewayTimeoutException(message: String = "Gateway Timeout") : HttpException(HttpStatus.GATEWAY_TIMEOUT, message)
-open class HttpVersionNotSupportedException(message: String = "HTTP Version Not Supported") : HttpException(HttpStatus.HTTP_VERSION_NOT_SUPPORTED, message)
+open class BadRequestException @JvmOverloads constructor(message: String = "Bad Request", errorCode: String? = null, cause: Throwable? = null, description: String? = null) : HttpException(HttpStatus.BAD_REQUEST.code, message, description ?: HttpStatus.BAD_REQUEST.reason, emptyList(), errorCode, cause)
+open class UnauthorizedException @JvmOverloads constructor(message: String = "Unauthorized", errorCode: String? = null, cause: Throwable? = null, description: String? = null) : HttpException(HttpStatus.UNAUTHORIZED.code, message, description ?: HttpStatus.UNAUTHORIZED.reason, emptyList(), errorCode, cause)
+open class ForbiddenException @JvmOverloads constructor(message: String = "Forbidden", errorCode: String? = null, cause: Throwable? = null, description: String? = null) : HttpException(HttpStatus.FORBIDDEN.code, message, description ?: HttpStatus.FORBIDDEN.reason, emptyList(), errorCode, cause)
+open class NotFoundException @JvmOverloads constructor(message: String = "Not Found", errorCode: String? = null, cause: Throwable? = null, description: String? = null) : HttpException(HttpStatus.NOT_FOUND.code, message, description ?: HttpStatus.NOT_FOUND.reason, emptyList(), errorCode, cause)
+open class MethodNotAllowedException @JvmOverloads constructor(message: String = "Method Not Allowed", errorCode: String? = null, cause: Throwable? = null, description: String? = null) : HttpException(HttpStatus.METHOD_NOT_ALLOWED.code, message, description ?: HttpStatus.METHOD_NOT_ALLOWED.reason, emptyList(), errorCode, cause)
+open class ConflictException @JvmOverloads constructor(message: String = "Conflict", errorCode: String? = null, cause: Throwable? = null, description: String? = null) : HttpException(HttpStatus.CONFLICT.code, message, description ?: HttpStatus.CONFLICT.reason, emptyList(), errorCode, cause)
+open class GoneException @JvmOverloads constructor(message: String = "Gone", errorCode: String? = null, cause: Throwable? = null, description: String? = null) : HttpException(HttpStatus.GONE.code, message, description ?: HttpStatus.GONE.reason, emptyList(), errorCode, cause)
+open class PayloadTooLargeException @JvmOverloads constructor(message: String = "Payload Too Large", errorCode: String? = null, cause: Throwable? = null, description: String? = null) : HttpException(HttpStatus.PAYLOAD_TOO_LARGE.code, message, description ?: HttpStatus.PAYLOAD_TOO_LARGE.reason, emptyList(), errorCode, cause)
+open class UnsupportedMediaTypeException @JvmOverloads constructor(message: String = "Unsupported Media Type", errorCode: String? = null, cause: Throwable? = null, description: String? = null) : HttpException(HttpStatus.UNSUPPORTED_MEDIA_TYPE.code, message, description ?: HttpStatus.UNSUPPORTED_MEDIA_TYPE.reason, emptyList(), errorCode, cause)
+open class UnprocessableEntityException @JvmOverloads constructor(message: String = "Unprocessable Entity", errorCode: String? = null, cause: Throwable? = null, description: String? = null) : HttpException(HttpStatus.UNPROCESSABLE_ENTITY.code, message, description ?: HttpStatus.UNPROCESSABLE_ENTITY.reason, emptyList(), errorCode, cause)
+open class TooManyRequestsException @JvmOverloads constructor(message: String = "Too Many Requests", errorCode: String? = null, cause: Throwable? = null, description: String? = null) : HttpException(HttpStatus.TOO_MANY_REQUESTS.code, message, description ?: HttpStatus.TOO_MANY_REQUESTS.reason, emptyList(), errorCode, cause)
+open class InternalServerErrorException @JvmOverloads constructor(message: String = "Internal Server Error", errorCode: String? = null, cause: Throwable? = null, description: String? = null) : HttpException(HttpStatus.INTERNAL_SERVER_ERROR.code, message, description ?: HttpStatus.INTERNAL_SERVER_ERROR.reason, emptyList(), errorCode, cause)
+open class ServiceUnavailableException @JvmOverloads constructor(message: String = "Service Unavailable", errorCode: String? = null, cause: Throwable? = null, description: String? = null) : HttpException(HttpStatus.SERVICE_UNAVAILABLE.code, message, description ?: HttpStatus.SERVICE_UNAVAILABLE.reason, emptyList(), errorCode, cause)
+open class NotAcceptableException @JvmOverloads constructor(message: String = "Not Acceptable", errorCode: String? = null, cause: Throwable? = null, description: String? = null) : HttpException(HttpStatus.NOT_ACCEPTABLE.code, message, description ?: HttpStatus.NOT_ACCEPTABLE.reason, emptyList(), errorCode, cause)
+open class RequestTimeoutException @JvmOverloads constructor(message: String = "Request Timeout", errorCode: String? = null, cause: Throwable? = null, description: String? = null) : HttpException(HttpStatus.REQUEST_TIMEOUT.code, message, description ?: HttpStatus.REQUEST_TIMEOUT.reason, emptyList(), errorCode, cause)
+open class PreconditionFailedException @JvmOverloads constructor(message: String = "Precondition Failed", errorCode: String? = null, cause: Throwable? = null, description: String? = null) : HttpException(HttpStatus.PRECONDITION_FAILED.code, message, description ?: HttpStatus.PRECONDITION_FAILED.reason, emptyList(), errorCode, cause)
+open class ImATeapotException @JvmOverloads constructor(message: String = "I'm a teapot", errorCode: String? = null, cause: Throwable? = null, description: String? = null) : HttpException(HttpStatus.I_AM_A_TEAPOT.code, message, description ?: HttpStatus.I_AM_A_TEAPOT.reason, emptyList(), errorCode, cause)
+open class MisdirectedException @JvmOverloads constructor(message: String = "Misdirected Request", errorCode: String? = null, cause: Throwable? = null, description: String? = null) : HttpException(HttpStatus.MISDIRECTED_REQUEST.code, message, description ?: HttpStatus.MISDIRECTED_REQUEST.reason, emptyList(), errorCode, cause)
+open class NotImplementedException @JvmOverloads constructor(message: String = "Not Implemented", errorCode: String? = null, cause: Throwable? = null, description: String? = null) : HttpException(HttpStatus.NOT_IMPLEMENTED.code, message, description ?: HttpStatus.NOT_IMPLEMENTED.reason, emptyList(), errorCode, cause)
+open class BadGatewayException @JvmOverloads constructor(message: String = "Bad Gateway", errorCode: String? = null, cause: Throwable? = null, description: String? = null) : HttpException(HttpStatus.BAD_GATEWAY.code, message, description ?: HttpStatus.BAD_GATEWAY.reason, emptyList(), errorCode, cause)
+open class GatewayTimeoutException @JvmOverloads constructor(message: String = "Gateway Timeout", errorCode: String? = null, cause: Throwable? = null, description: String? = null) : HttpException(HttpStatus.GATEWAY_TIMEOUT.code, message, description ?: HttpStatus.GATEWAY_TIMEOUT.reason, emptyList(), errorCode, cause)
+open class HttpVersionNotSupportedException @JvmOverloads constructor(message: String = "HTTP Version Not Supported", errorCode: String? = null, cause: Throwable? = null, description: String? = null) : HttpException(HttpStatus.HTTP_VERSION_NOT_SUPPORTED.code, message, description ?: HttpStatus.HTTP_VERSION_NOT_SUPPORTED.reason, emptyList(), errorCode, cause)

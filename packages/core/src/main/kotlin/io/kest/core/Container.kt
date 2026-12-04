@@ -100,6 +100,10 @@ class DynamicModule @JvmOverloads constructor(
         fun <T : Any> provide(type: KClass<T>, factory: (Resolver) -> T) { providers += ProviderDef(type = type, factory = factory) }
         /** Registered under a token. */
         fun <T : Any> provide(token: Token<T>, factory: (Resolver) -> T) { providers += ProviderDef(type = Any::class, token = token, factory = factory) }
+
+        /** NestJS `{ provide: 'CONNECTION', useFactory: async () => ... }`: a factory that may suspend (connect, read a secret). Startup waits for it. */
+        fun <T : Any> provideAsync(token: Token<T>, factory: suspend (Resolver) -> T) { providers += ProviderDef(type = Any::class, token = token, factory = { r -> runSuspend { factory(r) } }) }
+        fun <T : Any> provideAsync(type: KClass<T>, factory: suspend (Resolver) -> T) { providers += ProviderDef(type = type, factory = { r -> runSuspend { factory(r) } }) }
         inline fun <reified T : Any> provide(value: T) = provide(T::class, value)
         inline fun <reified T : Any> provide(noinline factory: (Resolver) -> T) = provide(T::class, factory)
         internal fun build() = DynamicModule(module, providers.toList(), imports.toList(), exports.toList(), global, forwardImports.toList())
@@ -141,6 +145,24 @@ class DynamicModule @JvmOverloads constructor(
         @JvmStatic fun of(module: Class<*>, providers: List<ProviderDef>) = DynamicModule(module.kotlin, providers)
     }
 }
+
+/**
+ * A module that is configured at compile time and so can be named in `@Module(imports = [...])`: annotations cannot hold a runtime
+ * `ClientsModule.register(...)` call, so write the configuration as an object that implements this, and import the object:
+ * ```
+ * @Module object MathClients : ConfigurableModule {
+ *     override fun definition() = ClientsModule.register { client("MATH_SERVICE", TcpOptions(port = 4000)) }
+ * }
+ * @Module(imports = [MathClients::class]) class AppModule
+ * ```
+ * Its [definition] is registered with the container, once, as if it had been passed to `Kest.import`.
+ */
+interface ConfigurableModule {
+    fun definition(): DynamicModule
+}
+
+/** The single instance of a Kotlin `object` (its static INSTANCE field), or null for a class. No kotlin-reflect needed. */
+internal fun instanceOf(type: KClass<*>): Any? = try { type.java.getField("INSTANCE").get(null) } catch (_: Exception) { null }
 
 /** Generated, one per @Module class, named `<Module>_Kest`. */
 abstract class ModuleDescriptor(
@@ -208,7 +230,9 @@ class Container internal constructor(
             }
         }
         val seenDynamic = java.util.Collections.newSetFromMap<DynamicModule>(java.util.IdentityHashMap())
-        for (dm in dynamic.flatMap { it.flatten(seenDynamic) }) for (def in dm.providers) {
+        // `@Module(imports = [MathClients::class])` where MathClients is a `ConfigurableModule` object: its definition is added here
+        val configured = modules.mapNotNull { (instanceOf(it.type) as? ConfigurableModule)?.definition() }
+        for (dm in (dynamic + configured).flatMap { it.flatten(seenDynamic) }) for (def in dm.providers) {
             allDefs += def
             for (key in def.keys) {
                 if (key in overrides) continue
@@ -216,6 +240,15 @@ class Container internal constructor(
             }
         }
         defsByKey.putAll(overrides)
+        // NestJS `exports` for a dynamic module: each exported type must be provided by it, or by a module it imports (re-export).
+        // Static @Module exports are checked at build time by the processor; a dynamic module is only known here, so it is checked here.
+        for (dm in dynamic + configured) {
+            val reachable = dm.flatten().flatMap { it.providers }.flatMap { it.keys }.toSet()
+            for (e in dm.exports) {
+                if (e in reachable || modules.any { it.type == e }) continue
+                throw KestException("${dm.module.simpleName} exports ${e.simpleName}, but does not provide it and does not import a module that does.")
+            }
+        }
         // The container can be injected (NestJS `ModuleRef`): packages use it to discover handlers at startup.
         if (Container::class !in defsByKey) defsByKey[Container::class] = ProviderDef(type = Container::class, factory = { this })
         if (LazyModuleLoader::class !in defsByKey) defsByKey[LazyModuleLoader::class] = ProviderDef(type = LazyModuleLoader::class, factory = { LazyModuleLoader(this) })

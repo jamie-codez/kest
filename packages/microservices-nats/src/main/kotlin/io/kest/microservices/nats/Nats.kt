@@ -1,5 +1,7 @@
 package io.kest.microservices.nats
 
+import io.kest.core.Threads
+
 import io.kest.microservices.*
 import io.nats.client.Connection
 import io.nats.client.Nats
@@ -31,16 +33,17 @@ class NatsServer @JvmOverloads constructor(
     private var conn: Connection? = null
     private val log = io.kest.core.Logger("NatsServer")
 
-    override fun listen(patterns: Set<String>, handler: (String, MessageMeta) -> String?) {
+    override fun listen(patterns: Set<String>, handler: (String, MessageMeta) -> Sequence<String>?) {
         val c = withRetries("connecting to NATS at $url", retryAttempts, retryDelay) { Nats.connect(url) }; conn = c
         val d = c.createDispatcher()
         for (p in patterns) {
             val h = io.nats.client.MessageHandler { msg ->
-                Thread.ofVirtual().start {
+                Threads.start {
                     try {
                         val meta = MessageMeta(name, NatsContext(msg.subject, queue))
                         val resp = handler(String(msg.data, Charsets.UTF_8), meta)
-                        if (resp != null && msg.replyTo != null) c.publish(msg.replyTo, resp.toByteArray(Charsets.UTF_8))
+                        val replyTo = msg.replyTo
+                        if (resp != null && replyTo != null) resp.forEach { c.publish(replyTo, it.toByteArray(Charsets.UTF_8)) }
                         meta.settle()
                     } catch (e: Exception) { log.error("Handler error: $e") }
                 }
@@ -65,6 +68,25 @@ class NatsClient @JvmOverloads constructor(
         connect()
         val reply = conn!!.request(pattern, Envelope.request(pattern, id, dataJson, null, headers).toByteArray(Charsets.UTF_8), timeout) ?: throw TimeoutException()
         return String(reply.data, Charsets.UTF_8)
+    }
+
+    /** NATS answers a request with a subscription on a private inbox, so a streamed reply is read chunk by chunk from it. */
+    override fun requestStream(pattern: String, id: String, dataJson: String, timeout: Duration, headers: Map<String, String>): Sequence<String> {
+        connect()
+        val c = conn!!
+        val inbox = c.createInbox()
+        val sub = c.subscribe(inbox)
+        c.publish(pattern, inbox, Envelope.request(pattern, id, dataJson, null, headers).toByteArray(Charsets.UTF_8)); c.flush(Duration.ofSeconds(5))
+        return sequence {
+            try {
+                while (true) {
+                    val msg = sub.nextMessage(timeout) ?: throw TimeoutException()
+                    val text = String(msg.data, Charsets.UTF_8)
+                    yield(text)
+                    if (Envelope.parse(text).disposed) break
+                }
+            } finally { runCatching { sub.unsubscribe() } }
+        }
     }
 
     override fun publish(pattern: String, dataJson: String, headers: Map<String, String>) {

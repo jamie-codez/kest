@@ -1,0 +1,52 @@
+---
+title: "MCP server"
+description: "An inventory server for AI assistants: tools to act on, resources to read, a prompt, and a bearer token in front of the endpoint."
+---
+{/* gen-pages */}
+
+## What you build
+
+An inventory service that AI assistants can use over the Model Context Protocol. Annotated methods become tools (find a product, restock), a resource (the low-stock list) and a prompt. The endpoint at `/mcp` requires a bearer token.
+
+## The code
+
+Everything is in `examples/tutorials/src/main/kotlin/tutorials/mcp/`.
+
+- `InventoryMcp.kt`: the inventory, the annotated tools, resource and prompt, the MCP module, and the mount on `/mcp`.
+- `src/test/kotlin/tutorials/mcp/InventoryMcpTest.kt`: the protocol in-process, and the HTTP endpoint with and without the token.
+
+```kotlin
+@McpTool("restock", "Adds stock to a product. Changes the inventory, so confirm the amount first.")
+fun restock(sku: String, amount: Int): String { require(amount in 1..500) { ... } ... }
+
+@McpResource("inventory://low-stock", "Products running low", "application/json", "...")
+fun lowStock(): List<Product> = inventory.lowStock()
+
+fun Container.serveInventoryMcp(adapter: io.kest.http.HttpAdapter): RunningServer {
+    val mcp = get(McpServer::class)
+    return http(adapter) { useMiddleware(mcp.middleware("/mcp")) }
+}
+```
+
+A tool that throws is reported to the assistant as an error result, so the assistant can correct its call.
+
+## What the test proves
+
+- The assistant sees the two tools, the resource and the prompt, and can call them.
+- An amount out of range is an error result, not a change to the stock. An unknown SKU is an error result. An unknown tool is a protocol error.
+- Without the bearer token `/mcp` is 401; with it, `initialize` answers 200 with the server name.
+
+## Run it
+
+```bash
+./gradlew :examples:tutorials:test --tests 'tutorials.mcp.*'
+```
+
+The test starts the application on a random port and talks to it over real HTTP. It needs no external service unless the tutorial says so.
+
+
+## Read more
+
+- [Tutorials overview](/docs/tutorials/overview)
+- [Validation](/docs/http/validation)
+- [Security](/docs/security/authentication)

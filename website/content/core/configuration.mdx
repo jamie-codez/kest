@@ -107,8 +107,25 @@ The module is built **the first time something needs it**, from the container, s
 | `JwtModule` | `registerAsync` |
 | `ThrottlerModule`, `QueueModule`, `MailerModule`, `MetricsModule`, `OpenTelemetryModule` | `forRootAsync` |
 | `CacheModule` | `registerAsync` |
+| `StorageModule` | `forRootAsync` (typed: `{ config: ConfigService -> driver = ... }`) |
 
 `DynamicModule.async(module, provides) { r -> ... }` builds the same for your own modules.
+
+## A module of your own that injects ConfigService
+
+When a module of yours needs the configuration in its own providers, import `ConfigModule` statically and take `ConfigService` in the constructor. This is the NestJS `imports: [ConfigModule]` plus `inject: [ConfigService]` pair:
+
+```kotlin
+@Injectable class UploadPolicy(private val config: ConfigService) {
+    private val maxBytes: Long = config.getOrThrow<Long>("storage.maxBytes")
+    fun accepts(size: Int): Boolean = size <= maxBytes
+}
+
+@Module(imports = [ConfigModule::class], providers = [UploadPolicy::class], exports = [UploadPolicy::class])
+class UploadPolicyModule
+```
+
+`ConfigService` is provided once, by `ConfigModule.forRoot` in the application (or in one dynamic module). So do not import `forRoot` in the module as well: two imports provide two `ConfigService`s, and start-up fails with [`DuplicateProviderException`](/docs/faq/common-errors#duplicateproviderexception-more-than-one-provider-registered). A dynamic module that brings its own configuration imports `forRoot` itself, and then the application must not, see [Dynamic modules](/docs/fundamentals/dynamic-modules#imports-injection-and-exports-together).
 
 ## Typed values and namespaces
 

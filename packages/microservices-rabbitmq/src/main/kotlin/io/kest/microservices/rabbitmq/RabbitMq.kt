@@ -1,5 +1,7 @@
 package io.kest.microservices.rabbitmq
 
+import io.kest.core.Threads
+
 import com.rabbitmq.client.AMQP
 import com.rabbitmq.client.Channel
 import com.rabbitmq.client.Connection
@@ -44,14 +46,14 @@ class RabbitServer @JvmOverloads constructor(
     private var channel: Channel? = null
     private val log = io.kest.core.Logger("RabbitServer")
 
-    override fun listen(patterns: Set<String>, handler: (String, MessageMeta) -> String?) {
+    override fun listen(patterns: Set<String>, handler: (String, MessageMeta) -> Sequence<String>?) {
         val c = withRetries("connecting to RabbitMQ", retryAttempts, retryDelay) { factory(uri).newConnection("kest-server") }; conn = c
         val ch = c.createChannel(); channel = ch
         val args = deadLetterExchange?.let { mapOf<String, Any>("x-dead-letter-exchange" to it) }
         ch.queueDeclare(queue, true, false, false, args)
         ch.basicQos(prefetch)
         ch.basicConsume(queue, false, { _, d ->
-            Thread.ofVirtual().start {
+            Threads.start {
                 try {
                     val meta = MessageMeta(name, RmqContext(queue, d.envelope.deliveryTag, d.envelope.isRedeliver, d.properties.messageId)) { ok ->
                         synchronized(ch) {
@@ -63,7 +65,7 @@ class RabbitServer @JvmOverloads constructor(
                     val replyTo = d.properties.replyTo
                     if (resp != null && replyTo != null) {
                         val props = AMQP.BasicProperties.Builder().correlationId(d.properties.correlationId).contentType("application/json").build()
-                        synchronized(ch) { ch.basicPublish("", replyTo, props, resp.toByteArray(Charsets.UTF_8)) }
+                        resp.forEach { answer -> synchronized(ch) { ch.basicPublish("", replyTo, props, answer.toByteArray(Charsets.UTF_8)) } }
                     }
                     meta.settle()
                 } catch (e: Exception) {
@@ -106,6 +108,14 @@ class RabbitClient @JvmOverloads constructor(
         val props = AMQP.BasicProperties.Builder().correlationId(id).replyTo(replyQueue).contentType("application/json").build()
         synchronized(channel!!) { channel!!.basicPublish("", queue, props, Envelope.request(pattern, id, dataJson, null, headers).toByteArray(Charsets.UTF_8)) }
         return pending.await(id, f, timeout)
+    }
+
+    override fun requestStream(pattern: String, id: String, dataJson: String, timeout: Duration, headers: Map<String, String>): Sequence<String> {
+        connect()
+        val replies = pending.expectStream(id, timeout)
+        val props = AMQP.BasicProperties.Builder().correlationId(id).replyTo(replyQueue).contentType("application/json").build()
+        synchronized(channel!!) { channel!!.basicPublish("", queue, props, Envelope.request(pattern, id, dataJson, null, headers).toByteArray(Charsets.UTF_8)) }
+        return replies
     }
 
     override fun publish(pattern: String, dataJson: String, headers: Map<String, String>) {

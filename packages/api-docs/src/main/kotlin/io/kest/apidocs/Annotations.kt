@@ -36,10 +36,15 @@ annotation class ApiOperation(
     val params: Array<ApiParam> = [],
     val queries: Array<ApiQuery> = [],
     val headers: Array<ApiHeader> = [],
+    /** Responses other than the success one, with their bodies (the same as repeating [ApiResponse] on the handler). */
+    val responses: Array<ApiResponse> = [],
 )
 
-/** The request body of an [ApiOperation]. [example] is a full JSON document shown in the sandbox. */
-annotation class ApiBody(val description: String = "", val example: String = "")
+/**
+ * The request body of an [ApiOperation]. [type] is the DTO the body is described with (NestJS `@ApiBody({ type })`); when it is left out, the body
+ * parameter's own type is used. Its structure (fields, nested objects, lists) is read from the class at build time. [example] is a full JSON document shown in the sandbox.
+ */
+annotation class ApiBody(val description: String = "", val example: String = "", val type: KClass<*> = Unit::class)
 
 /** A path parameter of an [ApiOperation]: [name] is the placeholder in the route. [example] is plain text. */
 annotation class ApiParam(val name: String, val description: String = "", val example: String = "")
@@ -62,6 +67,9 @@ annotation class ApiProperty(val description: String = "", val example: String =
 @Target(AnnotationTarget.CLASS, AnnotationTarget.FUNCTION) @Retention(AnnotationRetention.RUNTIME)
 annotation class ApiHidden
 
-/** Marks an endpoint as needing a bearer token; the sandbox then sends the token you entered. (@Role / @Roles imply it.) */
+/**
+ * Marks an endpoint as needing a bearer token; the sandbox then sends the token you entered. @Role, @Roles, @Authenticated and @Private imply it, on the
+ * class or the method. A method marked @Public is not secured, even in a secured class.
+ */
 @Target(AnnotationTarget.CLASS, AnnotationTarget.FUNCTION) @Retention(AnnotationRetention.RUNTIME)
 annotation class ApiBearerAuth

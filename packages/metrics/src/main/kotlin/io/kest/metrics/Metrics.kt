@@ -232,6 +232,8 @@ class CountedAspect @JvmOverloads constructor(private val registry: MetricsRegis
 class MetricsModule {
     class Options { var jvm = true; var registry: MetricsRegistry = MetricsRegistry() }
     companion object {
+        @JvmStatic fun register(configure: Options.() -> Unit): DynamicModule = forRoot(configure)
+        @JvmStatic fun registerAsync(configure: Options.(io.kest.core.Resolver) -> Unit): DynamicModule = forRootAsync(configure)
         @JvmStatic fun forRootAsync(configure: Options.(io.kest.core.Resolver) -> Unit): DynamicModule =
             DynamicModule.async(MetricsModule::class, listOf(MetricsRegistry::class, TimedAspect::class, CountedAspect::class)) { r -> forRoot { configure(r) } }
         @kotlin.jvm.JvmName("typedAsync")

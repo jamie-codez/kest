@@ -1,5 +1,7 @@
 package io.kest.webhooks
 
+import io.kest.core.Threads
+
 import io.kest.core.Json
 import io.kest.core.Logger
 import io.kest.http.*
@@ -91,7 +93,7 @@ class WebhookSenderOptions {
     var userAgent = "Kest-Webhooks/1"
     /** Refuse private and loopback addresses (SSRF protection for URLs your customers supply). Switch off for internal systems and tests. */
     var blockPrivateNetworks = true
-    var sleeper: (Duration) -> Unit = { Thread.sleep(it) }
+    var sleeper: (Duration) -> Unit = { Thread.sleep(it.toMillis()) }
 }
 
 /**
@@ -113,7 +115,7 @@ class WebhookSender(private val options: WebhookSenderOptions = WebhookSenderOpt
     fun publish(event: String, data: Any?): List<Delivery> {
         val id = "evt_" + UUID.randomUUID().toString().replace("-", "")
         val body = Json.stringify(mapOf("id" to id, "type" to event, "created" to System.currentTimeMillis() / 1000, "data" to data))
-        return subs.values.filter { it.wants(event) }.map { s -> CompletableFuture.supplyAsync({ deliver(s, event, body, id) }, java.util.concurrent.Executors.newVirtualThreadPerTaskExecutor()) }.map { it.join() }
+        return subs.values.filter { it.wants(event) }.map { s -> CompletableFuture.supplyAsync({ deliver(s, event, body, id) }, Threads.executor()) }.map { it.join() }
     }
 
     /** Signs and posts [body] to one subscription, retrying. [messageId] stays the same across retries so the receiver can de-duplicate. */

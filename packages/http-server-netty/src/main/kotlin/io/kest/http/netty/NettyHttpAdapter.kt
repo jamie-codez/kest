@@ -1,5 +1,7 @@
 package io.kest.http.netty
 
+import io.kest.core.Threads
+
 import io.kest.http.HttpAdapter
 import io.kest.http.InlineRoute
 import io.kest.http.HttpApplication
@@ -96,7 +98,7 @@ class NettyHttpAdapter @JvmOverloads constructor(
         val t = pickTransport()
         val boss = MultiThreadIoEventLoopGroup(1, t.factory)
         val workers = MultiThreadIoEventLoopGroup(ioThreads, t.factory)
-        val virtual = if (dispatch == Dispatch.VIRTUAL_THREADS) Executors.newVirtualThreadPerTaskExecutor() else null
+        val virtual = if (dispatch == Dispatch.VIRTUAL_THREADS) Threads.executor() else null
         val watchdog = if (virtual != null && blockingThresholdMillis > 0) BlockingWatchdog(blockingThresholdMillis) else null
         val handler = KestHandler(app, virtual, maxWebSocketFrameBytes, watchdog)
 
@@ -167,7 +169,7 @@ class NettyHttpAdapter @JvmOverloads constructor(
                 bound.close().syncUninterruptibly()                       // stop accepting first
                 workers.shutdownGracefully(shutdownQuietMillis, shutdownTimeoutMillis, TimeUnit.MILLISECONDS).syncUninterruptibly()
                 boss.shutdownGracefully(0, shutdownTimeoutMillis, TimeUnit.MILLISECONDS).syncUninterruptibly()
-                virtual?.close()
+                virtual?.let { Threads.close(it) }
                 watchdog?.close()
             }
         }
@@ -412,7 +414,7 @@ internal class WsFrames(
             } catch (e: Throwable) { io.kest.core.Logger("NettyHttpAdapter").error("websocket error: $e") }
             finally { try { handler.onClose(session) } catch (e: Throwable) { } }
         }
-        if (virtual != null) virtual.execute(worker) else Thread.ofVirtual().start(worker)
+        if (virtual != null) virtual.execute(worker) else Threads.start(block = worker)
     }
 
     override fun channelRead0(ctx: ChannelHandlerContext, frame: io.netty.handler.codec.http.websocketx.WebSocketFrame) {

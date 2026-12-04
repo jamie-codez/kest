@@ -1,5 +1,7 @@
 package io.kest.http.vertx
 
+import io.kest.core.Threads
+
 import io.kest.core.Logger
 import io.kest.core.runSuspend
 import io.kest.http.HttpAdapter
@@ -43,20 +45,20 @@ class VertxHttpAdapter @JvmOverloads constructor(
         check(!app.hasWebSockets) { "The Vert.x engine does not support WebSockets yet. Use NettyHttpAdapter." }
         val ownsVertx = vertx == null
         val vx = vertx ?: Vertx.vertx()
-        val executor = Executors.newVirtualThreadPerTaskExecutor()
+        val executor = Threads.executor()
         val server = vx.createHttpServer(HttpServerOptions().setHost(host).setPort(port))
         server.requestHandler { req -> serve(vx, app, executor, req) }
         val started = try {
             server.listen().toCompletionStage().toCompletableFuture().get()
         } catch (e: Exception) {
-            executor.close(); if (ownsVertx) vx.close()
+            Threads.close(executor); if (ownsVertx) vx.close()
             throw e
         }
         return object : RunningServer {
             override val port: Int get() = started.actualPort()
             override fun stop() {
                 started.close().toCompletionStage().toCompletableFuture().get()
-                executor.close()
+                Threads.close(executor)
                 if (ownsVertx) vx.close().toCompletionStage().toCompletableFuture().get()
             }
         }
