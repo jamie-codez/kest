@@ -83,6 +83,30 @@ class AppModule
 
 `provideAsync` takes a `suspend` factory, as in [asynchronous providers](/docs/fundamentals/async-providers). A type that is supplied this way is listed with `@Provided` on the class, so the processor accepts it as given.
 
+## Imports, injection and exports together
+
+The NestJS storage example, as a module of your own. `imports` brings in `ConfigModule` and `StorageModule`, `forRoot` injects `ConfigService` into the storage settings, and `exports` says what the application may use:
+
+```kotlin
+@Module class UploadsModule {
+    companion object {
+        fun forRoot(storageDriver: String = "memory", root: String = "unused"): DynamicModule = DynamicModule.create(UploadsModule::class) {
+            imports(
+                ConfigModule.forRoot { ignoreEnvFile = true; ignoreEnvVars = true; load({ storageConfiguration(storageDriver, root) }) },
+                StorageModule.forRootAsync { config: ConfigService -> driver = createStorageDriver(config) },   // inject: [ConfigService]
+            )
+            exports(StorageService::class)                                                              // re-exported from the import
+        }
+    }
+}
+
+Testing.createModule<AppModule> { import(UploadsModule.forRoot(storageDriver = "local", root = "uploads")) }
+```
+
+`exports(StorageService::class)` is allowed because `StorageService` is provided by an import. Exporting a type that the module neither provides nor imports stops start-up: `UploadsModule exports UploadPolicy, but does not provide it...`.
+
+Because this module imports `ConfigModule.forRoot` itself, the application must not import it again (see [Modules](/docs/core/modules#writing-your-own-configurable-module)). The checks are in `NestStorageConfigTest` (`examples/parity`).
+
 ## Design tips for a good `forRoot`
 
 - Put every setting in an **options class with sensible defaults**, so the common case is `forRoot()`.

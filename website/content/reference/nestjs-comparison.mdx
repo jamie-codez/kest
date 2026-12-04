@@ -30,7 +30,7 @@ Test modules: `examples/store-api`, `java-api`, `parity`, `microservices-tests`,
 | Custom providers: `useValue`, `useFactory`, `useExisting`, `useClass` | `override<T>()`, `provide<T> { }`, `alias<A, B>()`, `@Injectable(binds)` | Done |
 | Injection tokens, `@Inject()` | `Token<T>`, `@Inject("name")` | Done |
 | Async providers | `provideAsync { future }`, `provideSuspend { }` with a timeout | Done |
-| Dynamic modules (`forRoot`, `register`, `forFeature`) | `DynamicModule`, `forRoot { }` / `register { }` | Done (no `forFeature`) |
+| Dynamic modules (`forRoot`, `register`, `forFeature`) | `DynamicModule`, `forRoot { }` / `register { }`, `imports`, `exports` (checked at start-up) | Done (no `forFeature`); `ConfigModule.forRoot` may be imported only once, where NestJS allows it many times |
 | Injection scopes | `SINGLETON`, `TRANSIENT`, `REQUEST` with bubbling | Partial (request scope for HTTP only; guards and interceptors stay singletons) |
 | Circular dependencies, `forwardRef` | `by inject()` | Done |
 | Module reference (`ModuleRef.get/resolve/create`) | `Container`: `get`, `resolve`, `create` | Done |

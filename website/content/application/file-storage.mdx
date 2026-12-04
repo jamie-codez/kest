@@ -40,6 +40,38 @@ class AvatarController(private val storage: StorageService) {
 | `list(prefix, limit)` | file infos below a prefix |
 | `signedUrl(key, expires)` | a temporary download link (S3 drivers); `null` when the driver has none |
 
+## Configure it from ConfigService
+
+Choosing the driver from configuration is the NestJS pattern of `StorageModule.forRootAsync({ inject: [ConfigService], useFactory })`. In Kest, the typed form takes the injected dependency as its parameter, and `ConfigModule` is imported the same way:
+
+```kotlin
+Kest.run<AppModule> {
+    import(
+        ConfigModule.forRoot { yaml("config.yaml") },                         // NestJS: ConfigModule.forRoot({ load: [configuration] })
+        StorageModule.forRootAsync { config: ConfigService ->                 // NestJS: inject: [ConfigService], useFactory
+            driver = when (config.getOrThrow<String>("storage.driver")) {
+                "local" -> LocalStorage(Path.of(config.getOrThrow<String>("storage.root")))
+                "memory" -> InMemoryStorage()
+                else -> throw KestException("storage.driver must be local or memory")
+            }
+        },
+    )
+}
+```
+
+A module of your own can use `ConfigService` too, by importing `ConfigModule` statically and taking it in its providers:
+
+```kotlin
+@Injectable class UploadPolicy(private val config: ConfigService) {
+    private val maxBytes: Long = config.getOrThrow<Long>("storage.maxBytes")
+}
+
+@Module(imports = [ConfigModule::class], providers = [UploadPolicy::class], exports = [UploadPolicy::class])
+class UploadPolicyModule
+```
+
+Import `ConfigModule.forRoot` once, in the application or in one dynamic module, not in both. For a module that brings its own storage settings as a dynamic module, see [Dynamic modules](/docs/fundamentals/dynamic-modules#imports-injection-and-exports-together).
+
 ## Drivers
 
 | Driver | Use it for |
