@@ -46,7 +46,7 @@ jobs:
         with:
           node-version: 24
       - name: Build and test
-        run: ./gradlew build --console=plain
+        run: ./gradlew build --console=plain -Pkest.testJava=21
       - name: Release
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
