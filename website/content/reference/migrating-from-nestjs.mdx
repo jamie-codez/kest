@@ -19,7 +19,7 @@ If you know NestJS you already know most of Kest: the same modules, providers, c
 | Guards, `@UseGuards`, `@Roles` | `Guard`, `@UseGuards`, `@Roles`, `@Authenticated`, `@Public` | `@Authenticated` needs no global guard |
 | Interceptors (RxJS) | `Interceptor` with `next.handle()` | Plain code: before, call, after. No Observable |
 | Exception filters, `@Catch` | `ExceptionFilter`, and `@ControllerAdvice` with `@ExceptionHandler` | Advice is the Spring-style single class for all controllers |
-| Middleware | `Middleware`, `useMiddleware(..., forRoutes)` | |
+| Middleware, `NestModule`, `MiddlewareConsumer` | `Middleware`, `useMiddleware(..., forRoutes)`, or `NestModule.configure` with `consumer.apply(...).forRoutes(...)` | |
 | `ConfigModule`, `ConfigService.get<T>()` | `ConfigModule`, `config.get<T>()`, `getOrThrow<T>()`, `registerAs`, `forFeature` | `.env` precedence matches NestJS |
 | `forRootAsync({ inject, useFactory })` | `forRootAsync { config: ConfigService -> ... }` | Available on ORM, JWT, cache, queue, mailer, throttler, metrics, tracing |
 | `TypeOrmModule`, `@InjectRepository(User)` | `OrmModule`, `@InjectRepository(User::class, "main")` | `Repository<T>` for SQL, `MongoRepository<T>` for MongoDB |

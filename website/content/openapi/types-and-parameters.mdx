@@ -24,7 +24,7 @@ The parameters and the body are described in the `@ApiOperation` above the route
 | Annotation | On | Adds in `/docs/openapi.json` |
 |---|---|---|
 | `@ApiProperty(description, example)` | a DTO property | the **description** on the property. The `example` is not written to the OpenAPI document yet: put a sample in the description if the export needs one |
-| `ApiBody(description, example)` in `@ApiOperation(body = …)` | the request body | the **description** on the `requestBody`. The `example` is not written to the OpenAPI document yet |
+| `ApiBody(description, example, type)` in `@ApiOperation(body = …)` | the request body | the **description** on the `requestBody`. `type = User::class` documents the body as that DTO's schema (its fields, and `@ApiProperty` descriptions), where the parameter type would otherwise be shown. The `example` is not written to the OpenAPI document yet |
 | `ApiQuery(name, description, example)` in `@ApiOperation(queries = [...])` | a query parameter | the description and the **example** (plain text); `name` is the key in the URL |
 | `ApiParam(name, description, example)` in `@ApiOperation(params = [...])` | a path parameter | the description and the **example** (plain text); `name` is the placeholder in the route |
 | `ApiHeader(name, description, example)` in `@ApiOperation(headers = [...])` | a header parameter | the description and the **example** (plain text); `name` is the header |

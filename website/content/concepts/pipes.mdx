@@ -26,6 +26,43 @@ Most of what NestJS needs `ParseIntPipe`, `ParseUUIDPipe` and `DefaultValuePipe`
 
 And `ValidationPipe` checks the **annotations** on request classes (`@Email`, `@Size`...): see [Validation](/docs/http/validation).
 
+## Parse pipes, bound to one parameter
+
+NestJS's `ParseIntPipe` and friends are here too. Bind one to a parameter by its name, as `@Param("id", ParseIntPipe::class)` does in NestJS:
+
+```kotlin
+@Get("/int/{id}") fun int(@Param("id", ParseIntPipe::class) id: Int): String = ...
+@Get("/color") fun color(@Query("c", ParseEnumPipe::class) c: Color): String = ...
+@Get("/ids") fun ids(@Query("ids", ParseArrayPipe::class) ids: List<Int>): String = ...
+@Get("/day") fun day(@Query("d", ParseDatePipe::class) d: LocalDate): String = ...
+@Get("/page") fun page(@Query("n", ParseIntPipe::class, defaultValue = "7") n: Int): String = ...
+```
+
+| Pipe | Converts to | Refuses with |
+|---|---|---|
+| `ParseIntPipe` | `Int`, `Long`, `Short`, `Byte` | `numeric string is expected` |
+| `ParseFloatPipe` | `Double`, `Float` | `numeric string is expected` |
+| `ParseBoolPipe` | `Boolean` (`true` or `false` only) | `boolean string is expected` |
+| `ParseUUIDPipe` | `UUID`, or `String` | `uuid is expected` |
+| `ParseEnumPipe` | an enum constant, by name | `one of [RED, GREEN] is expected` |
+| `ParseArrayPipe` | `List<T>` from `a,b,c`, each value converted | `each value must be ...` |
+| `ParseDatePipe` | `LocalDate`, `LocalDateTime`, `OffsetDateTime`, `ZonedDateTime`, `Instant` | `ISO 8601 date string is expected` |
+
+A value that does not fit is a `400` with a `Validation failed (...)` message, as in NestJS. `defaultValue` is applied before the pipe. Unlike NestJS, the pipes have no `errorHttpStatusCode`: the status is always 400.
+
+## App-wide pipes
+
+A pipe marked `@AppPipe` runs on every parameter of every route, as NestJS's `APP_PIPE` does. It must be listed in a module's `providers`:
+
+```kotlin
+@AppPipe @Injectable class TrimPipe : Pipe {
+    override fun transform(value: Any?, meta: ArgumentMetadata): Any? =
+        if (value is String && meta.kind == ParamKind.QUERY) value.trim() else value
+}
+```
+
+Values from [custom parameter decorators](/docs/core/decorators) are not validated by `ValidationPipe` unless you ask: `ValidationPipe(validateCustomDecorators = true)`.
+
 ## Write your own
 
 A pipe receives the value and **metadata**: the kind (`BODY`, `QUERY`, `PARAM`, `HEADER`, `COOKIE`), the parameter name, its type and validation groups.

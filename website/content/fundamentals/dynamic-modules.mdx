@@ -65,6 +65,24 @@ Kest.run<AppModule> { import(PostgresModule.forRoot()) }
 - `global` and `exports` are recorded but do not hide anything: every provider is already visible to every module, because the module graph is checked at compile time rather than enforced at run time. Types supplied this way are marked `@Provided` so the compiler knows they exist.
 - Java: `DynamicModule.create(PostgresModule.class, b -> { b.imports(...); b.provide(...); })`.
 
+## Named in `imports`: `ConfigurableModule`
+
+NestJS writes `imports: [ClientsModule.register(...)]`. Kest's processor reads `imports` when the code compiles, so the argument must be a class, not a call. The equivalent is an object that implements `ConfigurableModule`: its `definition()` returns the configured module, and you name the object in `imports`:
+
+```kotlin
+@Module object NestConfigured : ConfigurableModule {
+    override fun definition(): DynamicModule = DynamicModule.create(NestConfigured::class) {
+        provide(Greeting::class, Greeting("hello from config"))
+        provideAsync(AsyncValue::class) { AsyncValue("async ready") }   // built before the providers that need it
+    }
+}
+
+@Module(imports = [NestConfigured::class], providers = [Greeter::class], controllers = [GreetController::class])
+class AppModule
+```
+
+`provideAsync` takes a `suspend` factory, as in [asynchronous providers](/docs/fundamentals/async-providers). A type that is supplied this way is listed with `@Provided` on the class, so the processor accepts it as given.
+
 ## Design tips for a good `forRoot`
 
 - Put every setting in an **options class with sensible defaults**, so the common case is `forRoot()`.

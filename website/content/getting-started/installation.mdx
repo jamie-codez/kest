@@ -40,7 +40,7 @@ kest new shop --package com.acme.shop --kest-version 0.4.0
 cd shop
 ```
 
-**Always pass `--kest-version`.** The tool's default is an unreleased snapshot (`0.1.0-SNAPSHOT`) that is not published anywhere, so a project created without the flag will not resolve its dependencies.
+`--kest-version` pins the framework version the project is built against. Without it, the project uses the version of the installed `kest` CLI, so the two agree. Pin the version for reproducible builds, so the project does not change when you upgrade the CLI.
 
 The generated `build.gradle.kts` imports the framework's bill of materials, so every Kest package uses one version:
 
@@ -116,6 +116,6 @@ Then open `http://localhost:8080`. The generated controller answers there, and t
 
 ## Troubleshooting
 
-- **`Could not find io.kest.framework:...`**: the token is missing or lacks `read:packages`, or the project was created without `--kest-version`.
+- **`Could not find io.kest.framework:...`**: the token is missing or lacks `read:packages`, or the `--kest-version` you pinned is not a published release.
 - **`UnsupportedClassVersionError`**: the JVM is older than 21. Set `JAVA_HOME` to a JDK 21.
 - **`No generated descriptor ...`**: the `ksp` lines are missing from the build file. The processor generates the module wiring, so it has to run.
