@@ -2,7 +2,6 @@
 title: "MongoDB"
 description: "Use a document database with the same entities and repositories."
 ---
-{/* gen-pages */}
 
 **MongoDB** stores **documents** (JSON-like objects) in **collections**, instead of rows in tables. It suits data that is naturally nested or has varying shape: event logs, content, catalogues. In Kest it is a datastore plugin behind the **same entity model** as PostgreSQL and MySQL: the annotations, the repository interface, derived finders, relations, soft delete and pagination work the same way. Add `orm-mongo` and name a connection:
 
@@ -44,6 +43,16 @@ The same code against PostgreSQL would differ only in the connection line.
 - **Transactions** (`@Transactional`) need a **replica set**, which is MongoDB's own rule. A single standalone server cannot do them. (The test setup starts a one-node replica set.)
 - `@Column(select/insert/update)` flags and column **transformers** are SQL-only: MongoDB stores the converted value but ignores those three flags.
 - **Relations** to entities in another database work with batched loading ([Overview](/docs/data/databases)). There are no joins: related data is loaded with extra queries, in batches.
+
+## Test it
+
+The Mongo examples run in the `store-api` test suite against a one-node replica set (the same setup as transactions need). Start the infrastructure with `tools/test-infra.sh up`, then:
+
+```bash
+MONGO_URI="mongodb://localhost:57017/?replicaSet=rs0" ./gradlew :examples:store-api:test
+```
+
+In a test, give each suite its own database name (`database = "kest_test"`) so tests do not see each other's documents.
 
 ## SQL or MongoDB?
 

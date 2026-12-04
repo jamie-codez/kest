@@ -2,36 +2,33 @@
 title: "SDK"
 description: "Instrument your own code: logs, metrics, traces and errors, side by side."
 ---
-{/* gen-pages */}
 
 Kest does not ship a vendor SDK of its own. It gives you four small APIs that map onto open standards, so there is nothing to lock you in. Here they are together, in one realistic service:
 
 ```kotlin
 @Injectable
 class CheckoutService(
-    private val orders: OrderRepository,
     private val gateway: PaymentGateway,
     private val metrics: MetricsRegistry,
     private val tracing: Tracing,
-    private val sentry: SentryReporter,
 ) {
     private val log = Logger("Checkout")
     private val paid = metrics.counter("checkout_paid_total", "Orders paid", "method")
     private val failed = metrics.counter("checkout_failed_total", "Payments that failed", "reason")
     private val latency = metrics.histogram("checkout_payment_seconds", "Time to charge a card")
 
-    fun pay(order: Order, user: User): Receipt = tracing.span("checkout.pay") {                    // a TRACE span
-        log.log("charging order ${order.id} (trace ${tracing.currentTraceId()})")                  // a LOG line, with the trace id
+    fun pay(order: Order): Receipt = tracing.span("checkout.pay") {                       // a TRACE span
+        log.log("charging order ${order.id} (trace ${tracing.currentTraceId()})")         // a LOG line, with the trace id
         try {
-            val receipt = latency.time { gateway.charge(order) }                                    // a METRIC: how long it took
-            paid.inc(order.method)                                                                  // a METRIC: one more paid order
+            val receipt = latency.time { gateway.charge(order) }                           // a METRIC: how long it took
+            paid.inc(order.method)                                                         // a METRIC: one more paid order
             receipt
         } catch (e: CardDeclined) {
-            failed.inc("declined")                                                                  // expected: count it, do not alert on it
+            failed.inc("declined")                                                         // expected: count it, do not report it
             throw e
         } catch (e: Exception) {
             failed.inc("error")
-            sentry.capture(e, tags = mapOf("method" to order.method), extra = mapOf("orderId" to order.id), user = mapOf("id" to user.id))   // an ERROR report
+            ErrorHooks.report(e, "checkout", mapOf("method" to order.method))               // unexpected: an ERROR report
             throw e
         }
     }
@@ -43,8 +40,38 @@ class CheckoutService(
 | write a line about what happened | `Logger("Name").log / warn / error` | [Logging](/docs/application/logging); ship them with [Loki or OTLP](/docs/observability/lgtm-stack) |
 | count things, time things, measure levels | `MetricsRegistry.counter / gauge / histogram`, `@Timed`, `@Counted` | [Metrics](/docs/platform/metrics) |
 | see where time goes in a request | `tracing.span("name") { }`, `@Traced` | [Manual instrumentation](/docs/observability/manual-instrumentation) |
-| be told about a failure | `sentry.capture(e, tags, extra, user)`; unhandled errors are automatic | [Error monitoring](/docs/observability/error-monitoring) |
+| be told about a failure | `ErrorHooks.report(e, source, tags)`, or `sentry.capture(e, tags, extra, user)`; unhandled errors are automatic | [Error monitoring](/docs/observability/error-monitoring) |
 | send errors somewhere else | `ErrorReporter` (HTTP) and `ErrorHooks.add` (everything else) | [Error monitoring](/docs/observability/error-monitoring#your-own-reporter) |
+
+## Test the instrumentation
+
+Metrics are plain objects, and a span exporter can keep spans in memory. The test below runs the service above and checks each signal:
+
+```kotlin
+val exporter = InMemorySpanExporter.create()
+val tracing = Tracing.create { serviceName = "checkout"; this.exporter = exporter; immediate = true }
+val registry = MetricsRegistry()
+val service = CheckoutService(gateway, registry, tracing)
+
+service.pay(Order("1", "card"))
+assertFailsWith<CardDeclined> { service.pay(Order("declined", "card")) }
+
+assertEquals(1.0, registry.counter("checkout_paid_total", "Orders paid", "method").value("card"))
+assertEquals(1.0, registry.counter("checkout_failed_total", "Payments that failed", "reason").value("declined"))
+assertTrue(exporter.finishedSpanItems.any { it.name == "checkout.pay" })
+```
+
+To check the error report, register a sink while the test runs and remove it afterwards:
+
+```kotlin
+val reports = CopyOnWriteArrayList<String>()
+val sink: (Throwable, String, Map<String, String>) -> Unit = { _, source, _ -> reports += source }
+ErrorHooks.add(sink)
+try {
+    assertFailsWith<IllegalStateException> { service.pay(Order("boom", "card")) }   // the gateway throws an unexpected error
+} finally { ErrorHooks.remove(sink) }
+assertEquals(listOf("checkout"), reports.toList())                                  // only the unexpected failure was reported
+```
 
 ## Guidelines that keep instrumentation useful
 

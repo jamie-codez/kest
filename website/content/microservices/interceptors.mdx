@@ -4,24 +4,87 @@ description: "Time, log or cache message handlers."
 ---
 {/* gen-pages */}
 
-[Interceptors](/docs/concepts/interceptors) wrap message handlers: logging, timing, caching, tracing. They see the pattern as the handler name and the message headers as request headers.
+[Interceptors](/docs/concepts/interceptors) wrap a message handler. They run before it, call `next.handle()` to run it, and see what it returns or throws. For a message, `ctx.handler` is the handler's name and `ctx.request` carries the message's headers.
+
+## Time every call
 
 ```kotlin
 @Injectable
 class TimingInterceptor : Interceptor {
     private val log = Logger("Messages")
     override suspend fun intercept(ctx: ExecutionContext, next: CallHandler): Any? {
-        val t = System.nanoTime()
-        try { return next.handle() } finally { log.log("${ctx.handler} took ${(System.nanoTime() - t) / 1_000_000} ms") }
+        val started = System.nanoTime()
+        try { return next.handle() }
+        finally { log.log("${ctx.handler} took ${(System.nanoTime() - started) / 1_000_000} ms") }
     }
 }
 
-@UseInterceptors(TimingInterceptor::class) @MessagePattern("sum") fun sum(n: List<Int>) = n.sum()
+@Injectable
+class OrdersService {
+    @UseInterceptors(TimingInterceptor::class)
+    @MessagePattern("orders.total")
+    fun total(orderIds: List<String>): Int = orderIds.size * 10
+}
 ```
 
-To apply one to **every** message of the service, register it once: `app.connectMicroservice(TcpOptions(4000)) { useInterceptors(TimingInterceptor::class) }` ([Pre-request hooks](/docs/microservices/pre-request-hooks)).
+## Change the result
 
-Good uses: a metric per pattern (count and duration, see [Metrics](/docs/platform/metrics)), an audit line, a per-pattern timeout.
+An interceptor can return something other than the handler's value. This one adds a suffix to every reply:
+
+```kotlin
+@Injectable
+class Shout : Interceptor {
+    override suspend fun intercept(ctx: ExecutionContext, next: CallHandler): Any? =
+        (next.handle() as String) + "!"
+}
+
+@UseInterceptors(Shout::class)
+@MessagePattern("greet")
+fun greet(name: String) = "hi $name"
+```
+
+The caller of `client.send<String>("greet", "alice")` gets `"hi alice!"`.
+
+## Answer without running the handler
+
+Returning without calling `next.handle()` skips the handler. A cache uses it:
+
+```kotlin
+@Injectable
+class ResultCache : Interceptor {
+    private val cache = ConcurrentHashMap<String, Any>()
+
+    override suspend fun intercept(ctx: ExecutionContext, next: CallHandler): Any? {
+        cache[ctx.handler]?.let { return it }                     // a hit: the handler does not run
+        return next.handle()?.also { cache[ctx.handler] = it }     // a miss: run it, keep the result
+    }
+}
+```
+
+The context carries no payload, so this caches one answer per handler. To cache per argument, keep the cache in the handler.
+
+## Turn a failure into an error the caller understands
+
+```kotlin
+@Injectable
+class TranslateErrors : Interceptor {
+    override suspend fun intercept(ctx: ExecutionContext, next: CallHandler): Any? =
+        try { next.handle() }
+        catch (e: IllegalArgumentException) { throw RpcException(e.message ?: "bad input", status = 422) }
+}
+```
+
+## Everywhere in the service
+
+```kotlin
+val running = app.connectMicroservice(TcpOptions(4000)) {
+    useInterceptors(TimingInterceptor::class)
+}
+```
+
+Good uses: a metric per pattern (count and duration, see [Metrics](/docs/platform/metrics)), an audit line, a per-pattern timeout. For the errors a caller should see with a specific status, see [Exception filters](/docs/microservices/exception-filters).
+
+`PipelineTest` (`examples/microservices-tests/src/test/kotlin/ms/PipelineTest.kt`) runs an interceptor that appends `!` end to end, and `DocsPipesInterceptorsTest` in the same folder runs the examples on this page: the result cache, the error translation, and `Shout`.
 
 
 ## Read more

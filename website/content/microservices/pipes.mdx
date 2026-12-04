@@ -4,17 +4,78 @@ description: "Validate message payloads."
 ---
 {/* gen-pages */}
 
-A message's payload is decoded into your parameter type, and `ValidationPipe` checks its constraint annotations, so a bad message is rejected **before** the handler runs.
+A message's payload is decoded into your parameter type, then a [pipe](/docs/concepts/pipes) runs on it before the handler. `ValidationPipe` checks the constraint annotations on the type, so a bad message is rejected **before** your code sees it. The same pipe guards HTTP requests: see [Validation](/docs/http/validation).
+
+## Validate a payload
 
 ```kotlin
-data class SumRequest(@field:Size(min = 1, max = 100) val numbers: List<Int>)
+import io.kest.validation.NotBlank
+import io.kest.validation.Size
 
-@MessagePattern("sum") fun sum(@UsePipes(ValidationPipe::class) req: SumRequest): Int = req.numbers.sum()
+class RegisterDto(@NotBlank val name: String = "", @Size(min = 3) val code: String = "")
+
+@Injectable
+class UsersService {
+    @MessagePattern("users.register")
+    fun register(dto: RegisterDto): String = "registered ${dto.name}"
+}
 ```
 
-The caller of `client.send("sum", ...)` receives an `RpcException` with status **400** and the validation message. For **events** (`@EventPattern`) there is nobody to answer: an invalid event is logged and dropped, so validate there too and decide what to do (a dead-letter topic) in the handler.
+Turn the pipe on for every handler of the service:
 
-Do not trust other services' data just because they are yours: a bug or an old version can send anything. See [Pipes](/docs/concepts/pipes) and [Validation](/docs/http/validation).
+```kotlin
+val running = app.connectMicroservice(TcpOptions(4000)) {
+    usePipes(ValidationPipe::class)
+}
+```
+
+Or for one handler. `@UsePipes` goes on the handler (or its class), not on a parameter:
+
+```kotlin
+@UsePipes(ValidationPipe::class)
+@MessagePattern("users.register")
+fun register(dto: RegisterDto): String = "registered ${dto.name}"
+```
+
+## What the caller gets
+
+```kotlin
+try {
+    client.send<String>("users.register", RegisterDto(name = "", code = "x"))
+} catch (e: RpcException) {
+    println(e.status)    // 400: the name is blank and the code is shorter than 3 characters
+}
+```
+
+## A custom pipe
+
+A pipe receives each argument after it is read and converted. Return the value to pass on, or throw an `HttpException` to reject the message:
+
+```kotlin
+@Injectable
+class TrimStrings : Pipe {
+    override fun transform(value: Any?, meta: ArgumentMetadata): Any? =
+        if (meta.type.classifier == String::class) (value as? String)?.trim() else value
+}
+
+@UsePipes(TrimStrings::class)
+@MessagePattern("users.find")
+fun find(name: String): String = "found $name"
+```
+
+Calling `find` with `"  alice "` gives the handler `"alice"`.
+
+## Test it
+
+`DocsPipesInterceptorsTest` in `examples/microservices-tests/src/test/kotlin/ms/` runs the per-handler `ValidationPipe`, the custom pipe, and the interceptors on this page, over TCP.
+
+## Events
+
+An `@EventPattern` handler has no caller to answer, so a rejected event cannot send an error back. Validate events too, and decide in the handler what a bad event means for your system.
+
+## Don't trust the sender
+
+Your other services are yours, but a bug or an old version can send anything. A pipe is the place to check that a message has the shape you expect.
 
 
 ## Read more

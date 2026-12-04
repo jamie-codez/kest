@@ -2,9 +2,25 @@
 title: "Testing"
 description: "Test tools, resources and prompts without HTTP."
 ---
-{/* gen-pages */}
 
-`McpTestClient` calls the server **in-process** and shows what an AI client would see, so you can test your tools like normal code:
+`McpTestClient` calls the server **in-process** and shows what an AI client would see, so you can test your tools like normal code. Here is the server it tests:
+
+```kotlin
+@Injectable
+class Inventory {
+    @McpTool(name = "find_product", description = "Looks a product up by SKU", readOnly = true)
+    fun findProduct(sku: String): String = if (sku == "A1") "7" else error("unknown SKU $sku")
+
+    @McpTool(name = "explode", description = "Always fails") fun explode(): String = error("boom")
+
+    @McpResource(uri = "inventory://low-stock", description = "Products that need restocking") fun lowStock(): String = "B2\nC3"
+
+    @McpPrompt("restock_plan", "Drafts a restock plan") fun plan(category: String): String = "Plan a restock for $category."
+}
+@Module(providers = [Inventory::class]) class AppModule
+```
+
+And the test, which calls it in-process:
 
 ```kotlin
 val module = Testing.createModule<AppModule> { import(McpModule.forRoot { name = "inventory" }) }
@@ -27,6 +43,13 @@ assertFailsWith<McpServer.McpError> { mcp.call("no_such_tool") }          // a p
 | `prompt(name, arguments)` | the messages as role/text pairs |
 | `request(method, params)` | any JSON-RPC method; the `result` |
 
+## Check the schema the model sees
+
+```kotlin
+val find = mcp.tools().single { it["name"] == "find_product" }
+assertEquals(true, (find["annotations"] as Map<*, *>)["readOnlyHint"])     // readOnly = true
+```
+
 ## What to test
 
 - **Schema:** a required argument is required; an optional (nullable) one can be omitted.
@@ -34,7 +57,13 @@ assertFailsWith<McpServer.McpError> { mcp.call("no_such_tool") }          // a p
 - **Permissions:** a tool refuses what the caller may not do.
 - **Descriptions:** the list contains the tools you expect (a renamed method silently changes the tool's name).
 
-To test the HTTP layer too (the bearer token, origin checks), post JSON-RPC to the mounted endpoint with `TestServer`.
+To test the HTTP layer too, mount the MCP endpoint and post JSON-RPC to it with `TestServer`. The endpoint is the same one a real client calls:
+
+```kotlin
+val mcpServer = module.get<McpServer>()
+val s = module.startHttp(JdkHttpAdapter(0)) { useMiddleware(mcpServer.middleware("/mcp")) }
+s.post("/mcp", """{"jsonrpc":"2.0","id":1,"method":"tools/list"}""").expectStatus(200).expectBodyContains("find_product")
+```
 
 
 ## Read more

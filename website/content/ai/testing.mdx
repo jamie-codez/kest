@@ -2,7 +2,6 @@
 title: "Testing"
 description: "Test AI code without a network or a bill."
 ---
-{/* gen-pages */}
 
 Real models are **slow, cost money and give slightly different answers each time**: poor material for unit tests. `FakeChatModel` returns replies **you script** and records every request it received, so tests are fast, free and exact.
 
@@ -19,7 +18,30 @@ assertEquals(1, result.steps.first().toolCalls.size)               // the real @
 assertTrue("1042" in model.requests.last().messages.joinToString { it.content })     // the tool result reached the model
 ```
 
+The tool in that test is an ordinary `@AiTool` method on an injectable class, so it runs for real:
+
+```kotlin
+@Injectable
+class DocOrderTools {
+    @AiTool("find_order", "Looks an order up by its id") fun find(id: String): String = "order $id ships tomorrow"
+}
+@Module(providers = [DocOrderTools::class]) class AppModule
+```
+
 `FakeChatModel { request -> ... }` computes a reply from the request instead of a fixed script.
+
+## A model that loops is stopped
+
+Script a model that never answers, and check that the agent gives up at the step limit:
+
+```kotlin
+val endless = FakeChatModel { FakeChatModel.call("find_order", mapOf("id" to "1")) }   // asks for the tool every time
+val module = Testing.createModule<AppModule> { import(AiModule.forRoot { this.model = endless }) }
+
+val r = module.get<AiService>().agent(maxSteps = 3).run("go")
+assertEquals("max_steps", r.stoppedBy)                              // "answer" when the model replied in text
+assertEquals(3, r.steps.size)
+```
 
 ## What this tests, and what it does not
 

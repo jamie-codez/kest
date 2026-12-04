@@ -2,7 +2,6 @@
 title: "Serverless"
 description: "Run the HTTP application behind AWS Lambda."
 ---
-{/* gen-pages */}
 
 `ServerlessHttp` answers API Gateway and Lambda function URL events with your whole HTTP pipeline (middleware, guards, pipes, validation, filters), with no socket:
 
@@ -18,6 +17,62 @@ class Handler : RequestStreamHandler {
 ```
 
 Supported events: API Gateway REST API (v1), HTTP API (v2) and function URLs. Query strings, headers, cookies, base64 bodies and `Set-Cookie` are mapped both ways. Binary and compressed responses come back base64-encoded.
+
+## Deploy it with SAM
+
+The handler is an ordinary class, so the Lambda template only names it:
+
+```yaml
+# template.yaml (AWS SAM)
+Resources:
+  Api:
+    Type: AWS::Serverless::HttpApi
+  Orders:
+    Type: AWS::Serverless::Function
+    Properties:
+      Handler: com.example.Handler::handleRequest
+      Runtime: java21
+      MemorySize: 1024
+      Events:
+        Http:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref Api
+            Path: /{proxy+}
+            Method: ANY
+```
+
+Every request reaches your application, which then routes it with the same controllers you run on a server.
+
+## What an HTTP API event looks like
+
+`handle` takes the event as JSON and returns the response as JSON. This is the shape of a v2 event (trimmed):
+
+```json
+{
+  "version": "2.0",
+  "rawPath": "/users/3",
+  "rawQueryString": "",
+  "headers": { "accept": "application/json" },
+  "requestContext": { "http": { "method": "GET", "path": "/users/3" } },
+  "isBase64Encoded": false
+}
+```
+
+## Test it without AWS
+
+Kest's event fixtures run through the same `handle` call, so the test needs no Lambda and no network:
+
+```kotlin
+@Test fun `an HTTP API event reaches the controller`() {
+    Testing.createModule<AppModule>().use { m ->
+        val lambda = ServerlessHttp(m.container)
+        val reply = Json.parseObject(lambda.handle("""{"version":"2.0","rawPath":"/users/3","rawQueryString":"","headers":{},"requestContext":{"http":{"method":"GET","path":"/users/3"}},"isBase64Encoded":false}"""))
+        assertEquals(200, (reply["statusCode"] as Number).toInt())
+        assertTrue("user 3" in reply["body"].toString())
+    }
+}
+```
 
 **Honest limits**
 

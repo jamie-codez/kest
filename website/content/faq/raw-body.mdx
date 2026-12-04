@@ -2,25 +2,50 @@
 title: "Raw body"
 description: "Read the exact bytes of a request."
 ---
-{/* gen-pages */}
 
 **The question:** *My handler receives parsed JSON. How do I get the original bytes (for example to verify a signature)?*
 
-Parsing and re-encoding JSON can change it (spacing, key order, escaping). A **signature** is computed over the *exact bytes* that were sent, so you must check it against the **unparsed** body. Take the request object: `request.body` is the raw `ByteArray`.
+Parsing and re-encoding JSON can change it (spacing, key order, escaping). A **signature** is computed over the *exact bytes* that were sent, so you must check it against the **unparsed** body. Take the request object: `req.body` is the raw `ByteArray`.
 
 ```kotlin
+private val secret = System.getenv("WEBHOOK_SECRET").toByteArray()
+
+private fun sign(body: ByteArray): String =
+    Mac.getInstance("HmacSHA256").run { init(SecretKeySpec(secret, "HmacSHA256")); doFinal(body) }
+        .joinToString("") { "%02x".format(it) }
+
 @Post("/hooks/payments")
 fun hook(@Request req: HttpRequest): String {
-    verifier.verify({ req.header(it) }, req.body)            // the bytes as received, before any parsing
-    val event = Json.parseObject(String(req.body))           // now parse them yourself
-    ...
-    return "ok"
+    val given = req.header("x-signature") ?: throw UnauthorizedException("missing x-signature")
+    if (!MessageDigest.isEqual(sign(req.body).toByteArray(), given.toByteArray())) throw UnauthorizedException("bad signature")
+    val event = Json.parseObject(String(req.body))             // parsed only after the check
+    return "ok ${event["type"]}"
 }
 ```
+
+`MessageDigest.isEqual` compares the two values in constant time, so a wrong signature cannot be guessed one byte at a time.
 
 Use a `@Request req: HttpRequest` parameter **instead of** `@Body`: if you also declare a `@Body`, the framework parses it as well (harmless, but wasteful and it will answer 400 for a non-JSON body).
 
 For incoming webhooks use the ready-made `WebhookGuard`, which does exactly this ([Webhooks](/docs/http/webhooks)).
+
+## Test it
+
+Sign the bytes you send, and the test sends exactly those bytes. A `POST` answers `201 Created` by default:
+
+```kotlin
+@Test fun `a signed webhook is accepted, a forged one is refused`() {
+    Testing.createModule<AppModule>().use { m ->
+        val s = m.startHttp(JdkHttpAdapter(0))
+        val body = """{"type":"charge.succeeded",  "id": 7}"""       // the exact bytes that were signed
+        s.post("/hooks/payments", body, mapOf("x-signature" to sign(body.toByteArray())))
+            .expectStatus(201).expectBodyContains("ok charge.succeeded")
+        assertEquals(401, s.post("/hooks/payments", body, mapOf("x-signature" to "forged")).status)
+    }
+}
+```
+
+The body keeps its odd spacing (`"type":"charge.succeeded",  "id": 7`) on purpose: re-encoding the JSON would drop it, and the signature would no longer match.
 
 ## Limits
 
@@ -29,6 +54,14 @@ The body is limited by `maxBodyBytes` (**10 MB** by default); a larger one is re
 ## Text, form and binary bodies
 
 The same `req.body` works for any content type: plain text, `application/x-www-form-urlencoded`, binary data. Check `req.header("content-type")` and decode as needed.
+
+```kotlin
+@Post("/upload/raw")
+fun raw(@Request req: HttpRequest): String {
+    require(req.header("content-type") == "application/octet-stream") { "send the file as application/octet-stream" }
+    return "stored ${req.body.size} bytes"
+}
+```
 
 
 ## Read more

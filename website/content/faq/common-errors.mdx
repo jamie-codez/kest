@@ -2,45 +2,136 @@
 title: "Common errors"
 description: "The start-up and build errors you will meet, and what they mean."
 ---
-{/* gen-pages */}
 
-## `ProviderNotFoundException: No provider registered for X`
-Something asked for `X` and no module provides it. Add it to the `providers` of a module that is imported, or, if it is built from configuration (a database, a secret), import the module that creates it: `import(OrmModule.forRoot { ... })`.
+Each entry gives the message as Kest prints it, what causes it, and the fix.
+
+## `No provider registered for X`
+
+```kotlin
+// Fails at start-up: nothing creates the Orm that OrderRepository needs
+@Module(providers = [OrderRepository::class]) class AppModule
+```
+
+Something asked for `X` and no module provides it. Add it to the `providers` of a module that is imported, or, if it is built from configuration (a database, a secret), import the module that creates it:
+
+```kotlin
+Kest.run<AppModule> { import(OrmModule.forRoot { ... }) }
+```
 
 ## `[ksp] A (in M) needs B, but it is not visible in M`
+
+```kotlin
+@Module(providers = [Billing::class], exports = [Billing::class]) class BillingModule
+@Module(imports = [BillingModule::class], controllers = [InvoiceController::class]) class AppModule   // now it can see Billing
+```
+
 The build-time check found that `A` depends on `B` and no module in `M`'s imports provides it. Export `B` from the module that owns it (`exports = [B::class]`) and import that module, or list `B` in `M`'s own `providers`.
 
-If `B` is registered at start-up by a dynamic module (a `forRoot` you call in `Kest.run`), the build cannot see it. The framework's own services, `ConfigService`, `JwtService` and `HttpClients`, are marked `@Provided` and need nothing. For your own service, mark its class `@Provided`, or inject it with `by inject<B>()` instead of the constructor.
+If `B` is registered at start-up by a dynamic module (a `forRoot` you call in `Kest.run`), the build cannot see it. The framework's own services, `ConfigService`, `JwtService` and `HttpClients`, are marked `@Provided` and need nothing. For your own service, mark its class `@Provided`, or inject it with `by inject<B>()` instead of the constructor:
+
+```kotlin
+@Injectable class InvoiceService {
+    private val billing by inject<Billing>()          // resolved at run time, so the build does not check it
+}
+```
 
 ## `Annotation argument must be a compile-time constant` (in `@Module(imports = [...])`)
-`imports` takes module classes only, and the processor reads it when the code compiles. A dynamic module such as `JwtModule.forRoot { ... }` is a call, so it cannot go there. Register it in `Kest.run` instead: `Kest.run<AppModule> { import(JwtModule.forRoot { ... }) }`. See [Dynamic modules](/docs/fundamentals/dynamic-modules).
+
+```kotlin
+@Module(imports = [JwtModule.forRoot { secret = "..." }])      // does not compile: a call inside the annotation
+class AppModule
+```
+
+`imports` takes module classes only, and the processor reads it when the code compiles. A dynamic module such as `JwtModule.forRoot { ... }` is a call, so it cannot go there. Register it in `Kest.run` instead:
+
+```kotlin
+Kest.run<AppModule> { import(JwtModule.forRoot { secret = System.getenv("JWT_SECRET") }) }
+```
+
+See [Dynamic modules](/docs/fundamentals/dynamic-modules).
 
 ## `DuplicateProviderException: More than one provider registered`
+
 Two modules provide the same type. Remove one, or give one a different token.
 
 ## `CircularDependencyException: A -> B -> A`
-Break the cycle with `by inject()` on one side ([Circular dependency](/docs/fundamentals/circular-dependency)).
+
+```kotlin
+@Injectable class A(private val b: B)
+@Injectable class B(private val a: A)          // A -> B -> A: fails at start-up
+```
+
+Break the cycle with `by inject()` on one side ([Circular dependency](/docs/fundamentals/circular-dependency)):
+
+```kotlin
+@Injectable class B { private val a by inject<A>() }
+```
 
 ## `@Entity X must be a data class`
+
+```kotlin
+@Entity class Product(@Id val id: Long, val name: String)     // fails: the generated mapper needs the constructor and copy()
+```
+
+```kotlin
+@Entity data class Product(@Id val id: Long, val name: String)
+```
+
 The generated mapper uses the constructor and `copy()`. Make the entity a `data class` (or a Java record/class).
 
 ## `@Entity X needs exactly one @Id property`
+
 Mark one constructor property `@Id`. (An annotation on a base class's property is not inherited: put it on the entity's own constructor property.)
 
 ## `@Locked` / `@Retry` / `@Transactional` does nothing
+
+```kotlin
+@Injectable open class Reports {
+    @Locked open fun rebuild() { ... }          // open class and open method: the generated subclass can intercept it
+}
+
+@Injectable class Scheduler(private val reports: Reports) {
+    fun nightly() = reports.rebuild()           // called from another bean: the lock applies
+    // fun nightly() = this.rebuild()           // a self-call bypasses the subclass, so nothing happens
+}
+```
+
 Method decorators work through a generated subclass: the class **and the method must be `open`**, and the call must come from another bean (a call to `this.method()` bypasses it).
 
 ## `The schema declares scalar X but nothing implements it`
+
+```graphql
+type Order {
+  placedAt: DateTime!        # DateTime is declared in the schema but has no implementation
+}
+```
+
 Register it in the GraphQL options with `scalar(...)`, or use one of the ready-made ones (`DateTime`, `Date`, `Long`, `BigDecimal`, `UUID`, `JSON`).
 
-## `InvalidPagingException: Cannot sort by 'x'`
+## `Cannot sort by 'x'` (`InvalidPagingException`)
+
+```bash
+curl "http://localhost:8080/products?page=1&size=10&sort=colour"    # 400 when there is no 'colour' property
+```
+
 The sort named something that is not a stored property of the entity. The message lists the sortable ones. From HTTP it is a `400`.
 
 ## Database tests skipped, or `Connection is not available`
+
 Connection pools leaked across tests, or the database's connection limit was reached. Close the `Orm` after each test class and raise `max_connections` on the test database.
 
 ## `No provider registered for io.kest.http.Codec`
-Import a JSON module: `imports = [JacksonJsonModule::class]`.
+
+A feature that reads or writes JSON (GraphQL, or a controller that returns an object) starts without a JSON module. The fix is the same as the next entry.
+
+## `No JSON codec registered. Import KotlinxJsonModule or JacksonJsonModule in your root module.`
+
+```kotlin
+@Module(imports = [JacksonJsonModule::class], controllers = [UsersController::class])
+class AppModule
+```
+
+A route returns a body, or reads one, and no JSON module is imported. Import one of the two JSON modules in the root module. Without it, the request answers `500`.
 
 
 ## Read more

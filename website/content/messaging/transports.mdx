@@ -2,7 +2,6 @@
 title: "Transports compared"
 description: "Choose how your services' messages travel."
 ---
-{/* gen-pages */}
 
 A **transport** is the road the messages travel on: a plain TCP connection, or a message **broker** (a server that receives messages and delivers them). Your handlers do not change when you switch: you change the module you import and the connection options.
 
@@ -19,6 +18,43 @@ A **transport** is the road the messages travel on: a plain TCP connection, or a
 `app.connectMicroservice(options)` and `app.startAllMicroservices()` start serving; `ClientsModule.register { client(name, options) }` calls. Each options class takes the broker's address and group or queue names; see each page.
 
 One contract (request and reply, events, errors, guards, roles, interceptors, filters, pipes) runs against **every** transport with real brokers, so they behave the same.
+
+## Switch transports without changing handlers
+
+The service's handlers do not know which transport carries them. Only the options change:
+
+```kotlin
+// the service: one handler, served over TCP
+@Injectable
+class OrderHandlers {
+    @MessagePattern("orders.find") fun find(id: String): Order = Order(id, 42)
+}
+@Module(imports = [JacksonJsonModule::class], providers = [OrderHandlers::class])
+class OrdersModule
+
+createMicroservice<OrdersModule>(TcpOptions(port = 4001, host = "127.0.0.1")).listen()
+
+// the caller: a named client, registered once for the transport it uses
+@Injectable
+class OrderClient(private val clients: Clients) {
+    fun find(id: String): Order? = clients["ORDERS"].send<Order>("orders.find", id)
+}
+@Module(imports = [JacksonJsonModule::class], providers = [OrderClient::class])
+class ApiModule
+
+Kest.create<ApiModule> { import(ClientsModule.register { client("ORDERS", TcpOptions(port = 4001, host = "127.0.0.1")) }) }
+```
+
+To move the same service to Redis, change the two options and nothing else:
+
+```kotlin
+createMicroservice<OrdersModule>(RedisOptions(host = "redis", port = 6379)).listen()
+Kest.create<ApiModule> { import(ClientsModule.register { client("ORDERS", RedisOptions(host = "redis", port = 6379)) }) }
+```
+
+## Test it
+
+`TransportDocsTest` runs the TCP example above in one process: a request gets its typed reply, and an event reaches its `@EventPattern` handler. The option classes in this page (`RedisOptions`, `NatsOptions`, `MqttOptions`, `RmqOptions`, `KafkaOptions`) are compiled by the same test, and the cross-transport contract test runs the same checks against each broker.
 
 ```mermaid
 flowchart LR
