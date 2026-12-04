@@ -21,7 +21,8 @@ class KtormOptions {
     var logSql: Boolean = false
 }
 
-/** The pool and the Ktorm [database] built on it. Closed when the application shuts down. */
+/** The pool and the Ktorm [database] built on it. Closed when the application shuts down. Provided by [KtormModule]. */
+@io.kest.core.Provided
 class KtormService(options: KtormOptions) : OnApplicationShutdown, AutoCloseable {
     private val pool = HikariDataSource(HikariConfig().apply {
         jdbcUrl = options.url
