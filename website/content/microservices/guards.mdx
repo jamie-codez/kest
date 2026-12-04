@@ -4,29 +4,73 @@ description: "Protect message handlers."
 ---
 {/* gen-pages */}
 
-[Guards](/docs/concepts/guards), `@Role` and `@Roles` run on message handlers. The caller's identity cannot come from an HTTP header, so it rides in a **message header**:
+[Guards](/docs/concepts/guards), `@Role` and `@Roles` run on message handlers exactly as they do on HTTP routes. A message has no HTTP headers, so the caller's credentials travel in **message headers**. The guard reads them with `ctx.request.header(...)`, the same call it makes for an HTTP request.
+
+## A guard that checks a token in a message header
 
 ```kotlin
-// the caller
-val client = ClientProxy(NatsClient("nats://nats:4222")) { codec }
-client.headers["authorization"] = "Bearer " + serviceToken            // sent with every message
-
-// the service
 @Injectable
-class ServiceTokenGuard(private val jwt: JwtService) : Guard {
+class TokenGuard : Guard {
+    private val principals = mapOf(
+        "admin-token" to SimplePrincipal("ops", setOf("ADMIN")),
+        "user-token" to SimplePrincipal("alice", setOf("USER")),
+    )
+
     override suspend fun canActivate(ctx: ExecutionContext): Boolean {
-        val token = ctx.request.header("authorization")?.removePrefix("Bearer ") ?: throw UnauthorizedException("token required")
-        ctx.principal = jwt.principal(jwt.verify(token))
+        val token = ctx.request.header("x-token") ?: throw UnauthorizedException("token required")
+        ctx.principal = principals[token] ?: throw UnauthorizedException("invalid token")
         return true
     }
 }
 
-@UseGuards(ServiceTokenGuard::class) @Role("ADMIN") @MessagePattern("admin.reset") fun reset() = "done"
+@Injectable
+@UseGuards(TokenGuard::class)
+class OrdersService {
+    @MessagePattern("orders.list") fun list(): List<String> = listOf("1042", "1043")
+
+    @Role("ADMIN") @MessagePattern("orders.refund")
+    fun refund(orderId: String): String = "refunded $orderId"
+}
 ```
 
-The handler's headers are the message's headers (or gRPC metadata), so a token can ride in a header and be checked by a guard **exactly as for HTTP**. A refused message gets an error reply (`RpcException` with status 401 or 403 on the caller).
+## Calling it
 
-Remember that anything that can publish to the broker can send messages: also **secure the broker** (credentials, network rules, TLS), and give each service only the topics it needs.
+```kotlin
+val client = ClientProxy(TcpClient("orders.internal", 4000), { codec }, Duration.ofSeconds(5))   // codec: the Codec from your container
+
+// default headers go out with every message, like a bearer token on an HTTP client
+client.headers["x-token"] = "user-token"
+
+client.send<List<String>>("orders.list")       // ["1042", "1043"]
+client.send<String>("orders.refund", "1042")   // RpcException, status 403: refunding needs ADMIN
+```
+
+For a single call, pass the headers to `send` instead: `client.send<String>("orders.refund", "1042", headers = mapOf("x-token" to "admin-token"))`.
+
+| The message | What the caller gets |
+|---|---|
+| no `x-token` header | `RpcException` with `status` 401 |
+| an unknown token | `RpcException` with `status` 401 |
+| `user-token` on `orders.refund` | `RpcException` with `status` 403, because of `@Role("ADMIN")` |
+| `admin-token` on `orders.refund` | `"refunded 1042"` |
+
+## One guard for every handler
+
+```kotlin
+val running = app.connectMicroservice(TcpOptions(4000)) {
+    useGuards(TokenGuard::class)          // every @MessagePattern and @EventPattern handler of this service
+}
+```
+
+## Events have no reply
+
+An `@EventPattern` handler has no caller to answer, so a refused event cannot send a 401 or 403 back. Decide in the guard what a refused event means for your system: log it, or park it for review.
+
+## Testing it
+
+`examples/microservices-tests/src/test/kotlin/ms/PipelineTest.kt` runs this flow over TCP: a call with no token, a call with the wrong role, the default header, and an ADMIN call.
+
+Anything that can publish to the broker can send messages, so also **secure the broker** (credentials, network rules, TLS), and give each service only the topics it needs.
 
 
 ## Read more

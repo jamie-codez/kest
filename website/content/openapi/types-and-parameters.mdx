@@ -2,44 +2,75 @@
 title: "Types and Parameters"
 description: "Describe request and response models, with examples."
 ---
-{/* gen-pages */}
 
-The reference reads your handlers' **types** at build time, so a correct model needs **no annotations**. Add them to make the documentation more useful to the people who read it: a description says *what a field means*, an example shows *what a good value looks like*.
+The reference reads your handlers' **types** at build time, so a correct model needs **no annotations**. Add them to make the documentation more useful to the people who read it: a description says *what a field means*, and an example shows *what a good value looks like* for a parameter.
 
 ```kotlin
 data class CreateOrder(
-    @ApiProperty("Product code", example = "\"A1\"") @NotBlank val sku: String,
-    @ApiProperty("How many to buy", example = "2") @Min(1) val quantity: Int,
+    @ApiProperty("Product code") @NotBlank val sku: String,
+    @ApiProperty("How many to buy") @Min(1) val quantity: Int,
     @ApiProperty("Delivery notes") val note: String? = null,
 )
 
-@Post fun place(
-    @ApiBody("The order to place", example = "{\"sku\":\"A1\",\"quantity\":2}") @Body order: CreateOrder,
-    @ApiParam("Coupon code", example = "SPRING") @Query coupon: String?,
-): Order = orders.place(order, coupon)
+@ApiOperation(
+    body = ApiBody("The order to place"),
+    queries = [ApiQuery("coupon", "Coupon code", example = "SPRING")],
+)
+@Post fun place(@Body order: CreateOrder, @Query coupon: String?): Order = orders.place(order, coupon)
 ```
 
-| Annotation | On | Adds |
+The parameters and the body are described in the `@ApiOperation` above the route, not on each argument, so the handler's signature stays as it is.
+
+| Annotation | On | Adds in `/docs/openapi.json` |
 |---|---|---|
-| `@ApiProperty(description, example)` | a DTO property | text and an example in the model. `example` is a **JSON literal**: a string is `"\"A1\""`, a number is `"2"` |
-| `@ApiParam(description, example)` | a path, query or header parameter | text and an example (plain text) |
-| `@ApiBody(description, example)` | the handler | text and a full JSON example shown in the **Try it** panel |
+| `@ApiProperty(description, example)` | a DTO property | the **description** on the property. The `example` is not written to the OpenAPI document yet: put a sample in the description if the export needs one |
+| `ApiBody(description, example)` in `@ApiOperation(body = …)` | the request body | the **description** on the `requestBody`. The `example` is not written to the OpenAPI document yet |
+| `ApiQuery(name, description, example)` in `@ApiOperation(queries = [...])` | a query parameter | the description and the **example** (plain text); `name` is the key in the URL |
+| `ApiParam(name, description, example)` in `@ApiOperation(params = [...])` | a path parameter | the description and the **example** (plain text); `name` is the placeholder in the route |
+| `ApiHeader(name, description, example)` in `@ApiOperation(headers = [...])` | a header parameter | the description and the **example** (plain text); `name` is the header |
+
+## Examples for parameters
+
+A parameter's example is plain text, and it is written to the document as the parameter's example:
+
+```kotlin
+@ApiOperation(
+    params = [ApiParam("id", "The order number", example = "1042")],
+    queries = [ApiQuery("coupon", "Coupon code", example = "SPRING")],
+    headers = [ApiHeader("x-request-id", "Correlates logs", example = "b3f1c2")],
+)
+@Get("/{id}") fun find(@Param id: String, @Query coupon: String?, @Header("x-request-id") requestId: String?): Order = ...
+```
 
 ## What is read from the types
 
-| In your code | In the reference |
+| In your code | In `/docs/openapi.json` |
 |---|---|
 | `val note: String?` | optional (nullable) |
 | `List<Item>`, nested data classes | arrays and nested models |
-| `enum class` | the allowed values |
-| `@NotBlank`, `@Size(min, max)`, `@Min`, `@Pattern`, `@Email` | `minLength`, `maxLength`, `minimum`, `pattern`, `format` |
-| a handler returning `Page<T>` | the page model |
+| `enum class` | the allowed values (`enum`) |
+| `@NotBlank`, `@Size(min, max)`, `@Min`, `@Pattern`, `@Email` | not mapped to schema keywords yet (the export has no `minLength` or `pattern`) |
 
-Errors share one `ErrorResponse` shape. Nothing needs annotating for the reference to be correct.
+Errors share one response shape with the fields `statusCode`, `message` and `error`. Nothing needs annotating for the types to be read correctly.
+
+## Test it
+
+```kotlin
+@Test fun `the descriptions and parameter examples reach the document`() {
+    val m = Testing.createModule<AppModule>()
+    val s = m.startHttp(NettyHttpAdapter(0)) { useDocs { } }
+    val spec = ObjectMapper().readTree(s.get("/docs/openapi.json").text)
+    val schema = spec["components"]["schemas"]["CreateOrder"]
+    assertEquals("Product code", schema["properties"]["sku"]["description"].asText())
+    val coupon = spec["paths"]["/orders"]["post"]["parameters"].first { it["name"].asText() == "coupon" }
+    assertEquals("SPRING", coupon["example"].asText())
+    m.close()
+}
+```
 
 ## Tips
 
-- Examples matter most on **bodies**: the Try-it panel starts from the example, so a good one lets a reader call the endpoint with one click.
+- Give parameters and headers an example: it is the example the document carries. Describe a body's shape in the description text.
 - Describe **units and formats** ("amount in cents", "ISO date"): that is what the types cannot say.
 - Keep descriptions short, one line.
 

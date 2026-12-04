@@ -2,29 +2,56 @@
 title: "Operations"
 description: "Group, name and describe endpoints."
 ---
-{/* gen-pages */}
 
 An **operation** is one endpoint (`POST /orders`). By default Kest groups endpoints by controller and names them from the method; these annotations let you improve both.
 
 | Annotation | On | Adds |
 |---|---|---|
-| `@ApiTag(name, description)` | controller | the **section** of the sidebar (default: the class name without "Controller") |
-| `@ApiOperation(summary, description, deprecated)` | handler | a title and text; a KDoc comment on the handler is used when there is none |
+| `@ApiTag(name, description)` | controller | the **section** of the sidebar, with its description. The description comes from the KDoc of the controller when it is left out |
+| `@ApiTags(name, ...)` | controller or handler | more sections, by name, with no description. On a handler, the endpoint is listed under them too, so `@ApiTags("Reports")` on one handler of an `Orders` controller puts it under both |
+| `@ApiOperation(summary, description, deprecated, body, params, queries, headers)` | handler | a title, text, and its parameters and body (see [Types and parameters](/docs/openapi/types-and-parameters)); a KDoc comment on the handler is used when there is none |
 | `@ApiResponse(status, description, type)` | handler | another documented response (repeatable); `type` is the body (`Unit::class` for none) |
 
 ```kotlin
-@Controller("/orders") @ApiTag("Orders", "Place and track orders")
+@Controller("/orders") @ApiTag("Orders", "Place and track orders.")
 class OrdersController {
 
     /** Looks an order up by id. */                                         // a KDoc comment: its first sentence is the summary
     @Get("/{id}") fun find(@Param id: String): Order = ...
 
-    @ApiOperation("Place an order", "Reserves stock and charges the card.")
+    @ApiOperation(summary = "Place an order", description = "Reserves stock and charges the card.")
     @ApiResponse(409, "Out of stock", ErrorResponse::class)
     @ApiResponse(402, "Payment declined")
     @Post fun place(@Body order: CreateOrder): Order = ...
 
-    @ApiOperation("Cancel (old)", deprecated = true) @Delete("/{id}") fun cancel(@Param id: String) = ...
+    @ApiTags("Reports")                                                     // listed under Orders and under Reports
+    @Get("/totals") fun totals(): Map<String, Int> = ...
+
+    @ApiOperation(summary = "Cancel (old)", deprecated = true) @Delete("/{id}") fun cancel(@Param id: String) = ...
+}
+```
+
+## What the document contains
+
+For the controller and handlers above, `/docs/openapi.json` holds:
+
+- `POST /orders` with `summary: "Place an order"` and the description you wrote, not the KDoc;
+- responses `409` and `402` next to the success response, which comes from the return type;
+- `GET /orders/totals` listed under both `Orders` and `Reports`;
+- `DELETE /orders/{id}` with `deprecated: true`.
+
+## Test it
+
+```kotlin
+@Test fun `operations, tags and responses reach the OpenAPI document`() {
+    val m = Testing.createModule<AppModule>()
+    val s = m.startHttp(NettyHttpAdapter(0)) { useDocs { } }
+    val spec = ObjectMapper().readTree(s.get("/docs/openapi.json").text)
+    assertEquals("Place an order", spec["paths"]["/orders"]["post"]["summary"].asText())
+    assertNotNull(spec["paths"]["/orders"]["post"]["responses"]["409"])
+    assertTrue(spec["paths"]["/orders/totals"]["get"]["tags"].map { it.asText() }.containsAll(listOf("Orders", "Reports")))
+    assertTrue(spec["paths"]["/orders/{id}"]["delete"]["deprecated"].asBoolean())
+    m.close()
 }
 ```
 
@@ -34,7 +61,9 @@ class OrdersController {
 
 ## Responses
 
-The success response is taken from the return type. List the **other outcomes** a client should handle (404, 409, 422) with `@ApiResponse`, so people know what to expect; a `401` is added for secured endpoints.
+The success response is taken from the return type. List the **other outcomes** a client should handle (404, 409, 422) with `@ApiResponse`, so people know what to expect. The response's `type` becomes the documented body, so give an error type a class such as `ErrorResponse`, as above.
+
+Secured endpoints get a security requirement from the [decorators](/docs/openapi/decorators), not from `@Authenticated`.
 
 Open `/docs` for the site with a **Try it** panel on every endpoint, `/docs/openapi.json` for the OpenAPI 3 export.
 

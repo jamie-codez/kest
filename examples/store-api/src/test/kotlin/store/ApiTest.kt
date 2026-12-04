@@ -117,4 +117,19 @@ class ApiTest {
         val chunk = Regex("/docs/assets/(_next/static/chunks/[^\"]+\\.js)").find(page)!!.value
         assertEquals(200, call("GET", chunk).status)
     }
+
+    @Test fun `the OpenAPI document groups operations by @ApiTags and documents their parameters`() {
+        val openapi = call("GET", "/docs/openapi.json").body
+        // the group descriptions come from the KDoc of each controller
+        assertTrue("{\"name\":\"Products\",\"description\":\"The catalogue. Reading is public.\"}" in openapi, "top-level tag Products with its description")
+        assertTrue("{\"name\":\"Users\",\"description\":\"Accounts. Anyone can sign up; everything else is for administrators.\"}" in openapi, "top-level tag Users")
+        // @ApiTag gives the description of its tag, in place of the KDoc
+        assertTrue("{\"name\":\"Auth\",\"description\":\"Sign in and get a bearer token; the token is sent as `Authorization: Bearer ...`.\"}" in openapi, "top-level tag Auth with the @ApiTag description")
+        // every operation names its group
+        assertTrue("\"tags\":[\"Products\"]" in openapi && "\"tags\":[\"Users\"]" in openapi, "operations carry their tags")
+        // parameters declared inside @ApiOperation keep their name, location, description and example
+        assertTrue("\"name\":\"lowStock\",\"in\":\"query\"" in openapi && "Only products with fewer than this many in stock" in openapi, "lowStock query param is documented")
+        assertTrue("\"name\":\"name\",\"in\":\"query\"" in openapi && "Part of the name, case-insensitive" in openapi, "name query param is documented")
+        assertTrue("\"name\":\"id\",\"in\":\"path\"" in openapi && "\"example\":\"1\"" in openapi, "id path param is documented with its example")
+    }
 }

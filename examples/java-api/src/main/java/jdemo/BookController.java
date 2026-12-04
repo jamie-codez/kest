@@ -3,7 +3,7 @@ package jdemo;
 import io.kest.apidocs.ApiOperation;
 import io.kest.apidocs.ApiProperty;
 import io.kest.apidocs.ApiResponse;
-import io.kest.apidocs.ApiTag;
+import io.kest.apidocs.ApiTags;
 import io.kest.core.Controller;
 import io.kest.http.Body;
 import io.kest.http.Delete;
@@ -31,7 +31,8 @@ record CreateBookDto(
         @Positive int pages) {
 }
 
-@ApiTag(name = "Books", description = "A library catalogue, written in Java")
+/** A library catalogue, written in Java. */
+@ApiTags("Books")
 @Controller("/books")
 @UseInterceptors(StampInterceptor.class)
 @UseFilters(DuplicateFilter.class)

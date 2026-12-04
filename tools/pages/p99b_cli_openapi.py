@@ -191,11 +191,11 @@ The docs routes skip your global guards, so they open without a token; turn them
 
 | Annotation | On | Adds |
 |---|---|---|
-| `@ApiTag(name, description)` | controller | the section of the sidebar |
-| `@ApiOperation(summary, description, deprecated)` | handler | a title and text; a KDoc comment on the handler is used when there is none |
+| `@ApiTag(name, description)` | controller | the section of the sidebar, with its description (the controller's KDoc is used when it is left out) |
+| `@ApiTags(name, ...)` | controller or handler | more sections of the sidebar, by name; on a handler, the endpoint is listed under them too |
+| `@ApiOperation(summary, description, deprecated, body, params, queries, headers)` | handler | a title, text, and its parameters and body; a KDoc comment on the handler is used when there is none |
 | `@ApiResponse(status, description, type)` | handler | another documented response (repeatable) |
 | `@ApiProperty(description, example)` | a DTO property | text and an example in the model |
-| `@ApiParam`, `@ApiBody` | parameter | text and examples |
 | `@ApiBearerAuth` | controller or handler | marks it as needing a token |
 | `@ApiHidden` | controller or handler | leaves it out |
 
@@ -251,9 +251,10 @@ Only needed when you change the site itself. `packages/api-docs/ui/build.sh` ins
 
 - **Postman / Insomnia:** import `/docs/openapi.json` to get a ready collection.
 - **Typed clients:** `npx openapi-typescript http://localhost:8080/docs/openapi.json -o api.ts` (TypeScript), or `openapi-generator` for Java, Swift and more.
+- **Groups:** each operation carries its `tags`, and the top-level `tags` list gives every section's description, so generated clients group methods the way the reference does.
 - **Contract checks in CI:** fetch the file in a test and compare it to a saved copy, so an accidental breaking change is visible in review ([Devtools: CI/CD](/docs/devtools/ci-cd) shows the same idea for routes).
 
-<Callout type="note" title="Tested">The docs routes, the spec, the OpenAPI export and the annotations are exercised in `examples/store-api` and the Java example. The theme settings, the shipped fonts and their checks are covered by `DocsThemeTest` in `examples/platform-tests`.</Callout>
+<Callout type="note" title="Tested">The docs routes, the spec and the annotations are exercised in `examples/store-api` (`ApiTest`), which also checks the tags, parameters and descriptions of the OpenAPI export. The Java example builds with the same annotations. The theme settings, the shipped fonts and their checks are covered by `DocsThemeTest` in `examples/platform-tests`.</Callout>
 ''' + more(("Types and parameters", "openapi/types-and-parameters"), ("Operations", "openapi/operations"), ("Security", "openapi/security")))
 
 page("openapi/types-and-parameters", "Types and Parameters", "Describe request and response models, with examples.", '''
@@ -266,17 +267,22 @@ data class CreateOrder(
     @ApiProperty("Delivery notes") val note: String? = null,
 )
 
-@Post fun place(
-    @ApiBody("The order to place", example = "{\\"sku\\":\\"A1\\",\\"quantity\\":2}") @Body order: CreateOrder,
-    @ApiParam("Coupon code", example = "SPRING") @Query coupon: String?,
-): Order = orders.place(order, coupon)
+@ApiOperation(
+    body = ApiBody("The order to place", example = "{\\"sku\\":\\"A1\\",\\"quantity\\":2}"),
+    queries = [ApiQuery("coupon", "Coupon code", example = "SPRING")],
+)
+@Post fun place(@Body order: CreateOrder, @Query coupon: String?): Order = orders.place(order, coupon)
 ```
+
+The parameters and the body are described in the `@ApiOperation` above the route, not on each argument, so the handler's signature stays as it is.
 
 | Annotation | On | Adds |
 |---|---|---|
 | `@ApiProperty(description, example)` | a DTO property | text and an example in the model. `example` is a **JSON literal**: a string is `"\\"A1\\""`, a number is `"2"` |
-| `@ApiParam(description, example)` | a path, query or header parameter | text and an example (plain text) |
-| `@ApiBody(description, example)` | the handler | text and a full JSON example shown in the **Try it** panel |
+| `ApiBody(description, example)` in `@ApiOperation(body = …)` | the request body | text and a full JSON example shown in the **Try it** panel |
+| `ApiQuery(name, description, example)` in `@ApiOperation(queries = [...])` | a query parameter | text and an example (plain text); `name` is the key in the URL |
+| `ApiParam(name, description, example)` in `@ApiOperation(params = [...])` | a path parameter | text and an example (plain text); `name` is the placeholder in the route |
+| `ApiHeader(name, description, example)` in `@ApiOperation(headers = [...])` | a header parameter | text and an example (plain text); `name` is the header |
 
 ## What is read from the types
 
@@ -302,23 +308,27 @@ An **operation** is one endpoint (`POST /orders`). By default Kest groups endpoi
 
 | Annotation | On | Adds |
 |---|---|---|
-| `@ApiTag(name, description)` | controller | the **section** of the sidebar (default: the class name without "Controller") |
-| `@ApiOperation(summary, description, deprecated)` | handler | a title and text; a KDoc comment on the handler is used when there is none |
+| `@ApiTag(name, description)` | controller | the **section** of the sidebar, with its description. The description comes from the KDoc of the controller when it is left out |
+| `@ApiTags(name, ...)` | controller or handler | more sections, by name, with no description. On a handler, the endpoint is listed under them too, so `@ApiTags("Reports")` on one handler of an `Orders` controller puts it under both |
+| `@ApiOperation(summary, description, deprecated, body, params, queries, headers)` | handler | a title, text, and its parameters and body (see [Types and parameters](/docs/openapi/types-and-parameters)); a KDoc comment on the handler is used when there is none |
 | `@ApiResponse(status, description, type)` | handler | another documented response (repeatable); `type` is the body (`Unit::class` for none) |
 
 ```kotlin
-@Controller("/orders") @ApiTag("Orders", "Place and track orders")
+@Controller("/orders") @ApiTag("Orders", "Place and track orders.")
 class OrdersController {
 
     /** Looks an order up by id. */                                         // a KDoc comment: its first sentence is the summary
     @Get("/{id}") fun find(@Param id: String): Order = ...
 
-    @ApiOperation("Place an order", "Reserves stock and charges the card.")
+    @ApiOperation(summary = "Place an order", description = "Reserves stock and charges the card.")
     @ApiResponse(409, "Out of stock", ErrorResponse::class)
     @ApiResponse(402, "Payment declined")
     @Post fun place(@Body order: CreateOrder): Order = ...
 
-    @ApiOperation("Cancel (old)", deprecated = true) @Delete("/{id}") fun cancel(@Param id: String) = ...
+    @ApiTags("Reports")                                                     // listed under Orders and under Reports
+    @Get("/totals") fun totals(): Map<String, Int> = ...
+
+    @ApiOperation(summary = "Cancel (old)", deprecated = true) @Delete("/{id}") fun cancel(@Param id: String) = ...
 }
 ```
 
@@ -334,20 +344,64 @@ Open `/docs` for the site with a **Try it** panel on every endpoint, `/docs/open
 ''' + more(("Introduction", "platform/api-docs"), ("Decorators", "openapi/decorators"), ("Versioning", "http/versioning")))
 
 page("openapi/decorators", "Decorators", "Mark endpoints as secured or hidden.", '''
-Two annotations control **who sees what** in the documentation:
+Two annotations control **who sees what** in the documentation. They change only the docs: enforcement is still your guards' job.
 
 | Annotation | On | Effect |
 |---|---|---|
 | `@ApiBearerAuth` | controller or handler | marks it as needing a bearer token; the **Authorize** button in the reference then sends it |
 | `@ApiHidden` | controller or handler | leaves it out of the reference and the export |
 
+## Mark endpoints as secured
+
 ```kotlin
-@Controller("/admin") @ApiBearerAuth @ApiHidden class InternalController { ... }       // needs a token, and is not documented publicly
+@Controller("/products")
+class ProductsController {
+    @Get
+    fun list(): List<Product> = ...                                     // open in the docs
+
+    @ApiBearerAuth @Post
+    fun create(@Body dto: ProductDto): Product = ...                    // secured in the docs; a guard you wrote enforces it
+
+    @Role("ADMIN") @Delete("/{id}")
+    fun delete(@Param("id") id: Long) = ...                             // secured: @Role marks it too
+}
 ```
 
-- `@Authenticated`, `@Role` and `@Roles` **imply** `@ApiBearerAuth`: an endpoint guarded that way is already shown as secured. Use the annotation for endpoints you protect in some other way (a guard of your own).
-- **Hidden is not secret.** `@ApiHidden` only omits the endpoint from the docs. Protect it with a guard as usual.
-- Hide **internal and operational** endpoints (health, metrics, admin tools) from the public reference.
+`@ApiBearerAuth` on the class applies to every handler in it.
 
-For the **kind** of authentication (bearer, API key, OAuth2) shown in the OpenAPI file see [Security](/docs/openapi/security).
+## Hide internal endpoints
+
+```kotlin
+@Controller("/internal") @ApiHidden
+class InternalController {
+    @Get("/cache/flush") fun flush(): String = "flushed"               // not in the export, not in the reference
+}
+
+@Controller("/orders")
+class OrdersController {
+    @ApiHidden @Get("/debug/{id}")
+    fun debug(@Param("id") id: Long): Map<String, Any?> = ...          // hidden from the docs, still served
+}
+```
+
+`@ApiHidden` on a class hides every handler in it. On a handler, it hides only that handler.
+
+## What makes an endpoint "secured"
+
+`@Role` and `@Roles` mark an operation as secured. `@Authenticated` does **not**: an endpoint protected only by `@Authenticated` shows as open in the docs until you also add `@ApiBearerAuth`.
+
+```kotlin
+@Authenticated @ApiBearerAuth @Get("/me")
+fun me(): Profile = ...
+```
+
+**Hidden is not secret.** `@ApiHidden` only omits the endpoint from the docs. Protect it with a guard as usual.
+
+Hide **internal and operational** endpoints (health, metrics, admin tools) from the public reference.
+
+For the **kind** of authentication (bearer, API key, OAuth2) shown in the OpenAPI file, see [Security](/docs/openapi/security).
+
+## Test it
+
+`DocsDecoratorsTest` in `examples/platform-tests/src/test/kotlin/plat/DocsExamplesTest.kt` checks that `@ApiBearerAuth` and `@Role` mark operations as secured, that `@Authenticated` alone does not, and that `@ApiHidden` on a class or a handler leaves those operations out of the export.
 ''' + more(("Operations", "openapi/operations"), ("Security", "openapi/security"), ("Authentication", "security/authentication")))

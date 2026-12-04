@@ -5,6 +5,25 @@ description: "Every published artifact, what it does, and its NestJS counterpart
 
 All packages share one version through the `bom`. Add the processor once (`ksp("io.kest.framework:processor")`) and it serves them all.
 
+## Add the packages you need
+
+Import the `bom` once, then add the packages you use without versions. The processor goes on `ksp`, and the BOM goes there too:
+
+```kotlin
+dependencies {
+    implementation(platform("io.kest.framework:bom:<version>"))
+    implementation("io.kest.framework:http-server-netty")      // the engine
+    implementation("io.kest.framework:json-jackson")           // JSON
+    implementation("io.kest.framework:validation")             // constraints and ValidationPipe
+    implementation("io.kest.framework:orm-postgres")           // only if you use the database
+
+    ksp(platform("io.kest.framework:bom:<version>"))
+    ksp("io.kest.framework:processor")
+}
+```
+
+Pick an engine (`http-server-netty` or `http-server-jdk`) and a JSON codec (`json-jackson` or `json-kotlinx`). Add the rest when you need them.
+
 ## Core and HTTP
 
 | Artifact | What it is | NestJS |

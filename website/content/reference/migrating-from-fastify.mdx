@@ -21,9 +21,93 @@ Fastify and Kest share a philosophy: speed, structure and validation up front. K
 | `@fastify/multipart` | `@FormFile` |
 | `@fastify/rate-limit` | `throttler` |
 | `@fastify/swagger` | `api-docs` |
-| `pino` | `Logger` (it has a JSON mode, see `Logging.configure`) |
+| `pino` | `Logger("Name").log / warn / error` |
 | `app.inject()` for tests | `Testing.createModule<AppModule>` and `startHttp(...)` |
 | HTTP/2 option | `NettyHttpAdapter(port, http2 = true)` |
+
+## A route with a schema
+
+Fastify puts the schema on the route. Kest puts the constraints on the request class, and the handler checks them through `ValidationPipe`.
+
+```javascript
+// Fastify
+const orderSchema = { body: { type: 'object', required: ['sku', 'quantity'], properties: { sku: { type: 'string', minLength: 1 }, quantity: { type: 'integer', minimum: 1 } } } }
+fastify.post('/orders', { schema: orderSchema }, async (req) => orders.place(req.body))
+```
+
+```kotlin
+// Kest
+data class NewOrder(@NotBlank val sku: String, @Min(1) val quantity: Int)
+
+@Controller("/orders")
+class OrdersController(private val orders: OrderService) {
+    @UsePipes(ValidationPipe::class)
+    @Post fun place(@Body input: NewOrder): String = orders.place(input)     // a bad body answers 400 before the handler runs
+}
+```
+
+## Decorators become providers
+
+```javascript
+// Fastify
+fastify.decorate('orders', new OrderStore())
+fastify.post('/orders/:sku', async (req) => fastify.orders.find(req.params.sku))
+```
+
+```kotlin
+// Kest: the store is a provider, injected where it is used
+@Injectable class OrderStore { ... }
+@Controller("/orders") class OrdersController(private val orders: OrderStore) {
+    @Get("/{sku}") fun find(@Param("sku") sku: String): String = orders.find(sku)
+}
+```
+
+## Hooks become guards and interceptors
+
+A Fastify `preHandler` that checks a key is a guard. A guard returns `true` to let the request through. It must be a provider, so annotate it `@Injectable` and list it in `providers`:
+
+```kotlin
+@Injectable
+class ApiKeyGuard : Guard {
+    override suspend fun canActivate(ctx: ExecutionContext): Boolean = ctx.request.header("x-api-key") == "secret"
+}
+
+@Controller("/orders")
+@UseGuards(ApiKeyGuard::class)
+class OrdersController { ... }
+```
+
+A Fastify `onSend` or `onResponse` hook wraps the handler. That is an interceptor, which calls `next.handle()` to run the handler:
+
+```kotlin
+@Injectable
+class Timing : Interceptor {
+    override suspend fun intercept(ctx: ExecutionContext, next: CallHandler): Any? {
+        val start = System.nanoTime()
+        return try { next.handle() } finally { Logger("Timing").log("${ctx.handler} took ${(System.nanoTime() - start) / 1_000_000} ms") }
+    }
+}
+```
+
+`onError` becomes a thrown `HttpException` subclass: `throw NotFoundException("no order for $sku")` answers `404`. Write an `ExceptionFilter` only when you need a custom response body.
+
+## Test it
+
+The examples above run as one test: the guard refuses a request without the key, a bad body answers `400`, a missing order answers `404`, and a good order answers `201 Created` (the default for `POST`).
+
+```kotlin
+@Test fun `guards, interceptors, validation and not-found errors behave like the hooks they replace`() {
+    Testing.createModule<AppModule>().use { m ->
+        val s = m.startHttp(NettyHttpAdapter(0)) { }
+        val body = """{"sku":"A1","quantity":2}"""
+        assertEquals(403, s.post("/orders", body).status)                             // no key, no entry
+        val key = mapOf("x-api-key" to "secret")
+        s.post("/orders", body, key).expectStatus(201).expectBodyContains("placed A1")
+        assertEquals(400, s.post("/orders", """{"sku":"","quantity":0}""", key).status)  // constraints are checked
+        assertEquals(404, s.get("/orders/missing", key).status)
+    }
+}
+```
 
 ## Differences to expect
 
@@ -36,4 +120,4 @@ Fastify and Kest share a philosophy: speed, structure and validation up front. K
 1. One controller per route prefix; one module per plugin.
 2. Turn decorated values (`fastify.decorate`) into injectable providers.
 3. Replace hooks according to the table: authentication becomes a guard, response shaping an interceptor.
-4. Replace route schemas with request classes carrying constraint annotations.
+4. Replace route schemas with request classes carrying constraint annotations, and attach `@UsePipes(ValidationPipe::class)` to the handlers that take them.

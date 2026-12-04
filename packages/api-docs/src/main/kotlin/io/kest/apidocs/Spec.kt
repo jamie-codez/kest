@@ -58,6 +58,7 @@ class OperationDoc(
     val method: String,
     val path: String,                    // relative to the controller's base path
     val name: String,                    // handler function name
+    val tags: List<String> = emptyList(), // the groups the endpoint is listed under (the controller's, plus @ApiTags on the handler)
     val summary: String = "",
     val description: String = "",
     val deprecated: Boolean = false,
@@ -92,7 +93,7 @@ class ApiSpec(
 
     class Op(val id: String, val doc: OperationDoc, val fullPath: String) {
         fun toMap(): Map<String, Any?> = linkedMapOf(
-            "id" to id, "method" to doc.method, "path" to fullPath, "name" to doc.name, "summary" to doc.summary,
+            "id" to id, "method" to doc.method, "path" to fullPath, "name" to doc.name, "tags" to doc.tags, "summary" to doc.summary,
             "description" to doc.description, "deprecated" to doc.deprecated, "secured" to doc.secured, "roles" to doc.roles,
             "decorators" to doc.decorators, "params" to doc.params.map { it.toMap() }, "body" to doc.body?.toMap(),
             "responses" to doc.responses.map { it.toMap() },
@@ -122,10 +123,11 @@ class ApiSpec(
                 val doc = def.attachments.filterIsInstance<ControllerDoc>().firstOrNull() ?: continue
                 doc.schemas.forEach { schemas.putIfAbsent(it.name, it) }
                 if (doc.tagDescription.isNotBlank()) tagText.putIfAbsent(doc.tag, doc.tagDescription)
-                val list = byTag.getOrPut(doc.tag) { ArrayList() }
                 for (op in doc.operations) {
                     val full = served(def, io.kest.http.joinPaths(http.basePath, op.path))
-                    list += Op("${op.method.lowercase()}-" + full.trim('/').replace(Regex("[^A-Za-z0-9]+"), "-").trim('-').ifEmpty { "root" }, op, full)
+                    val entry = Op("${op.method.lowercase()}-" + full.trim('/').replace(Regex("[^A-Za-z0-9]+"), "-").trim('-').ifEmpty { "root" }, op, full)
+                    // an endpoint with several tags is listed under each of them, as in the Swagger UI
+                    for (tagName in op.tags.ifEmpty { listOf(doc.tag) }) byTag.getOrPut(tagName) { ArrayList() } += entry
                 }
             }
             val tags = byTag.map { (name, ops) -> TagSpec(name, tagText[name] ?: "", ops) }

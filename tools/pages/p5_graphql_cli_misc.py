@@ -191,50 +191,97 @@ page("recipes/crud-generator", "CRUD generator", "Generate a whole resource with
 `kest g resource orders` writes a module, controller, service, model and Create/Update DTOs, wired together: a CRUD API you can run immediately.
 ''' + more(("Usage", "cli/usage")))
 
-# ---- OpenAPI
-page("openapi/types-and-parameters", "Types and Parameters", "Request and response models, with examples.", '''
-The reference reads your handlers' **types** at build time: request bodies, parameters and results, including nested objects, lists, enums and the validation constraints (`@Size(min = 2)` appears as `minLength`, `@Pattern` as `pattern`). Annotations add descriptions and examples:
+page("openapi/grpc-docs", "gRPC docs", "The same kind of reference site for gRPC services.", '''
+Like trpc-ui for tRPC and the OpenAPI site for REST: every service and RPC with its comments, field tables, a request skeleton, and a sandbox that calls the real server. The source is the `.proto` file, so the documentation cannot drift from the contract.
 
-| Annotation | On | Adds |
-|---|---|---|
-| `@ApiProperty(description, example)` | a DTO property | text and an example in the model |
-| `@ApiParam(description, example)` | a path, query or header parameter | text and an example |
-| `@ApiBody(description, example)` | the body parameter | text and an example |
+## A service with comments
 
-```kotlin
-data class CreateOrder(@ApiProperty("Product code", example = "A1") @NotBlank val sku: String, @ApiProperty("How many", example = "2") @Min(1) val quantity: Int)
-```
+```proto
+package demo;
 
-Errors share one `ErrorResponse` shape. Nothing needs annotating for the reference to be correct; annotations only make it friendlier.
-''' + more(("Operations", "openapi/operations"), ("Validation", "http/validation")))
-page("openapi/operations", "Operations", "Group, name and describe endpoints.", '''
-| Annotation | On | Adds |
-|---|---|---|
-| `@ApiTag(name, description)` | controller | the section of the sidebar |
-| `@ApiOperation(summary, description, deprecated)` | handler | a title and text; a KDoc comment on the handler is used when there is none |
-| `@ApiResponse(status, description, type)` | handler | another documented response (repeatable) |
+// Greets people.
+service Greeter {
+  // Greets someone by name.
+  rpc SayHello (HelloRequest) returns (HelloReply);
+  // Counts up, one message per step.
+  rpc Count (CountRequest) returns (stream CountReply);
+}
 
-```kotlin
-@Controller("/orders") @ApiTag("Orders", "Place and track orders")
-class OrdersController {
-    @ApiOperation("Place an order", "Reserves stock and charges the card.") @ApiResponse(409, "Out of stock")
-    @Post fun place(@Body order: CreateOrder): Order = ...
+message HelloRequest {
+  // Who to greet.
+  string name = 1;
 }
 ```
 
-Open `/docs` for the site with a **Try it** panel on every endpoint, `/docs/openapi.json` for the OpenAPI 3 export.
-''' + more(("Introduction", "platform/api-docs"), ("Decorators", "openapi/decorators")))
-page("openapi/decorators", "Decorators", "Mark endpoints as secured or hidden.", '''
-| Annotation | On | Effect |
-|---|---|---|
-| `@ApiBearerAuth` | controller or handler | marks it as needing a bearer token; the **Authorize** button in the reference then sends it |
-| `@ApiHidden` | controller or handler | leaves it out of the reference and the export |
+A `//` comment above a service, RPC, message or field becomes its documentation.
+
+## Serve it next to your app
 
 ```kotlin
-@Controller("/admin") @ApiBearerAuth @ApiHidden class InternalController { ... }
+val proto = ProtoSchema.load("protos/greeter.proto")
+
+val web = app.http(NettyHttpAdapter(8080)) {
+    useGrpcDocs(proto) {
+        title = "Greeter API"
+        targetHost = "localhost"          // the gRPC server the sandbox calls
+        targetPort = 5000
+        authorize = { request ->          // runs on every sandbox call
+            if (request.header("x-admin") != "yes") throw ForbiddenException("the sandbox is for administrators")
+        }
+    }
+}
 ```
-''' + more(("Operations", "openapi/operations"), ("Authentication", "security/authentication")))
-page("openapi/grpc-docs", "gRPC docs", "The same kind of reference site for gRPC services.", ext("messaging/grpc", "gRPC docs: a reference site and sandbox from your .proto files") + more(("gRPC", "messaging/grpc"), ("Introduction", "platform/api-docs")))
+
+Open `http://localhost:8080/grpc-docs` to see the reference.
+
+## What the page serves
+
+`GET /grpc-docs` is the reference page. `GET /grpc-docs/schema.json` is the same model as JSON:
+
+```json
+{
+  "title": "Greeter API",
+  "services": [
+    {
+      "fullName": "demo.Greeter",
+      "rpcs": [
+        { "name": "SayHello", "kind": "unary", "doc": "Greets someone by name.",
+          "request": { "doc": "Who to greet." } }
+      ]
+    }
+  ]
+}
+```
+
+`POST /grpc-docs/call` is the sandbox. The browser cannot speak gRPC, so this application makes the call for it:
+
+```json
+{
+  "service": "demo.Greeter",
+  "method": "SayHello",
+  "request": { "name": "Ada" },
+  "metadata": { "authorization": "Bearer eyJ..." }
+}
+```
+
+The answer is `{"ok": true, "ms": 12, "response": {...}}`, or `{"ok": false, "ms": 3, "error": "..."}` when the call fails.
+
+The sandbox calls unary RPCs, server-streaming RPCs (cut after `maxStreamMessages`, 50 by default) and client-streaming RPCs (you send a list of messages). Bidirectional streams are documented but cannot be called.
+
+## In production
+
+The sandbox lets whoever opens the page call your gRPC server. Either switch it off, which leaves documentation only, or lock it with `authorize` as above:
+
+```kotlin
+useGrpcDocs(proto) {
+    sandbox = false
+}
+```
+
+## Test it
+
+`examples/microservices-tests/src/test/kotlin/ms/GrpcDocsTest.kt` checks the schema model, the comments and a sandbox call against a real gRPC server.
+''' + more(("gRPC", "messaging/grpc"), ("Introduction", "platform/api-docs")))
 
 # ---- Recipes
 page('recipes/serve-static', 'Serve static', 'Serve a directory of files, and use it with routes, templates and injected services.', r'''Static files are the stylesheets, images, scripts and built front end that your pages link to. `serveStatic` serves a directory, and the same application can render pages, serve an API and inject services into both.

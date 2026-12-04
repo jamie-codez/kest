@@ -1,6 +1,6 @@
 ---
 title: "gRPC"
-description: "Services from .proto files, all four call types, metadata, guards, TLS and mutual TLS."
+description: "Services from .proto files, all four call types, metadata, guards, TLS and mutual TLS, health and reflection, names and load balancing, deadlines."
 ---
 
 `microservices-grpc` serves and calls gRPC with your own classes as messages. The `.proto` file is read when the server starts, so there is no code generation step. If you would rather start from your handlers, `ProtoGenerator` writes the `.proto` file for you, as the [GraphQL](/docs/graphql/quick-start) module does for its schema: see [Generate the .proto from your handlers](#generate-the-proto-from-your-handlers).
@@ -162,12 +162,60 @@ GrpcClient(host, 8443, schema, GrpcClientTls(File("ca.crt"), File("client.crt"),
 Convert a traditional key with `openssl pkcs8 -topk8 -nocrypt -in server.pem -out server.key`. A client that does not trust the CA, a plaintext client, and (with mutual TLS) a client with no certificate are all refused.
 
 <Callout type="note" title="What is tested">
-All four call types, metadata, guards and statuses, and `grpcurl` (a Go client) calling the server. TLS and mutual TLS use real certificates from a throwaway CA built with `openssl`. The generated `.proto` is loaded back and called through a real client, and an `Empty` request and a type with no protobuf form are both checked.
+All four call types, metadata, guards and statuses, and `grpcurl` (a Go client) calling the server. TLS and mutual TLS use real certificates from a throwaway CA built with `openssl`. The generated `.proto` is loaded back and called through a real client, and an `Empty` request and a type with no protobuf form are both checked. Health checks and reflection are listed and described by a real gRPC client. Round-robin is checked across two hosts, including a host list that changes while the client runs. A deadline reaches the handlers a call makes, and a caller that gives up cuts those calls short.
 </Callout>
 
-<Callout type="gap" title="Not built">
-Reflection and health services, load balancing and name resolution, and deadlines propagated from server to client. The package reads `.proto` files with a Wire class that is internal to Kotlin, reached through a small Java bridge, so the **Wire version is pinned**; upgrading it is a deliberate step.
+## Health and reflection
+
+Every server answers the standard health protocol, `grpc.health.v1.Health`, which the `grpc-health-probe` tool and Kubernetes gRPC probes use. Each served service starts `SERVING`. The application changes a status through `server.health`:
+
+```kotlin
+val server = app.grpc(9090, schema)
+server.health.setStatus("demo.Greeter", HealthCheckResponse.ServingStatus.NOT_SERVING)   // e.g. while a migration runs
+```
+
+Closing the server sets every status to `NOT_SERVING` before it stops, so probes see the shutdown.
+
+Reflection is **off by default**, because it publishes the whole schema to anyone who can reach the port. Turn it on for development or for a private port:
+
+```kotlin
+val server = app.grpc(9090, schema, reflection = true)
+```
+
+Then a tool that speaks reflection needs no `.proto` file: `grpcurl -plaintext localhost:9090 list` lists the services, and `grpcurl -plaintext -d '{"name":"Ann"}' localhost:9090 demo.Greeter/SayHello` calls one. Both `grpc.reflection.v1` and `v1alpha` are served. A schema that cannot be described fails when the server starts, not on the first reflection request.
+
+<Callout type="note" title="Wire is pinned">
+The `.proto` files are read by a Wire class that is internal to Kotlin, reached through a small Java bridge. Reflection turns the same schema into protobuf descriptors. The **Wire version is pinned** (5.1.0) because the bridge depends on its internals; upgrading it is a deliberate step.
 </Callout>
+
+## Names and load balancing
+
+A service that runs on several hosts can be registered under a name, and a client spreads its calls over those hosts with round-robin:
+
+```kotlin
+GrpcNames.update("greeter", "10.0.0.5:9090", "10.0.0.6:9090")
+val client = GrpcClient.forTarget("kest:///greeter", schema, { app.get(Codec::class) })
+client.unary<HelloReply>("Greeter", "SayHello", HelloRequest("Ann"))     // one call goes to a host, the next to the other
+```
+
+`GrpcNames.update` replaces the hosts at any time. Channels that are already open follow the change, so a host can be replaced without restarting the clients. A host that cannot be reached is skipped. Targets that grpc resolves itself work as well: `GrpcClient.forTarget("dns:///api.internal:9090", schema, codec)` spreads calls over every address the name resolves to. Add `tls = GrpcClientTls(...)` for TLS.
+
+## Deadlines
+
+A call's `timeout` is sent to the server as a gRPC deadline. Inside a handler, `GrpcMetadata.remaining()` says how long the caller will wait:
+
+```kotlin
+@GrpcMethod fun sayHello(req: HelloRequest, meta: GrpcMetadata): HelloReply {
+    val left = meta.remaining()          // null when the caller set no deadline
+    ...
+}
+```
+
+A call a handler makes to another service inherits the deadline of the call that made it. A chain of services shares one time budget: the nested call uses the earlier of its own timeout and the caller's, and it is cancelled when the caller gives up.
+
+```kotlin
+@GrpcMethod fun order(req: OrderRequest): OrderReply = inventory.unary<Stock>("Inventory", "Reserve", req)   // waits no longer than the caller does
+```
 
 ## gRPC docs: a reference site and sandbox from your .proto files
 

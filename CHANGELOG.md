@@ -1,3 +1,13 @@
+## [0.6.0](https://github.com/jamie-codez/kest/compare/v0.5.0...v0.6.0) (2026-12-03)
+
+### Features
+
+* custom names for GraphQL fields, arguments and inputs, and schemas from chosen resolvers ([4f51e30](https://github.com/jamie-codez/kest/commit/4f51e30b90be208aeb1506291d59ecbe6e0f953d))
+* forwardRef imports for dynamic modules, NestJS style ([b5aedf7](https://github.com/jamie-codez/kest/commit/b5aedf70ecfb71d7d0fd080bec5834e332a6a273))
+* select a nested part of a request body by path ([e0562a0](https://github.com/jamie-codez/kest/commit/e0562a0b5992c013b819227e8b7f039dc6ff83ac))
+* stack guards, interceptors, filters and pipes ([5825d5f](https://github.com/jamie-codez/kest/commit/5825d5fd37b3305bb97a99a56c064192dcf503e3))
+* Vert.x HTTP engine, and injecting the engine as a provider ([5c35166](https://github.com/jamie-codez/kest/commit/5c35166b421bccce0b7473bfee20834128a566d2))
+
 ## [0.5.0](https://github.com/jamie-codez/kest/compare/v0.4.0...v0.5.0) (2026-12-02)
 
 ### Features

@@ -2,7 +2,6 @@
 title: "Choosing an APM"
 description: "Where to send your data."
 ---
-{/* gen-pages */}
 
 An **APM** (application performance monitoring) tool stores and shows your traces, metrics, logs and errors. Kest emits **open formats**, so you can choose any backend, and change your mind later without touching application code.
 
@@ -19,6 +18,32 @@ An **APM** (application performance monitoring) tool stores and shows your trace
 | metrics | Prometheus text at `/metrics`, **or** OTLP push | [Metrics](/docs/platform/metrics) |
 | logs | Loki push, **or** OTLP | [LGTM stack](/docs/observability/lgtm-stack) |
 | errors | Sentry protocol | [Error monitoring](/docs/observability/error-monitoring) |
+
+## Point traces at a backend
+
+Changing backends is a configuration change. Here traces go to an OTLP endpoint, which is a Collector, Tempo, or a vendor's OTLP address:
+
+```kotlin
+Kest.run<AppModule> {
+    import(OpenTelemetryModule.forRoot {
+        serviceName = "orders"
+        otlpEndpoint = System.getenv("OTLP_ENDPOINT") ?: "http://localhost:4317"   // the Collector, or a vendor's OTLP address
+    })
+}
+```
+
+The same service name and endpoint work for every backend in the table, because the protocol is the same. Only the endpoint and any API-key header change.
+
+Metrics stay on `/metrics` for Prometheus to scrape:
+
+```yaml
+# prometheus.yml
+scrape_configs:
+  - job_name: orders
+    static_configs:
+      - targets: ["orders:8080"]
+    metrics_path: /metrics
+```
 
 ## How to decide
 

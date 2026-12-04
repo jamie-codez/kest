@@ -306,64 +306,232 @@ broker("microservices/kafka", "Kafka", "Use Kafka for a durable, replayable stre
 
 
 page("microservices/guards", "Guards", "Protect message handlers.", '''
-[Guards](/docs/concepts/guards), `@Role` and `@Roles` run on message handlers. The caller's identity cannot come from an HTTP header, so it rides in a **message header**:
+[Guards](/docs/concepts/guards), `@Role` and `@Roles` run on message handlers exactly as they do on HTTP routes. A message has no HTTP headers, so the caller's credentials travel in **message headers**. The guard reads them with `ctx.request.header(...)`, the same call it makes for an HTTP request.
+
+## A guard that checks a token in a message header
 
 ```kotlin
-// the caller
-val client = ClientProxy(NatsClient("nats://nats:4222")) { codec }
-client.headers["authorization"] = "Bearer " + serviceToken            // sent with every message
-
-// the service
 @Injectable
-class ServiceTokenGuard(private val jwt: JwtService) : Guard {
+class TokenGuard : Guard {
+    private val principals = mapOf(
+        "admin-token" to SimplePrincipal("ops", setOf("ADMIN")),
+        "user-token" to SimplePrincipal("alice", setOf("USER")),
+    )
+
     override suspend fun canActivate(ctx: ExecutionContext): Boolean {
-        val token = ctx.request.header("authorization")?.removePrefix("Bearer ") ?: throw UnauthorizedException("token required")
-        ctx.principal = jwt.principal(jwt.verify(token))
+        val token = ctx.request.header("x-token") ?: throw UnauthorizedException("token required")
+        ctx.principal = principals[token] ?: throw UnauthorizedException("invalid token")
         return true
     }
 }
 
-@UseGuards(ServiceTokenGuard::class) @Role("ADMIN") @MessagePattern("admin.reset") fun reset() = "done"
+@Injectable
+@UseGuards(TokenGuard::class)
+class OrdersService {
+    @MessagePattern("orders.list") fun list(): List<String> = listOf("1042", "1043")
+
+    @Role("ADMIN") @MessagePattern("orders.refund")
+    fun refund(orderId: String): String = "refunded $orderId"
+}
 ```
 
-The handler's headers are the message's headers (or gRPC metadata), so a token can ride in a header and be checked by a guard **exactly as for HTTP**. A refused message gets an error reply (`RpcException` with status 401 or 403 on the caller).
+## Calling it
 
-Remember that anything that can publish to the broker can send messages: also **secure the broker** (credentials, network rules, TLS), and give each service only the topics it needs.
+```kotlin
+val client = ClientProxy(TcpClient("orders.internal", 4000), { codec }, Duration.ofSeconds(5))   // codec: the Codec from your container
+
+// default headers go out with every message, like a bearer token on an HTTP client
+client.headers["x-token"] = "user-token"
+
+client.send<List<String>>("orders.list")       // ["1042", "1043"]
+client.send<String>("orders.refund", "1042")   // RpcException, status 403: refunding needs ADMIN
+```
+
+For a single call, pass the headers to `send` instead: `client.send<String>("orders.refund", "1042", headers = mapOf("x-token" to "admin-token"))`.
+
+| The message | What the caller gets |
+|---|---|
+| no `x-token` header | `RpcException` with `status` 401 |
+| an unknown token | `RpcException` with `status` 401 |
+| `user-token` on `orders.refund` | `RpcException` with `status` 403, because of `@Role("ADMIN")` |
+| `admin-token` on `orders.refund` | `"refunded 1042"` |
+
+## One guard for every handler
+
+```kotlin
+val running = app.connectMicroservice(TcpOptions(4000)) {
+    useGuards(TokenGuard::class)          // every @MessagePattern and @EventPattern handler of this service
+}
+```
+
+## Events have no reply
+
+An `@EventPattern` handler has no caller to answer, so a refused event cannot send a 401 or 403 back. Decide in the guard what a refused event means for your system: log it, or park it for review.
+
+## Testing it
+
+`examples/microservices-tests/src/test/kotlin/ms/PipelineTest.kt` runs this flow over TCP: a call with no token, a call with the wrong role, the default header, and an ADMIN call.
+
+Anything that can publish to the broker can send messages, so also **secure the broker** (credentials, network rules, TLS), and give each service only the topics it needs.
 ''' + more(("Overview", "messaging/microservices"), ("Guards", "concepts/guards")))
 
 page("microservices/pipes", "Pipes", "Validate message payloads.", '''
-A message's payload is decoded into your parameter type, and `ValidationPipe` checks its constraint annotations, so a bad message is rejected **before** the handler runs.
+A message's payload is decoded into your parameter type, then a [pipe](/docs/concepts/pipes) runs on it before the handler. `ValidationPipe` checks the constraint annotations on the type, so a bad message is rejected **before** your code sees it. The same pipe guards HTTP requests: see [Validation](/docs/http/validation).
+
+## Validate a payload
 
 ```kotlin
-data class SumRequest(@field:Size(min = 1, max = 100) val numbers: List<Int>)
+import io.kest.validation.NotBlank
+import io.kest.validation.Size
 
-@MessagePattern("sum") fun sum(@UsePipes(ValidationPipe::class) req: SumRequest): Int = req.numbers.sum()
+class RegisterDto(@NotBlank val name: String = "", @Size(min = 3) val code: String = "")
+
+@Injectable
+class UsersService {
+    @MessagePattern("users.register")
+    fun register(dto: RegisterDto): String = "registered ${dto.name}"
+}
 ```
 
-The caller of `client.send("sum", ...)` receives an `RpcException` with status **400** and the validation message. For **events** (`@EventPattern`) there is nobody to answer: an invalid event is logged and dropped, so validate there too and decide what to do (a dead-letter topic) in the handler.
+Turn the pipe on for every handler of the service:
 
-Do not trust other services' data just because they are yours: a bug or an old version can send anything. See [Pipes](/docs/concepts/pipes) and [Validation](/docs/http/validation).
+```kotlin
+val running = app.connectMicroservice(TcpOptions(4000)) {
+    usePipes(ValidationPipe::class)
+}
+```
+
+Or for one handler. `@UsePipes` goes on the handler (or its class), not on a parameter:
+
+```kotlin
+@UsePipes(ValidationPipe::class)
+@MessagePattern("users.register")
+fun register(dto: RegisterDto): String = "registered ${dto.name}"
+```
+
+## What the caller gets
+
+```kotlin
+try {
+    client.send<String>("users.register", RegisterDto(name = "", code = "x"))
+} catch (e: RpcException) {
+    println(e.status)    // 400: the name is blank and the code is shorter than 3 characters
+}
+```
+
+## A custom pipe
+
+A pipe receives each argument after it is read and converted. Return the value to pass on, or throw an `HttpException` to reject the message:
+
+```kotlin
+@Injectable
+class TrimStrings : Pipe {
+    override fun transform(value: Any?, meta: ArgumentMetadata): Any? =
+        if (meta.type.classifier == String::class) (value as? String)?.trim() else value
+}
+
+@UsePipes(TrimStrings::class)
+@MessagePattern("users.find")
+fun find(name: String): String = "found $name"
+```
+
+Calling `find` with `"  alice "` gives the handler `"alice"`.
+
+## Test it
+
+`DocsPipesInterceptorsTest` in `examples/microservices-tests/src/test/kotlin/ms/` runs the per-handler `ValidationPipe`, the custom pipe, and the interceptors on this page, over TCP.
+
+## Events
+
+An `@EventPattern` handler has no caller to answer, so a rejected event cannot send an error back. Validate events too, and decide in the handler what a bad event means for your system.
+
+## Don't trust the sender
+
+Your other services are yours, but a bug or an old version can send anything. A pipe is the place to check that a message has the shape you expect.
 ''' + more(("Overview", "messaging/microservices"), ("Pipes", "concepts/pipes")))
 
 page("microservices/interceptors", "Interceptors", "Time, log or cache message handlers.", '''
-[Interceptors](/docs/concepts/interceptors) wrap message handlers: logging, timing, caching, tracing. They see the pattern as the handler name and the message headers as request headers.
+[Interceptors](/docs/concepts/interceptors) wrap a message handler. They run before it, call `next.handle()` to run it, and see what it returns or throws. For a message, `ctx.handler` is the handler's name and `ctx.request` carries the message's headers.
+
+## Time every call
 
 ```kotlin
 @Injectable
 class TimingInterceptor : Interceptor {
     private val log = Logger("Messages")
     override suspend fun intercept(ctx: ExecutionContext, next: CallHandler): Any? {
-        val t = System.nanoTime()
-        try { return next.handle() } finally { log.log("${ctx.handler} took ${(System.nanoTime() - t) / 1_000_000} ms") }
+        val started = System.nanoTime()
+        try { return next.handle() }
+        finally { log.log("${ctx.handler} took ${(System.nanoTime() - started) / 1_000_000} ms") }
     }
 }
 
-@UseInterceptors(TimingInterceptor::class) @MessagePattern("sum") fun sum(n: List<Int>) = n.sum()
+@Injectable
+class OrdersService {
+    @UseInterceptors(TimingInterceptor::class)
+    @MessagePattern("orders.total")
+    fun total(orderIds: List<String>): Int = orderIds.size * 10
+}
 ```
 
-To apply one to **every** message of the service, register it once: `app.connectMicroservice(TcpOptions(4000)) { useInterceptors(TimingInterceptor::class) }` ([Pre-request hooks](/docs/microservices/pre-request-hooks)).
+## Change the result
 
-Good uses: a metric per pattern (count and duration, see [Metrics](/docs/platform/metrics)), an audit line, a per-pattern timeout.
+An interceptor can return something other than the handler's value. This one adds a suffix to every reply:
+
+```kotlin
+@Injectable
+class Shout : Interceptor {
+    override suspend fun intercept(ctx: ExecutionContext, next: CallHandler): Any? =
+        (next.handle() as String) + "!"
+}
+
+@UseInterceptors(Shout::class)
+@MessagePattern("greet")
+fun greet(name: String) = "hi $name"
+```
+
+The caller of `client.send<String>("greet", "alice")` gets `"hi alice!"`.
+
+## Answer without running the handler
+
+Returning without calling `next.handle()` skips the handler. A cache uses it:
+
+```kotlin
+@Injectable
+class ResultCache : Interceptor {
+    private val cache = ConcurrentHashMap<String, Any>()
+
+    override suspend fun intercept(ctx: ExecutionContext, next: CallHandler): Any? {
+        cache[ctx.handler]?.let { return it }                     // a hit: the handler does not run
+        return next.handle()?.also { cache[ctx.handler] = it }     // a miss: run it, keep the result
+    }
+}
+```
+
+The context carries no payload, so this caches one answer per handler. To cache per argument, keep the cache in the handler.
+
+## Turn a failure into an error the caller understands
+
+```kotlin
+@Injectable
+class TranslateErrors : Interceptor {
+    override suspend fun intercept(ctx: ExecutionContext, next: CallHandler): Any? =
+        try { next.handle() }
+        catch (e: IllegalArgumentException) { throw RpcException(e.message ?: "bad input", status = 422) }
+}
+```
+
+## Everywhere in the service
+
+```kotlin
+val running = app.connectMicroservice(TcpOptions(4000)) {
+    useInterceptors(TimingInterceptor::class)
+}
+```
+
+Good uses: a metric per pattern (count and duration, see [Metrics](/docs/platform/metrics)), an audit line, a per-pattern timeout. For the errors a caller should see with a specific status, see [Exception filters](/docs/microservices/exception-filters).
+
+`PipelineTest` (`examples/microservices-tests/src/test/kotlin/ms/PipelineTest.kt`) runs an interceptor that appends `!` end to end, and `DocsPipesInterceptorsTest` in the same folder runs the examples on this page: the result cache, the error translation, and `Shout`.
 ''' + more(("Overview", "messaging/microservices"), ("Interceptors", "concepts/interceptors")))
 
 page("microservices/exception-filters", "Exception filters", "Shape the error a caller receives.", '''
@@ -531,6 +699,9 @@ Kest follows the NestJS microservices model. This table lists each NestJS featur
 | `Transport.TCP`, `Transport.REDIS`, `Transport.NATS`, `Transport.MQTT`, `Transport.KAFKA`, `Transport.RMQ` | `TcpOptions`, `RedisOptions`, `NatsOptions`, `MqttOptions`, `KafkaOptions`, `RmqOptions` | done |
 | `Transport.GRPC` (server) | `@GrpcMethod`, streams, `grpc(...)` | done |
 | `Transport.GRPC` (`ClientGrpc`) | `GrpcClient(host, port, schema, codec)`: `unary`, `serverStream`, `clientStream`, `bidi`, by service and method name | done |
+| `url` option of `ClientGrpc` | `GrpcClient.forTarget("kest:///name")` (several hosts, round-robin, hosts can change while clients run) or `dns:///`, with `GrpcNames.update` | done |
+| Deadlines on calls | `timeout` on every call, sent as the gRPC deadline; handlers read `GrpcMetadata.remaining()`, and the calls they make inherit it | done |
+| gRPC health checking and reflection (not part of NestJS's gRPC transport) | `server.health` on every server; `grpc(port, schema, reflection = true)` | done |
 | Custom transport strategy | `MicroserviceTransport` (`listen`, `close`) and `ClientTransport` | done |
 | `@MessagePattern`, `@EventPattern` | `@MessagePattern`, `@EventPattern` | done |
 | Object patterns (`{ cmd: 'sum' }`) | `@MessagePattern("""{"cmd":"sum"}""")` and `send(mapOf(...))` | done |

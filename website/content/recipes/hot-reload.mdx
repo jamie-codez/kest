@@ -2,7 +2,6 @@
 title: "Hot reload"
 description: "Restart the application on every change while you develop, with kest dev or Gradle's continuous build."
 ---
-{/* gen-pages */}
 
 While you develop, you want to see a change without stopping and starting the application by hand. `kest dev` does that. It runs Gradle's continuous build, which watches the sources and restarts the application when they change.
 
@@ -14,20 +13,38 @@ kest dev --dry-run             # prints the command instead of running it
 
 Stop it with Ctrl+C.
 
+## A typical session
+
+Start `kest dev` in one terminal and leave it running. Edit `OrdersController.kt`, save, and the next request to `http://localhost:8080/orders` runs the new code. You do not restart anything by hand: Gradle recompiles, and the application comes back up on the same port.
+
 ## What happens on a change
 
 Gradle notices the change, rebuilds what it needs, and restarts the application. The wiring is generated at compile time, so a restart means a build plus a start. Expect a few seconds, longer for a large project.
 
 **There is no in-process class reloading.** Each restart is a new process, so anything held in memory is lost: an in-memory session, a cache, a counter. Keep development data in the database or in files, so it survives a restart.
 
+```kotlin
+// Lost on every restart: a counter that lives only in memory
+@Injectable class Visits { var count = 0 }
+
+// Kept across restarts: the database (or a file) holds the value
+@Injectable class Visits(private val orm: Orm) { ... }
+```
+
 ## Tests
 
-Gradle's continuous build works for tests too. Run `./gradlew -t test` to re-run the tests on each change. `kest test` runs them once.
+Gradle's continuous build works for tests too. Run `./gradlew -t test` to re-run the tests on each change. `kest test` runs them once:
+
+```bash
+kest test                      # once
+./gradlew -t test              # again on every change
+```
 
 ## Good practice
 
 - Keep the build fast. A warm Gradle daemon makes each restart quicker, so do not switch it off during development.
 - Use `--console=plain` in logs or CI. `kest dev` passes it already, because the rich console redraws the output.
+- Check what will run before you run it: `kest dev --dry-run` prints the Gradle command.
 
 
 ## Read more

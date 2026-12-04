@@ -63,6 +63,15 @@ class JavaApiTest {
     }
 
     @Test
+    void theOpenApiDocumentGroupsBooksWithTheJavaDescription() throws Exception {
+        Res openapi = call("GET", "/docs/openapi.json", null);
+        assertEquals(200, openapi.status(), openapi.body());
+        // the section's description is the Javadoc-style comment of BookController, and its endpoints are listed under it
+        assertTrue(openapi.body().contains("{\"name\":\"Books\",\"description\":\"A library catalogue, written in Java.\"}"), openapi.body());
+        assertTrue(openapi.body().contains("\"tags\":[\"Books\"]"), "operations carry the Books tag");
+    }
+
+    @Test
     void aGuardWrittenInJavaProtectsRoutes() throws Exception {
         assertEquals(401, call("POST", "/books", book("x", "Clean Code")).status());
         assertEquals(403, call("POST", "/books", book("x", "Clean Code"), "x-api-key", "nope").status());

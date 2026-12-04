@@ -6,6 +6,7 @@ import io.grpc.CallOptions
 import io.grpc.Channel
 import io.grpc.ClientInterceptors
 import io.grpc.Context
+import io.grpc.Deadline
 import io.grpc.Contexts
 import io.grpc.ManagedChannel
 import io.grpc.ManagedChannelBuilder
@@ -18,8 +19,13 @@ import io.grpc.ServerCallHandler
 import io.grpc.ServerInterceptor
 import io.grpc.ServerInterceptors
 import io.grpc.ServerServiceDefinition
+import io.grpc.ServiceDescriptor
 import io.grpc.Status
 import io.grpc.StatusRuntimeException
+import io.grpc.health.v1.HealthCheckResponse
+import io.grpc.protobuf.services.HealthStatusManager
+import io.grpc.protobuf.services.ProtoReflectionService
+import io.grpc.protobuf.services.ProtoReflectionServiceV1
 import io.grpc.stub.ClientCalls
 import io.grpc.stub.MetadataUtils
 import io.grpc.stub.ServerCallStreamObserver
@@ -59,20 +65,30 @@ import kotlin.reflect.typeOf
 @Target(AnnotationTarget.FUNCTION) @Retention(AnnotationRetention.RUNTIME)
 annotation class GrpcMethod(val service: String = "", val method: String = "")
 
-/** The gRPC call metadata (headers), lower-cased names. Guards see the same values as request headers. */
-class GrpcMetadata(val headers: Map<String, String>)
-
-class RunningGrpc(private val server: Server) : AutoCloseable {
-    val port: Int get() = server.port
-    override fun close() { server.shutdown(); if (!server.awaitTermination(3, TimeUnit.SECONDS)) server.shutdownNow() }
+/**
+ * The gRPC call metadata (headers), lower-cased names, and the caller's [deadline] when it set one. Guards see the same values as request headers.
+ * Calls the handler makes to other services inherit the deadline: they never outlive the call that made them.
+ */
+class GrpcMetadata(val headers: Map<String, String>, val deadline: Deadline? = null) {
+    /** The time left before the caller gives up, or null when it set no deadline. */
+    fun remaining(): java.time.Duration? = deadline?.let { java.time.Duration.ofNanos(it.timeRemaining(TimeUnit.NANOSECONDS)) }
 }
+
+/** A running gRPC server. [health] answers the standard health checks: every served service starts SERVING. */
+class RunningGrpc internal constructor(private val server: Server, val health: HealthStatusManager) : AutoCloseable {
+    val port: Int get() = server.port
+    override fun close() { health.enterTerminalState(); server.shutdown(); if (!server.awaitTermination(3, TimeUnit.SECONDS)) server.shutdownNow() }
+}
+
+/** What a handler gets from its call: the headers, and the gRPC context, which carries the caller's deadline into the thread that runs the handler. */
+private class Inbound(val headers: Map<String, String>, val context: Context) { val deadline: Deadline? get() = context.deadline }
 
 private class MapMarshaller(private val schema: ProtoSchema, private val type: ProtoType) : MethodDescriptor.Marshaller<Map<String, Any?>> {
     override fun stream(value: Map<String, Any?>): InputStream = schema.encode(type, value).inputStream()
     override fun parse(stream: InputStream): Map<String, Any?> = schema.decode(type, stream.readAllBytes())
 }
 
-private fun descriptor(schema: ProtoSchema, service: String, rpc: Rpc): MethodDescriptor<Map<String, Any?>, Map<String, Any?>> {
+private fun descriptor(schema: ProtoSchema, service: String, rpc: Rpc, schemaDescriptor: Any? = null): MethodDescriptor<Map<String, Any?>, Map<String, Any?>> {
     val type = when {
         rpc.requestStreaming && rpc.responseStreaming -> MethodDescriptor.MethodType.BIDI_STREAMING
         rpc.requestStreaming -> MethodDescriptor.MethodType.CLIENT_STREAMING
@@ -81,7 +97,8 @@ private fun descriptor(schema: ProtoSchema, service: String, rpc: Rpc): MethodDe
     }
     return MethodDescriptor.newBuilder<Map<String, Any?>, Map<String, Any?>>().setType(type)
         .setFullMethodName(MethodDescriptor.generateFullMethodName(service, rpc.name))
-        .setRequestMarshaller(MapMarshaller(schema, rpc.requestType!!)).setResponseMarshaller(MapMarshaller(schema, rpc.responseType!!)).build()
+        .setRequestMarshaller(MapMarshaller(schema, rpc.requestType!!)).setResponseMarshaller(MapMarshaller(schema, rpc.responseType!!))
+        .setSchemaDescriptor(schemaDescriptor).build()
 }
 
 private fun statusFor(e: Throwable): Status = when (e) {
@@ -108,7 +125,7 @@ private val END = Any()
  * Handlers run on virtual threads (blocking is fine) inside the same guard / interceptor / filter / pipe pipeline as HTTP routes, with call metadata as headers.
  * Plain-text (no TLS) in this version.
  */
-fun Container.grpc(port: Int, schema: ProtoSchema, tls: GrpcTls? = null, configure: PipelineConfig.() -> Unit = {}): RunningGrpc {
+fun Container.grpc(port: Int, schema: ProtoSchema, tls: GrpcTls? = null, reflection: Boolean = false, configure: PipelineConfig.() -> Unit = {}): RunningGrpc {
     val codec = get(Codec::class)
     val pipeline = HandlerPipeline(this, PipelineConfig().apply(configure))
     val log = Logger("gRPC")
@@ -121,6 +138,11 @@ fun Container.grpc(port: Int, schema: ProtoSchema, tls: GrpcTls? = null, configu
         val md = METADATA.get() ?: return emptyMap()
         return md.keys().filter { !it.endsWith("-bin") }.associate { it.lowercase() to md.get(Metadata.Key.of(it, Metadata.ASCII_STRING_MARSHALLER)).orEmpty() }
     }
+
+    fun inbound(): Inbound = Inbound(headersOf(), Context.current())
+
+    /** Runs a handler on a virtual thread that carries the call's gRPC context, so its deadline reaches the calls the handler makes. */
+    fun inVirtual(caller: Inbound, block: () -> Unit) { Thread.startVirtualThread { caller.context.run { block() } } }
 
     /** Blocks the handler's thread until the next message of a request stream arrives. */
     class Inbox { val queue = LinkedBlockingQueue<Any>(); val observer = object : StreamObserver<Map<String, Any?>> {
@@ -139,14 +161,14 @@ fun Container.grpc(port: Int, schema: ProtoSchema, tls: GrpcTls? = null, configu
         }
     }
 
-    fun call(b: BoundMethod<GrpcMethod>, path: String, inbox: Inbox?, unaryRequest: Map<String, Any?>?, headers: Map<String, String>): Any? = runSuspend {
-        val request = HttpRequest(HttpMethod.POST, path, headers = headers.mapValues { listOf(it.value) })
+    fun call(b: BoundMethod<GrpcMethod>, path: String, inbox: Inbox?, unaryRequest: Map<String, Any?>?, caller: Inbound): Any? = runSuspend {
+        val request = HttpRequest(HttpMethod.POST, path, headers = caller.headers.mapValues { listOf(it.value) })
         pipeline.run(b, request, codec) { ctx ->
             var used = false
             val args = Array<Any?>(b.method.params.size) { null }
             b.method.params.forEachIndexed { i, p ->
                 args[i] = when {
-                    p.type.classifier == GrpcMetadata::class -> GrpcMetadata(headers)
+                    p.type.classifier == GrpcMetadata::class -> GrpcMetadata(caller.headers, caller.deadline)
                     used -> null
                     else -> { used = true
                         if (inbox == null) fromMap(unaryRequest ?: emptyMap(), p.type).let { ctx.piped(it, ParamKind.BODY, p.name, p.type) ?: it }
@@ -174,17 +196,22 @@ fun Container.grpc(port: Int, schema: ProtoSchema, tls: GrpcTls? = null, configu
     }
 
     val builder: ServerBuilder<*> = if (tls == null) ServerBuilder.forPort(port) else io.grpc.netty.shaded.io.grpc.netty.NettyServerBuilder.forPort(port).sslContext(tls.serverContext())
+    // health checks are always on; reflection is opt-in because it publishes the whole schema to anyone who can reach the port
+    val health = HealthStatusManager()
+    builder.addService(health.healthService)
+    val descriptors = if (reflection) ProtoDescriptors(schema.schema) else null
     var served = 0
     for (service in schema.services()) {
         val serviceName = service.type.toString()
-        val def = ServerServiceDefinition.builder(serviceName)
+        val methods = ArrayList<Pair<MethodDescriptor<Map<String, Any?>, Map<String, Any?>>, ServerCallHandler<Map<String, Any?>, Map<String, Any?>>>>()
+        val described = descriptors?.service(service)
         for (rpc in service.rpcs) {
             val b = bound.firstOrNull { h ->
                 val s = grpcServiceName(h)
                 (s == service.name || s == serviceName) && grpcRpcName(h) == rpc.name
             } ?: run { log.warn("No @GrpcMethod handler for $serviceName/${rpc.name}"); null } ?: continue
             val path = "/$serviceName/${rpc.name}"
-            val md = descriptor(schema, serviceName, rpc)
+            val md = descriptor(schema, serviceName, rpc, described?.let { MethodSchema(it, it.findMethodByName(rpc.name)) })
             fun fail(o: StreamObserver<*>, e: Throwable) {
                 if (e !is HttpException && e !is StatusRuntimeException) log.error("$path failed: ${e.message}", e)
                 o.onError(statusFor(e).asRuntimeException())
@@ -197,25 +224,35 @@ fun Container.grpc(port: Int, schema: ProtoSchema, tls: GrpcTls? = null, configu
             }
             val handler: ServerCallHandler<Map<String, Any?>, Map<String, Any?>> = when (md.type) {
                 MethodDescriptor.MethodType.UNARY -> ServerCalls.asyncUnaryCall { req, o ->
-                    val headers = headersOf(); Thread.startVirtualThread { try { respond(o, call(b, path, null, req, headers), false) } catch (e: Throwable) { fail(o, e) } } }
+                    val caller = inbound(); inVirtual(caller) { try { respond(o, call(b, path, null, req, caller), false) } catch (e: Throwable) { fail(o, e) } } }
                 MethodDescriptor.MethodType.SERVER_STREAMING -> ServerCalls.asyncServerStreamingCall { req, o ->
-                    val headers = headersOf(); Thread.startVirtualThread { try { respond(o, call(b, path, null, req, headers), true) } catch (e: Throwable) { fail(o, e) } } }
+                    val caller = inbound(); inVirtual(caller) { try { respond(o, call(b, path, null, req, caller), true) } catch (e: Throwable) { fail(o, e) } } }
                 MethodDescriptor.MethodType.CLIENT_STREAMING -> ServerCalls.asyncClientStreamingCall { o ->
-                    val headers = headersOf(); val inbox = Inbox()
-                    Thread.startVirtualThread { try { respond(o, call(b, path, inbox, null, headers), false) } catch (e: Throwable) { fail(o, e) } }
+                    val caller = inbound(); val inbox = Inbox()
+                    inVirtual(caller) { try { respond(o, call(b, path, inbox, null, caller), false) } catch (e: Throwable) { fail(o, e) } }
                     inbox.observer }
                 else -> ServerCalls.asyncBidiStreamingCall { o ->
-                    val headers = headersOf(); val inbox = Inbox()
-                    Thread.startVirtualThread { try { respond(o, call(b, path, inbox, null, headers), true) } catch (e: Throwable) { fail(o, e) } }
+                    val caller = inbound(); val inbox = Inbox()
+                    inVirtual(caller) { try { respond(o, call(b, path, inbox, null, caller), true) } catch (e: Throwable) { fail(o, e) } }
                     inbox.observer }
             }
-            def.addMethod(md, handler); served++
+            methods += md to handler; served++
         }
+        // with reflection on, the service carries its descriptors; without, it is the plain name, as before
+        val def = if (described == null) ServerServiceDefinition.builder(serviceName) else {
+            val sd = ServiceDescriptor.newBuilder(serviceName).setSchemaDescriptor(ServiceSchema(described))
+            methods.forEach { sd.addMethod(it.first) }
+            ServerServiceDefinition.builder(sd.build())
+        }
+        for ((md, handler) in methods) def.addMethod(md, handler)
         builder.addService(ServerInterceptors.intercept(def.build(), interceptor))
+        health.setStatus(serviceName, HealthCheckResponse.ServingStatus.SERVING)
     }
+    // v1 for current clients (grpcurl tries it first), v1alpha for the older ones
+    if (reflection) { builder.addService(ProtoReflectionServiceV1.newInstance()); builder.addService(ProtoReflectionService.newInstance()) }
     val server = builder.build().start()
     log.log("gRPC server on port ${server.port} serving $served method(s)")
-    return RunningGrpc(server)
+    return RunningGrpc(server, health)
 }
 
 /**
@@ -233,11 +270,17 @@ class GrpcTls @JvmOverloads constructor(val certChain: java.io.File, val private
 
 /** What a client needs to talk to a TLS server: the CA that signed its certificate ([trustCerts]; null uses the JDK's trusted roots), and for mutual TLS its own certificate and key. */
 class GrpcClientTls @JvmOverloads constructor(val trustCerts: java.io.File? = null, val clientCert: java.io.File? = null, val clientKey: java.io.File? = null, val authority: String? = null) {
-    internal fun channel(host: String, port: Int): ManagedChannel {
+    internal fun channel(host: String, port: Int): ManagedChannel = secure(io.grpc.netty.shaded.io.grpc.netty.NettyChannelBuilder.forAddress(host, port))
+
+    /** A `kest:///name` or `dns:///host:port` target, spread over its hosts with round-robin. */
+    internal fun channelFor(target: String): ManagedChannel =
+        secure(io.grpc.netty.shaded.io.grpc.netty.NettyChannelBuilder.forTarget(target).defaultLoadBalancingPolicy("round_robin"))
+
+    private fun secure(c: io.grpc.netty.shaded.io.grpc.netty.NettyChannelBuilder): ManagedChannel {
         val b = io.grpc.netty.shaded.io.grpc.netty.GrpcSslContexts.forClient()
         if (trustCerts != null) b.trustManager(trustCerts)
         if (clientCert != null && clientKey != null) b.keyManager(clientCert, clientKey)
-        val c = io.grpc.netty.shaded.io.grpc.netty.NettyChannelBuilder.forAddress(host, port).sslContext(b.build())
+        c.sslContext(b.build())
         if (authority != null) c.overrideAuthority(authority)
         return c.build()
     }
@@ -330,4 +373,19 @@ class GrpcClient(private val channel: ManagedChannel, private val schema: ProtoS
     inline fun <reified T> bidi(service: String, method: String): Bidi<T> = bidi(service, method, typeOf<T>())
 
     override fun close() { channel.shutdown(); channel.awaitTermination(2, TimeUnit.SECONDS) }
+
+    companion object {
+        /**
+         * A client for a gRPC target. `kest:///name` is a name registered with [GrpcNames]: the calls are spread over its hosts with
+         * round-robin, and the hosts can change while the client runs. Any other target grpc resolves itself, such as `dns:///api.internal:9090`.
+         * Plain text, or TLS when [tls] is given.
+         */
+        @JvmStatic
+        fun forTarget(target: String, schema: ProtoSchema, codec: () -> Codec, tls: GrpcClientTls? = null): GrpcClient {
+            GrpcNames.install()
+            val channel = tls?.channelFor(target)
+                ?: ManagedChannelBuilder.forTarget(target).defaultLoadBalancingPolicy("round_robin").usePlaintext().build()
+            return GrpcClient(channel, schema, codec)
+        }
+    }
 }

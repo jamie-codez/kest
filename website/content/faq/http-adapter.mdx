@@ -2,7 +2,6 @@
 title: "HTTP adapter"
 description: "Which web server engine to use, and how to switch."
 ---
-{/* gen-pages */}
 
 **The question:** *Kest can run on more than one web server. Which should I use, and what changes when I switch?*
 
@@ -16,14 +15,34 @@ An **engine** is the web server library underneath Kest. There are two, and your
 | `@NonBlocking` fast path | yes | no |
 | extra dependencies | Netty | none (the JDK's built-in server) |
 
-Switching changes one line:
+## Switching is one line
 
 ```kotlin
 app.http(NettyHttpAdapter(8080)) { ... }            // production
-app.http(JdkHttpAdapter(8080)) { ... }              // tests: JdkHttpAdapter(0) picks any free port
+app.http(JdkHttpAdapter(8080)) { ... }              // tests and small tools
 ```
 
-Routes, guards, pipes and filters are identical. Differences: HTTP/2, WebSocket, Socket.IO and the `@NonBlocking` fast path are Netty-only. If you use any of those, use Netty everywhere, including in tests, so tests match production.
+Routes, guards, pipes and filters are identical. The differences are the rows marked **yes** or **no** above: HTTP/2, WebSockets, Socket.IO and the `@NonBlocking` fast path are Netty-only. If you use any of those, use Netty everywhere, including in tests, so tests match production.
+
+## Choose it from configuration
+
+```kotlin
+val adapter = if (System.getenv("KEST_ENGINE") == "jdk") JdkHttpAdapter(8080) else NettyHttpAdapter(8080)
+app.http(adapter) { useCompression() }
+```
+
+## Test on a free port
+
+`JdkHttpAdapter(0)` asks the operating system for any free port, and `RunningServer.port` tells you which one it chose. In a test, `Testing.createModule` and `startHttp` do this for you and stop the server when the module closes:
+
+```kotlin
+@Test fun `users are listed`() {
+    Testing.createModule<AppModule>().use { m ->
+        val server = m.startHttp(JdkHttpAdapter(0))            // any free port
+        server.get("/users").expectStatus(200).expectBodyContains("ann")
+    }
+}
+```
 
 Both engines pass the same test suite, so choose by features, not by fear of differences. See [HTTP adapters](/docs/http/http-adapters) for every setting (body limit, idle timeout, HTTP/2, TLS) and [Platform agnosticism](/docs/fundamentals/platform-agnosticism) for writing your own.
 

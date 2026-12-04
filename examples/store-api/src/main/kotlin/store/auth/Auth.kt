@@ -69,7 +69,8 @@ data class TokenDto(
     @ApiProperty("ADMIN or CUSTOMER", "\"ADMIN\"") val role: String,
 )
 
-@ApiTag("Auth", "Sign in to get a bearer token.")
+/** Sign in to get a bearer token. */
+@ApiTag("Auth", "Sign in and get a bearer token; the token is sent as `Authorization: Bearer ...`.")
 @Controller("/auth")
 class AuthController(private val users: UserRepository, private val tokens: TokenStore) {
 
