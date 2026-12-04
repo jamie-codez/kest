@@ -222,4 +222,46 @@ class QueryToolsTest {
             assertEquals(listOf(2), paged.items.map { it.accounts.size }, "[$conn] queryPage loads the relation into its items")
         }
     }
+
+    @Test fun `query builder grouping - groupBy, aggregates, having and orderBy on the output names`() {
+        need()
+        for (conn in listOf("pg", "my")) {
+            val r = repos(conn); clean(conn)
+            seed(r)
+
+            val byHolder = r.accounts.queryRaw {
+                groupBy(QrAccount::holder); select("n", countAll()); select("total", QrAccount::balance.sum()); orderBy("holder")
+            }
+            assertEquals(
+                listOf(Triple("ann", 2L, 120L), Triple("bob", 1L, 500L), Triple("cy", 1L, 5L)),
+                byHolder.map { Triple(it["holder"] as String, (it["n"] as Number).toLong(), (it["total"] as Number).toLong()) },
+                "[$conn] one row per group, with its count and its total",
+            )
+
+            // having keeps the groups whose total passes the bound (cy's 5 does not)
+            assertEquals(
+                listOf("ann", "bob"),
+                r.accounts.queryRaw {
+                    groupBy(QrAccount::holder); select("total", QrAccount::balance.sum()); having(QrAccount::balance.sum() gt 100L); orderBy("holder")
+                }.map { it["holder"] as String },
+                "[$conn] having on an aggregate",
+            )
+
+            // where runs before the grouping: cy's 5 is gone, so only ann has more than one row
+            val busy = r.accounts.queryRaw {
+                where(QrAccount::balance gt 10L); groupBy(QrAccount::holder); select("n", countAll()); having(countAll() gt 1L)
+            }
+            assertEquals(listOf("ann" to 2L), busy.map { (it["holder"] as String) to (it["n"] as Number).toLong() }, "[$conn] where, then groupBy and having")
+
+            val top = r.accounts.queryRaw {
+                groupBy(QrAccount::holder); select("total", QrAccount::balance.sum()); orderBy("total", desc = true); take(1)
+            }
+            assertEquals("bob", top.single()["holder"], "[$conn] the largest total first, limited")
+        }
+
+        // MongoDB has no grouped query yet: it says so instead of answering wrongly
+        assertFailsWith<OrmException>("[mongo] grouped queries are refused") {
+            repos("mongo").accounts.queryRaw { groupBy(QrAccount::holder); select("n", countAll()) }
+        }
+    }
 }

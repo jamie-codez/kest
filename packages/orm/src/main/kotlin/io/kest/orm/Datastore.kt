@@ -62,6 +62,12 @@ interface Datastore : AutoCloseable {
      */
     fun supportsRelationFilter(meta: EntityMeta<*>, relation: Relation<*>): Boolean = false
 
+    /**
+     * Runs a grouped query (see [AggregateSpec]) and returns its rows as maps from output name to value. Only SQL datastores implement it.
+     */
+    fun aggregate(meta: EntityMeta<*>, spec: AggregateSpec, args: Array<Any?>): List<Map<String, Any?>> =
+        throw OrmException("Datastore '$name' does not support grouped queries (groupBy, aggregates): use a SQL connection")
+
     /** Round-trips to the database; throws if it cannot be reached. Used by health checks. */
     fun ping() {}
 

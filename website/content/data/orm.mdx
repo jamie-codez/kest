@@ -161,6 +161,25 @@ val cy = owners.query { innerJoin(Owner::accounts, (Account::balance gt 50L) and
 - `innerJoin` does not load anything. `leftJoinAndSelect` loads the relation as well, and works with `queryOne`, `queryManyAndCount` and `queryPage`. With one relation on a SQL connection it is a single `LEFT JOIN`; otherwise it is one batch per relation.
 - On MongoDB and across databases the condition is answered by a lookup of the related rows first, one query per relation.
 
+Grouped queries are `queryRaw { }`. It returns the rows as maps from output name to value, like TypeORM's `getRawMany` on a grouped select. The `having` clause filters the groups by an aggregate:
+
+```kotlin
+val totals = accounts.queryRaw {
+    where(Account::balance gt 10L)                       // rows are filtered before they are grouped
+    groupBy(Account::holder)                             // each holder comes back under "holder"
+    select("n", countAll())                              // COUNT(*)
+    select("total", Account::balance.sum())              // SUM(balance)
+    having(countAll() gt 1L)                             // keep the holders with more than one row
+    orderBy("total", desc = true)                        // output names: a grouped property or an alias
+    take(10)
+}
+val holder = totals.first()["holder"] as String
+```
+
+- The aggregates are `countAll()` (`COUNT(*)`), and `count()`, `sum()`, `avg()`, `min()` and `max()` on a property. `having` compares one with `gt`, `ge`, `lt`, `le`, `eq` or `ne`.
+- Values come back as the database's types, so a `SUM` is a `BigDecimal` on PostgreSQL and MySQL. Cast with `(row["total"] as Number).toLong()`.
+- Grouped queries run on SQL connections. MongoDB throws `OrmException` for them; use `query { }` and group in code there.
+
 A query runner holds one connection across several calls, like TypeORM's `QueryRunner`. Use it for raw SQL and for a transaction you control step by step:
 
 ```kotlin
@@ -186,7 +205,7 @@ val rows = runner.query("select holder, balance from accounts where balance >= ?
 - A runner belongs to one thread at a time. MongoDB does not offer one: use `transaction { }` there.
 
 <Callout type="note" title="Not in the query builder yet">
-`groupBy` and `having`, aggregates and `getRawMany`, subqueries, row locks, ordering by a joined property, and update and delete builders are still to come. Use `@Query`, `@NativeQuery` or a query runner for them in the meantime.
+Subqueries, row locks, ordering by a joined property, grouped queries on MongoDB, and update and delete builders are still to come. Use `@Query`, `@NativeQuery` or a query runner for them in the meantime.
 </Callout>
 
 ## Query caching

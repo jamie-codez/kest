@@ -26,6 +26,8 @@ interface CrudRepository<T : Any, ID : Any> {
     fun findPage(query: Query, pageable: io.kest.core.Pageable, vararg args: Any?): io.kest.core.Page<T>
     /** How many rows match [query]. */
     fun countWhere(query: Query, vararg args: Any?): Long
+    /** The rows of a grouped query (see [AggregateSpec]), each as a map from output name to value. */
+    fun aggregateRows(spec: AggregateSpec, vararg args: Any?): List<Map<String, Any?>>
     /** The id of an entity as this repository sees it (null for a new, unsaved entity). */
     fun idOf(entity: T): Any?
     /**
@@ -228,6 +230,11 @@ abstract class BaseRepository<T : Any, ID : Any>(
     private fun scopedFind(q: Query, args: Array<Any?>): List<T> = Soft.scoped(meta, q, args).let { (sq, sa) -> store.find(meta, sq, sa) }
 
     override fun findWhere(query: Query, vararg args: Any?): List<T> = attach(findRows(query, arrayOf(*args)))
+
+    override fun aggregateRows(spec: AggregateSpec, vararg args: Any?): List<Map<String, Any?>> {
+        val (q, a) = prepared(Query(spec.where), arrayOf(*args))
+        return store.aggregate(meta, AggregateSpec(q.where, spec.groupBy, spec.select, spec.having, spec.order, spec.limit, spec.offset), a)
+    }
 
     /** The rows of [query]: from the query cache when the query is marked for it, otherwise from the store. */
     private fun findRows(query: Query, args: Array<Any?>): List<T> =

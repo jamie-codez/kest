@@ -429,6 +429,42 @@ class SqlDatastore(
         }
     }
 
+    override fun aggregate(meta: EntityMeta<*>, spec: AggregateSpec, args: Array<Any?>): List<Map<String, Any?>> = withConnection { c ->
+        val q = dialect::quote
+        val columns = spec.groupBy.map { "${q(meta.column(it).name)} AS ${q(it)}" } + spec.select.map { "${aggregateSql(it.expression, meta)} AS ${q(it.alias)}" }
+        val slots = ArrayList<Slot>()
+        val sb = StringBuilder("SELECT ${columns.joinToString(", ")} FROM ${q(meta.name)}")
+        spec.where?.let { sb.append(" WHERE "); where(it, meta, args, sb, slots) }
+        if (spec.groupBy.isNotEmpty()) sb.append(" GROUP BY ").append(spec.groupBy.joinToString(", ") { q(meta.column(it).name) })
+        spec.having.forEachIndexed { i, h ->
+            sb.append(if (i == 0) " HAVING " else " AND ").append(aggregateSql(h.expression, meta)).append(' ').append(comparisonSql(h.op)).append(" ?")
+            slots += Slot(h.arg, ColumnType.DECIMAL, Mode.PLAIN)       // every HAVING value is a number: BigDecimal binds any of them
+        }
+        if (spec.order.isNotEmpty()) sb.append(" ORDER BY ").append(spec.order.joinToString(", ") { "${q(it.property)} ${if (it.desc) "DESC" else "ASC"}" })
+        spec.limit?.let { sb.append(" LIMIT ").append(it) }
+        spec.offset?.let { sb.append(" OFFSET ").append(it) }
+        val built = Built(sb.toString(), slots)
+        c.prepareStatement(built.sql).use { ps ->
+            bindAll(ps, meta, built, args)
+            ps.executeQuery().use { rs ->
+                val labels = (1..rs.metaData.columnCount).map { rs.metaData.getColumnLabel(it) }
+                val out = ArrayList<Map<String, Any?>>()
+                while (rs.next()) out += labels.withIndex().associate { (i, label) -> label to rs.getObject(i + 1) }
+                out
+            }
+        }
+    }
+
+    private fun aggregateSql(a: Aggregate, meta: EntityMeta<*>): String {
+        val property = a.property ?: if (a.fn == AggregateFn.COUNT) return "COUNT(*)" else throw OrmException("${a.fn} needs a property to aggregate")
+        return "${a.fn.name}(${dialect.quote(meta.column(property).name)})"
+    }
+
+    private fun comparisonSql(op: Op): String = when (op) {
+        Op.GT -> ">"; Op.GE -> ">="; Op.LT -> "<"; Op.LE -> "<="; Op.EQ -> "="; Op.NE -> "<>"
+        else -> throw OrmException("A HAVING condition compares a total with >, >=, <, <=, = or <>, not $op")
+    }
+
     override fun delete(meta: EntityMeta<*>, query: Query, args: Array<Any?>): Long = withConnection { c ->
         val built = build(meta, Query(query.where), args, selectFrom = statements(meta).deleteAll)
         c.prepareStatement(built.sql).use { ps -> bindAll(ps, meta, built, args); ps.executeUpdate().toLong() }
