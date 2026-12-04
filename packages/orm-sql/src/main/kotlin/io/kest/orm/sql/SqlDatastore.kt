@@ -509,6 +509,7 @@ class SqlDatastore(
         is And -> c.parts.any(::hasIn)
         is Or -> c.parts.any(::hasIn)
         is Not -> hasIn(c.inner)
+        is Match -> hasIn(c.inner)
     }
 
     private fun where(c: Condition, m: EntityMeta<*>, args: Array<Any?>?, sb: StringBuilder, slots: MutableList<Slot>, qualify: Boolean = false) {
@@ -516,6 +517,7 @@ class SqlDatastore(
             is And -> join(c.parts, " AND ", m, args, sb, slots, qualify)
             is Or -> join(c.parts, " OR ", m, args, sb, slots, qualify)
             is Not -> { sb.append("NOT ("); where(c.inner, m, args, sb, slots, qualify); sb.append(")") }
+            is Match -> match(c, m, args, sb, slots)
             is Cmp -> {
                 if ('.' in c.property) { relationFilter(c, m, args, sb, slots); return }
                 val col = m.column(c.property)
@@ -531,32 +533,58 @@ class SqlDatastore(
     private fun relationFilter(c: Cmp, m: EntityMeta<*>, args: Array<Any?>?, sb: StringBuilder, slots: MutableList<Slot>) {
         val (relName, rest) = c.property.split('.', limit = 2)
         if ('.' in rest) throw OrmException("Only one relation hop is supported in a query: '${c.property}'")
-        @Suppress("UNCHECKED_CAST") val rel = (m as EntityMeta<Any>).relations[relName] ?: throw OrmException("${m.type.simpleName} has no relation '$relName'")
+        val rel = relationOf(m, relName)
+        val col = rel.target.column(rest)
+        relatedExists(relName, m, rel, sb) { comparison(c, col, "r.${dialect.quote(col.name)}", args, sb, slots) }
+    }
+
+    /** A condition that one related row satisfies as a whole (TypeORM `innerJoin` with a condition): one `EXISTS`, so the same row must match all of it. */
+    private fun match(c: Match, m: EntityMeta<*>, args: Array<Any?>?, sb: StringBuilder, slots: MutableList<Slot>) {
+        val rel = relationOf(m, c.relation)
+        if (hasPath(c.inner)) throw OrmException("A condition on the related rows of '${c.relation}' cannot filter through another relation; use a separate join for that")
+        relatedExists(c.relation, m, rel, sb) { where(c.inner, rel.target, args, sb, slots) }
+    }
+
+    @Suppress("UNCHECKED_CAST")
+    private fun relationOf(m: EntityMeta<*>, relName: String): Relation<Any> {
+        val rel = (m as EntityMeta<Any>).relations[relName] ?: throw OrmException("${m.type.simpleName} has no relation '$relName'")
         if (rel.connection.isNotEmpty() && rel.connection != name) throw OrmException("The relation '$relName' lives on connection '${rel.connection}'; a query can only filter on a relation in the same database")
-        val target = rel.target
-        val col = target.column(rest)
+        return rel
+    }
+
+    private fun hasPath(c: Condition): Boolean = when (c) {
+        is Cmp -> '.' in c.property
+        is And -> c.parts.any(::hasPath)
+        is Or -> c.parts.any(::hasPath)
+        is Not -> hasPath(c.inner)
+        is Match -> true
+    }
+
+    /**
+     * `EXISTS` over the related rows of [rel], which are aliased `r`; [condition] writes what they must satisfy. A to-many link through a junction table
+     * is an `IN` over the junction, so the subquery has only the related table in scope and its unqualified columns mean the related table's.
+     */
+    private fun relatedExists(relName: String, m: EntityMeta<*>, rel: Relation<Any>, sb: StringBuilder, condition: () -> Unit) {
         val q = dialect::quote
-        val outer = q(m.name)
-        val cond = "r.${q(col.name)}"
-        val junction = rel.junction
-        if (junction != null) {
-            val lm = junction.meta(m, target)
-            register(lm)
-            sb.append("EXISTS (SELECT 1 FROM ${q(lm.name)} j JOIN ${q(target.name)} r ON r.${q(target.idColumn.name)} = j.${q(lm.column("child").name)} WHERE j.${q(lm.column("parent").name)} = $outer.${q(m.idColumn.name)} AND ")
-            comparison(c, col, cond, args, sb, slots)
-            sb.append(")")
-            return
-        }
-        when (rel.kind) {
-            RelationKind.ONE_TO_MANY -> sb.append("EXISTS (SELECT 1 FROM ${q(target.name)} r WHERE r.${q(target.column(rel.key).name)} = $outer.${q(m.idColumn.name)} AND ")
-            RelationKind.MANY_TO_ONE -> sb.append("EXISTS (SELECT 1 FROM ${q(target.name)} r WHERE r.${q(target.idColumn.name)} = $outer.${q(m.column(rel.key).name)} AND ")
-            RelationKind.MANY_TO_MANY -> {
+        val target = rel.target
+        val outer = "${q(m.name)}.${q(m.idColumn.name)}"
+        val link = when {
+            rel.junction != null -> {
+                val lm = rel.junction!!.meta(m, target)
+                register(lm)
+                "r.${q(target.idColumn.name)} IN (SELECT j.${q(lm.column("child").name)} FROM ${q(lm.name)} j WHERE j.${q(lm.column("parent").name)} = $outer)"
+            }
+            rel.kind == RelationKind.ONE_TO_MANY -> "r.${q(target.column(rel.key).name)} = $outer"
+            rel.kind == RelationKind.MANY_TO_ONE -> "r.${q(target.idColumn.name)} = ${q(m.name)}.${q(m.column(rel.key).name)}"
+            else -> {
                 val through = rel.through!!
                 if (rel.throughConnection.isNotEmpty() && rel.throughConnection != name) throw OrmException("The join table of '$relName' is on another connection")
-                sb.append("EXISTS (SELECT 1 FROM ${q(through.name)} j JOIN ${q(target.name)} r ON r.${q(target.idColumn.name)} = j.${q(through.column(rel.joinChild!!).name)} WHERE j.${q(through.column(rel.joinParent!!).name)} = $outer.${q(m.idColumn.name)} AND ")
+                register(through)
+                "r.${q(target.idColumn.name)} IN (SELECT j.${q(through.column(rel.joinChild!!).name)} FROM ${q(through.name)} j WHERE j.${q(through.column(rel.joinParent!!).name)} = $outer)"
             }
         }
-        comparison(c, col, cond, args, sb, slots)
+        sb.append("EXISTS (SELECT 1 FROM ${q(target.name)} r WHERE $link AND ")
+        condition()
         sb.append(")")
     }
 

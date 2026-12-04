@@ -1,5 +1,6 @@
 package store
 
+import io.kest.core.PageRequest
 import io.kest.orm.*
 import io.kest.orm.mongo.mongo
 import io.kest.orm.mysql.mysql
@@ -181,6 +182,44 @@ class QueryToolsTest {
                 owners.map { it.name to it.accounts.size },
                 "[$conn] queryWith loads the relation for the matching rows",
             )
+        }
+    }
+
+    @Test fun `query builder joins - innerJoin filters on one related row, leftJoinAndSelect loads the relation, also when paged`() {
+        need()
+        for (conn in listOf("pg", "my", "mongo")) {
+            val r = repos(conn); clean(conn)
+            seed(r)
+
+            // one related row must satisfy both conditions: nobody has an account over 50 that is also held by "cy" (two rows do, neither is both)
+            assertEquals(
+                emptyList<String>(),
+                r.owners.query { innerJoin(QrOwner::accounts, (QrAccount::balance gt 50L) and (QrAccount::holder eq "cy")) }.map { it.name },
+                "[$conn] one related row matches all of the condition",
+            )
+            assertEquals(
+                listOf("ann", "bob"),
+                r.owners.query { innerJoin(QrOwner::accounts, QrAccount::balance gt 50L); orderBy(QrOwner::name.asc()) }.map { it.name },
+                "[$conn] innerJoin keeps the owners with a matching account",
+            )
+            assertEquals(
+                listOf("bob"),
+                r.owners.query { innerJoin(QrOwner::accounts, QrAccount::balance gt 400L) }.map { it.name },
+                "[$conn] only bob has an account over 400",
+            )
+
+            val loaded = r.owners.query { innerJoin(QrOwner::accounts, QrAccount::balance gt 400L); leftJoinAndSelect(QrOwner::accounts) }
+            assertEquals(listOf("bob" to 2), loaded.map { it.name to it.accounts.size }, "[$conn] the matched owner comes with all its accounts")
+
+            val one = r.owners.queryOne { where(QrOwner::name eq "ann"); leftJoinAndSelect(QrOwner::accounts) }
+            assertEquals(2, one!!.accounts.size, "[$conn] queryOne loads the relation")
+
+            val (page, total) = r.owners.queryManyAndCount { orderBy(QrOwner::name.asc()); take(1); leftJoinAndSelect(QrOwner::accounts) }
+            assertEquals(listOf("ann" to 2), page.map { it.name to it.accounts.size }, "[$conn] a paged query loads the relation")
+            assertEquals(2L, total, "[$conn] the total ignores the paging")
+
+            val paged = r.owners.queryPage(PageRequest(1, 1)) { orderBy(QrOwner::name.asc()); leftJoinAndSelect(QrOwner::accounts) }
+            assertEquals(listOf(2), paged.items.map { it.accounts.size }, "[$conn] queryPage loads the relation into its items")
         }
     }
 }

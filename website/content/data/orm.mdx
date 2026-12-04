@@ -144,6 +144,23 @@ val (rows, total) = orders.queryManyAndCount { where(Order::status eq "open"); t
 val owners = owners.queryWith("accounts") { orderBy(Owner::name.asc()) }      // the relation, loaded in one batch per level
 ```
 
+Joins work on the relations of the entity, named by their property. `innerJoin` keeps the rows that have a related row matching a condition, and `leftJoinAndSelect` loads the relation with the rows:
+
+```kotlin
+// owners with at least one account over 400; each owner comes with all of its accounts
+val rich = owners.query {
+    innerJoin(Owner::accounts, Account::balance gt 400L)
+    leftJoinAndSelect(Owner::accounts)
+}
+
+// one related row must satisfy every condition: an account that is both over 50 and held by "cy"
+val cy = owners.query { innerJoin(Owner::accounts, (Account::balance gt 50L) and (Account::holder eq "cy")) }
+```
+
+- The condition of `innerJoin` is one `EXISTS` over the related rows, so one row must satisfy all of it. Two separate `innerJoin` calls on the same relation each need their own matching row.
+- `innerJoin` does not load anything. `leftJoinAndSelect` loads the relation as well, and works with `queryOne`, `queryManyAndCount` and `queryPage`. With one relation on a SQL connection it is a single `LEFT JOIN`; otherwise it is one batch per relation.
+- On MongoDB and across databases the condition is answered by a lookup of the related rows first, one query per relation.
+
 A query runner holds one connection across several calls, like TypeORM's `QueryRunner`. Use it for raw SQL and for a transaction you control step by step:
 
 ```kotlin
@@ -169,7 +186,7 @@ val rows = runner.query("select holder, balance from accounts where balance >= ?
 - A runner belongs to one thread at a time. MongoDB does not offer one: use `transaction { }` there.
 
 <Callout type="note" title="Not in the query builder yet">
-Joins in the builder (`leftJoinAndSelect`), `groupBy` and `having`, aggregates and `getRawMany`, subqueries, row locks, and update and delete builders are still to come. Use `@Query`, `@NativeQuery` or a query runner for them in the meantime.
+`groupBy` and `having`, aggregates and `getRawMany`, subqueries, row locks, ordering by a joined property, and update and delete builders are still to come. Use `@Query`, `@NativeQuery` or a query runner for them in the meantime.
 </Callout>
 
 ## Query caching

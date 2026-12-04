@@ -35,6 +35,15 @@ infix fun Where.or(other: Where): Where = Where { a -> Or(listOf(build(a), other
 operator fun Where.not(): Where = Where { a -> Not(build(a)) }
 private fun <E, V> cmp(p: KProperty1<E, V>, op: Op, value: Any?): Where = Where { args -> args += value; Cmp(p.name, op, args.size - 1) }
 
+/**
+ * A related row satisfies [child] (TypeORM `innerJoin` with a condition). The parent matches when one related row does, and that same row must satisfy
+ * all of [child]: `(Order::total gt 100L) and (Order::status eq "late")` is one row, not one row each. Name the related entity's properties in [child].
+ * ```
+ * customers.query { innerJoin(Customer::orders, (Order::total gt 100L) and (Order::status eq "late")) }
+ * ```
+ */
+fun <E, V> KProperty1<E, V>.matching(child: Where): Where = Where { a -> Match(name, child.build(a)) }
+
 fun KProperty1<*, *>.asc() = SortOrder(name, false)
 fun KProperty1<*, *>.desc() = SortOrder(name, true)
 
@@ -47,6 +56,7 @@ fun KProperty1<*, *>.desc() = SortOrder(name, true)
  */
 class QueryBuilder<T : Any> {
     private var where: Where? = null; private var orders: List<SortOrder> = emptyList(); private var max: Int? = null; private var skipCount: Int? = null
+    private var loads: List<String> = emptyList()
     fun where(w: Where) { where = w }
     /** Adds [w] to the condition with AND (the first call just sets it). */
     fun andWhere(w: Where) { where = where?.and(w) ?: w }
@@ -59,17 +69,35 @@ class QueryBuilder<T : Any> {
     fun take(n: Int) = limit(n)
     fun offset(n: Int) { skipCount = n }
     fun skip(n: Int) = offset(n)
-    internal fun compile(): Pair<Query, Array<Any?>> {
+    /** Keeps only the rows with a related row that satisfies [child]. The related rows are not loaded: add [leftJoinAndSelect] for that. */
+    fun innerJoin(relation: KProperty1<T, *>, child: Where) = andWhere(relation.matching(child))
+    /** Loads [relations] with the rows, in one SQL `LEFT JOIN` when the store can join (one relation), otherwise in one batch per relation. */
+    fun leftJoinAndSelect(vararg relations: KProperty1<T, *>) { loads = loads + relations.map { it.name } }
+    internal fun compile(): Compiled {
         val args = ArrayList<Any?>(); val cond = where?.build?.invoke(args)
-        return Query(cond, orders.map { Order(it.property, it.descending) }, max, skipCount) to args.toTypedArray()
+        return Compiled(Query(cond, orders.map { Order(it.property, it.descending) }, max, skipCount), args.toTypedArray(), loads)
     }
 }
 
-fun <T : Any> CrudRepository<T, *>.query(block: QueryBuilder<T>.() -> Unit): List<T> = QueryBuilder<T>().apply(block).compile().let { (q, a) -> findWhere(q, *a) }
-fun <T : Any> CrudRepository<T, *>.queryOne(block: QueryBuilder<T>.() -> Unit): T? = QueryBuilder<T>().apply { block(); limit(1) }.compile().let { (q, a) -> findWhere(q, *a).firstOrNull() }
-fun <T : Any> CrudRepository<T, *>.queryCount(block: QueryBuilder<T>.() -> Unit = {}): Long = QueryBuilder<T>().apply(block).compile().let { (q, a) -> countWhere(q, *a) }
-fun <T : Any> CrudRepository<T, *>.queryPage(page: Pageable, block: QueryBuilder<T>.() -> Unit = {}): Page<T> = QueryBuilder<T>().apply(block).compile().let { (q, a) -> findPage(q, page, *a) }
-fun <T : Any> CrudRepository<T, *>.querySlice(page: Pageable, block: QueryBuilder<T>.() -> Unit = {}): Slice<T> = QueryBuilder<T>().apply(block).compile().let { (q, a) -> findSlice(q, page, *a) }
+/** A built query: its shape, its arguments, and the relations to load with its rows. */
+internal class Compiled(val query: Query, val args: Array<Any?>, val loads: List<String>)
+
+/** The rows of a compiled query with its relations loaded. */
+private fun <T : Any> CrudRepository<T, *>.rows(c: Compiled): List<T> = when (c.loads.size) {
+    0 -> findWhere(c.query, *c.args)
+    1 -> findWhereJoined(c.loads[0], c.query, *c.args)
+    else -> fetch(findWhere(c.query, *c.args), *c.loads.toTypedArray())
+}
+
+fun <T : Any> CrudRepository<T, *>.query(block: QueryBuilder<T>.() -> Unit): List<T> = QueryBuilder<T>().apply(block).compile().let { rows(it) }
+fun <T : Any> CrudRepository<T, *>.queryOne(block: QueryBuilder<T>.() -> Unit): T? = QueryBuilder<T>().apply { block(); limit(1) }.compile().let { rows(it).firstOrNull() }
+fun <T : Any> CrudRepository<T, *>.queryCount(block: QueryBuilder<T>.() -> Unit = {}): Long = QueryBuilder<T>().apply(block).compile().let { countWhere(it.query, *it.args) }
+fun <T : Any> CrudRepository<T, *>.queryPage(page: Pageable, block: QueryBuilder<T>.() -> Unit = {}): Page<T> = QueryBuilder<T>().apply(block).compile().let { c ->
+    findPage(c.query, page, *c.args).let { p -> if (c.loads.isEmpty()) p else Page(fetch(p.items, *c.loads.toTypedArray()), p.page, p.size, p.total, p.sort) }
+}
+fun <T : Any> CrudRepository<T, *>.querySlice(page: Pageable, block: QueryBuilder<T>.() -> Unit = {}): Slice<T> = QueryBuilder<T>().apply(block).compile().let { c ->
+    findSlice(c.query, page, *c.args).let { s -> if (c.loads.isEmpty()) s else Slice(fetch(s.items, *c.loads.toTypedArray()), s.page, s.size, s.hasNext, s.sort) }
+}
 
 /** Like `queryOne`, but throws [EntityNotFoundException] when no row matches (TypeORM `getOneOrFail`). */
 fun <T : Any> CrudRepository<T, *>.queryOneOrFail(block: QueryBuilder<T>.() -> Unit): T =
@@ -79,8 +107,8 @@ fun <T : Any> CrudRepository<T, *>.queryOneOrFail(block: QueryBuilder<T>.() -> U
  * The rows for the query and the count of all matching rows, ignoring `take` and `skip`: the count is for paging controls (TypeORM `getManyAndCount`).
  */
 fun <T : Any> CrudRepository<T, *>.queryManyAndCount(block: QueryBuilder<T>.() -> Unit = {}): Pair<List<T>, Long> {
-    val (q, a) = QueryBuilder<T>().apply(block).compile()
-    return findWhere(q, *a) to countWhere(Query(q.where), *a)
+    val c = QueryBuilder<T>().apply(block).compile()
+    return rows(c) to countWhere(Query(c.query.where), *c.args)
 }
 
 /** `query`, then loads the named relations of the rows in one batch per level (TypeORM `leftJoinAndSelect`, without the join). */

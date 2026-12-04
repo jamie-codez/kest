@@ -10,6 +10,11 @@ class Cmp(val property: String, val op: Op, val arg: Int = -1) : Condition   // 
 class And(val parts: List<Condition>) : Condition
 class Or(val parts: List<Condition>) : Condition
 class Not(val inner: Condition) : Condition
+/**
+ * The parent matches when one related row (through [relation]) satisfies all of [inner] at once: TypeORM `innerJoin` with a condition. Built by
+ * [matching]; [inner] names the related entity's own properties.
+ */
+class Match(val relation: String, val inner: Condition) : Condition
 
 class Order(val property: String, val desc: Boolean = false)
 
