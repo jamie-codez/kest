@@ -87,7 +87,7 @@ class SentryReporter(private val options: SentryOptions) : ErrorReporter, OnShut
 
     private fun start() {
         if (!running.compareAndSet(false, true)) return
-        Thread.ofVirtual().name("sentry-sender").start {
+        Threads.start("sentry-sender") {
             while (true) {
                 val item = queue.poll(10, TimeUnit.SECONDS)
                 if (item == null) {

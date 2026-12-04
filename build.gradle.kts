@@ -69,7 +69,7 @@ configure(subprojects.filter { it.name in packageNames }) {
     apply(plugin = "maven-publish")
 
     extensions.configure<KotlinJvmProjectExtension> {
-        jvmToolchain(21)
+        jvmToolchain(11)
         // Kotlin interface methods with bodies become real Java default methods, so Java classes can implement Kotlin interfaces.
         compilerOptions { freeCompilerArgs.add("-Xjvm-default=all") }
     }

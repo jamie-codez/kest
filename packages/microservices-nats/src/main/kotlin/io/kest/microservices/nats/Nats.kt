@@ -1,5 +1,7 @@
 package io.kest.microservices.nats
 
+import io.kest.core.Threads
+
 import io.kest.microservices.*
 import io.nats.client.Connection
 import io.nats.client.Nats
@@ -36,7 +38,7 @@ class NatsServer @JvmOverloads constructor(
         val d = c.createDispatcher()
         for (p in patterns) {
             val h = io.nats.client.MessageHandler { msg ->
-                Thread.ofVirtual().start {
+                Threads.start {
                     try {
                         val meta = MessageMeta(name, NatsContext(msg.subject, queue))
                         val resp = handler(String(msg.data, Charsets.UTF_8), meta)

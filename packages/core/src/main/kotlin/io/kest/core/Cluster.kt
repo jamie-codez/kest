@@ -119,7 +119,7 @@ object Cluster {
                 }
                 process = p
                 log.log("Worker $index started (pid ${p.pid()})")
-                Thread.ofVirtual().name("kest-worker-$index").start {
+                Threads.start("kest-worker-$index") {
                     val code = p.waitFor()
                     if (stopping.get()) { done.countDown(); return@start }
                     val lived = (System.nanoTime() - started) / 1_000_000_000

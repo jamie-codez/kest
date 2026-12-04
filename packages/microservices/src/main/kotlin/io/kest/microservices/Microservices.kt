@@ -306,7 +306,7 @@ class ClientProxy(private val transport: ClientTransport, private val codec: () 
 
     /** Sends a request without waiting. The future fails with [RpcException] like [send] does. */
     inline fun <reified T> sendAsync(pattern: String, data: Any? = null, timeout: Duration? = null, headers: Map<String, String> = emptyMap()): CompletableFuture<T?> =
-        CompletableFuture.supplyAsync({ send<T>(pattern, data, timeout, headers) }, java.util.concurrent.Executors.newVirtualThreadPerTaskExecutor())
+        CompletableFuture.supplyAsync({ send<T>(pattern, data, timeout, headers) }, Threads.executor())
 
     @PublishedApi internal fun defaultTimeoutValue(): Duration = defaultTimeout
 

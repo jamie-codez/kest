@@ -4,7 +4,7 @@ plugins {
     id("com.google.devtools.ksp")
     application
 }
-kotlin { jvmToolchain(21) }
+kotlin { jvmToolchain(11) }
 java { toolchain { languageVersion.set(JavaLanguageVersion.of(21)) } }
 dependencies {
     implementation(project(":core"))

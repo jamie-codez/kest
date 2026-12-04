@@ -1,5 +1,7 @@
 package io.kest.microservices.rabbitmq
 
+import io.kest.core.Threads
+
 import com.rabbitmq.client.AMQP
 import com.rabbitmq.client.Channel
 import com.rabbitmq.client.Connection
@@ -51,7 +53,7 @@ class RabbitServer @JvmOverloads constructor(
         ch.queueDeclare(queue, true, false, false, args)
         ch.basicQos(prefetch)
         ch.basicConsume(queue, false, { _, d ->
-            Thread.ofVirtual().start {
+            Threads.start {
                 try {
                     val meta = MessageMeta(name, RmqContext(queue, d.envelope.deliveryTag, d.envelope.isRedeliver, d.properties.messageId)) { ok ->
                         synchronized(ch) {

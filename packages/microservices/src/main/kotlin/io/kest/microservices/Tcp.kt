@@ -1,5 +1,7 @@
 package io.kest.microservices
 
+import io.kest.core.Threads
+
 import java.io.BufferedInputStream
 import java.io.IOException
 import java.io.OutputStream
@@ -59,7 +61,7 @@ class TcpServer @JvmOverloads constructor(
                     log.warn("accept failed: ${e.message}; still listening"); Thread.sleep(50); continue
                 }
                 sockets += s
-                Thread.ofVirtual().name("kest-tcp-conn").start { serve(s, handler) }
+                Threads.start("kest-tcp-conn") { serve(s, handler) }
             }
         }
     }
@@ -69,7 +71,7 @@ class TcpServer @JvmOverloads constructor(
             val input = BufferedInputStream(s.getInputStream()); val out = s.getOutputStream()
             while (true) {
                 val msg = Frames.read(input) ?: break
-                Thread.ofVirtual().start {
+                Threads.start {
                     try {
                         val meta = MessageMeta(name)
                         handler(msg, meta)?.let { Frames.write(out, it) }
@@ -105,7 +107,7 @@ class TcpClient @JvmOverloads constructor(
     }
 
     private fun startReader(s: Socket) {
-        Thread.ofVirtual().name("kest-tcp-client").start {
+        Threads.start("kest-tcp-client") {
             try {
                 val input = BufferedInputStream(s.getInputStream())
                 while (true) { val msg = Frames.read(input) ?: break; Envelope.parse(msg).let { pending.complete(it.id, msg) } }

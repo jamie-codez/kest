@@ -33,7 +33,7 @@ cd shop && gradle wrapper && ./gradlew run
 
 ## Requirements
 
-- **JDK 21** as `JAVA_HOME` (`java -version` should say 21). A different default JDK is the most common reason a first build fails.
+- **JDK 11 or newer** as `JAVA_HOME` (`java -version` should say 11 or higher). New projects are set up for 21. A JDK older than 11 is the most common reason a first build fails.
 - Gradle with the Kotlin plugin and the `com.google.devtools.ksp` plugin (the project that `kest new` writes has both).
 
 ## Dependencies
@@ -163,7 +163,7 @@ sequenceDiagram
 | the build fails: `X needs Y, but it is not visible in ...` | a class asks for something its module cannot see | the message names the fix: add `Y` to a module's `providers`, or import the module that exports it |
 | `No provider registered for ...Y` at start | a package you use is configured at start-up (a database, a secret) and you did not import its module | `Kest.run<AppModule> { import(TheModule.forRoot { ... }) }` |
 | `No JSON codec registered` | no JSON module imported | import `KotlinxJsonModule` or `JacksonJsonModule` |
-| Gradle or KSP errors right away | the wrong JDK | `JAVA_HOME` must be JDK 21 |
+| Gradle or KSP errors right away | the wrong JDK | `JAVA_HOME` must be JDK 11 or newer |
 
 ## Where next
 

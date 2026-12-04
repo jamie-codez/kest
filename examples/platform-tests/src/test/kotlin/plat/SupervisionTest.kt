@@ -15,7 +15,7 @@ class SupervisionTest {
         return cond()
     }
 
-    private fun Supervisor.background(): Thread = Thread.ofVirtual().start { runCatching { run() } }
+    private fun Supervisor.background(): Thread = Threads.start { runCatching { run() } }
 
     @Test fun `a crashing child is restarted and the others keep running`() {
         val crashes = AtomicInteger(); val other = AtomicInteger()

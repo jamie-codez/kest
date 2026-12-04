@@ -159,7 +159,7 @@ class WorkflowEngine(private val options: WorkflowOptions) : OnApplicationBootst
     private val log = Logger("Workflow")
     private val running = AtomicBoolean(false)
     private val active = java.util.concurrent.Semaphore(options.concurrency)
-    private val exec = java.util.concurrent.Executors.newVirtualThreadPerTaskExecutor()
+    private val exec = Threads.executor()
     @Volatile private var thread: Thread? = null
     @Volatile private var scheduler: io.kest.core.Supervisor? = null
     private val store get() = options.store

@@ -22,7 +22,7 @@ import kotlin.test.assertTrue
 
 @Controller("/probe")
 class SseThreadProbe {
-    @Get("/thread") fun thread(): ResponseStream = SseStream { out -> out.send(if (Thread.currentThread().isVirtual) "virtual" else "platform") }
+    @Get("/thread") fun thread(): ResponseStream = SseStream { out -> out.send(if (Threads.isVirtual(Thread.currentThread())) "virtual" else "platform") }
 }
 
 @Module(controllers = [SseThreadProbe::class])
@@ -137,12 +137,12 @@ class SseDocsTest {
         }
     }
 
-    @Test fun `each stream runs on a virtual thread, so idle streams are cheap`() = engines { name, adapter ->
+    @Test fun `each stream runs on its own thread, a virtual one on Java 21 and later, so idle streams are cheap`() = engines { name, adapter ->
         val container = Kest.create<ProbeModule>()
         val server = container.http(adapter)
         try {
             val response = client.send(HttpRequest.newBuilder(URI("http://localhost:${server.port}/probe/thread")).build(), HttpResponse.BodyHandlers.ofString())
-            assertEquals("data: virtual\n\n", response.body(), name)
+            assertEquals(if (Threads.virtualThreadsAvailable) "data: virtual\n\n" else "data: platform\n\n", response.body(), name)
         } finally { server.stop(); container.close() }
     }
 }

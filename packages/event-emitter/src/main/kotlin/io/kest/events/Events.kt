@@ -43,7 +43,7 @@ class EventEmitter(private val container: Container?) : OnApplicationBootstrap {
     fun emit(event: String, payload: Any? = null): Boolean {
         val matching = matching(event, payload)
         for (l in matching) {
-            if (l.async) Thread.startVirtualThread { try { runSuspend { l.call(payload) } } catch (e: Throwable) { log.error("Async listener for '$event' failed: ${e.message}", e); io.kest.core.ErrorHooks.report(e, "event", mapOf("event" to event)) } }
+            if (l.async) Threads.start { try { runSuspend { l.call(payload) } } catch (e: Throwable) { log.error("Async listener for '$event' failed: ${e.message}", e); io.kest.core.ErrorHooks.report(e, "event", mapOf("event" to event)) } }
             else runSuspend { l.call(payload) }
         }
         return matching.isNotEmpty()
@@ -52,7 +52,7 @@ class EventEmitter(private val container: Container?) : OnApplicationBootstrap {
     /** Like [emit] but runs every listener on its own thread and completes with their results. */
     @JvmOverloads
     fun emitAsync(event: String, payload: Any? = null): CompletableFuture<List<Any?>> {
-        val futures = matching(event, payload).map { l -> CompletableFuture.supplyAsync({ runSuspend { l.call(payload) } }, java.util.concurrent.Executors.newVirtualThreadPerTaskExecutor()) }
+        val futures = matching(event, payload).map { l -> CompletableFuture.supplyAsync({ runSuspend { l.call(payload) } }, Threads.executor()) }
         return CompletableFuture.allOf(*futures.toTypedArray()).thenApply { futures.map { it.join() } }
     }
 
