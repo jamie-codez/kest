@@ -101,7 +101,7 @@ notes.hardDelete(id)                    // really deletes, with the cascades of 
 notes.findByIdIncludingDeleted(id); notes.findAllIncludingDeleted()
 ```
 
-Derived methods and `findWhere` with a hand-built `Query` through a **generated or injected repository** are filtered, on PostgreSQL, MySQL and MongoDB. **Raw SQL is not** (`@Query`, `@NativeQuery`, `Repository.query`): the statement is sent as written, so add the condition yourself. Raw `Datastore` calls are not filtered either.
+Derived methods and `findWhere` with a hand-built `Query` through a **generated or injected repository** are filtered, on PostgreSQL, MySQL and MongoDB. **Raw SQL is not** (`@SqlQuery`, `@NativeQuery`, `Repository.query`): the statement is sent as written, so add the condition yourself. Raw `Datastore` calls are not filtered either.
 
 ## Connections
 
@@ -122,31 +122,31 @@ An entity is **bound** to its datasource with `@Entity(connection = "main")`. A 
 
 Derived names are translated **at build time**: `findBy`, `readBy`, `getBy`, `queryBy`, `countBy`, `existsBy`, `deleteBy`, with `And`, `Or`, `OrderBy...Asc/Desc`, `First`/`Top3`, and the operators `GreaterThan(Equal)`, `LessThan(Equal)`, `Between`, `In`, `NotIn`, `Like`, `StartingWith`, `EndingWith`, `Containing`, `IsNull`, `IsNotNull`, `True`, `False`, `Not`. An unknown property is a compile error. Conditions on a related entity use the relation name: `findByPlayersName`, and several hops `findByOrderCustomerName` (see [Relations](/docs/data/relations)).
 
-For SQL that the names cannot say, write it with `@Query`, see [Raw SQL with @Query](#raw-sql-with-query). `findWhere(Query...)` is the escape hatch for dynamic queries built in code.
+For SQL that the names cannot say, write it with `@SqlQuery`, see [Raw SQL with @SqlQuery](#raw-sql-with-sqlquery). `findWhere(Query...)` is the escape hatch for dynamic queries built in code.
 
-### Raw SQL with @Query
+### Raw SQL with @SqlQuery
 
-`@Query` runs the statement straight through JDBC, with no translation, so the database's own syntax and planner apply. Use it for the queries that must be fast, or that derived names cannot express. (JPA's `@Query` takes JPQL by default. Here the value is always SQL: the same as JPA's `nativeQuery = true`.)
+`@SqlQuery` runs the statement straight through JDBC, with no translation, so the database's own syntax and planner apply. Use it for the queries that must be fast, or that derived names cannot express. (JPA's `@Query` takes JPQL by default. Here the value is always SQL: the same as JPA's `nativeQuery = true`.)
 
 ```kotlin
 @Repository("main")
 interface Items : CrudRepository<Item, Long> {
-    @Query("select * from items where category = :category order by name")
+    @SqlQuery("select * from items where category = :category order by name")
     fun byCategory(category: String): List<Item>
 
-    @Query("select * from items where price >= ?1", countQuery = "select count(*) from items where price >= ?1")
+    @SqlQuery("select * from items where price >= ?1", countQuery = "select count(*) from items where price >= ?1")
     fun atLeast(min: Long, pageable: Pageable): Page<Item>
 
-    @Query("select * from items where category in (:categories)")       // a list expands to one placeholder per element
+    @SqlQuery("select * from items where category in (:categories)")       // a list expands to one placeholder per element
     fun inCategories(categories: List<String>): List<Item>
 
-    @Query("select count(*) from items where category = :category")
+    @SqlQuery("select count(*) from items where category = :category")
     fun countIn(category: String): Long
 
-    @Query("select name, price from items order by price")              // each row as a map
+    @SqlQuery("select name, price from items order by price")              // each row as a map
     fun priceList(): List<Map<String, Any?>>
 
-    @Modifying @Query("update items set price = price + :amount where category = :category")
+    @Modifying @SqlQuery("update items set price = price + :amount where category = :category")
     fun raise(category: String, @Param("amount") by: Long): Int         // the rows changed
 }
 ```
@@ -157,9 +157,9 @@ interface Items : CrudRepository<Item, Long> {
 - **Entities:** the columns of the statement are matched to the entity's columns by name, so select them under the property's column names. Use a map for any other shape.
 - **Paging and sorting:** a `Pageable` or `Sort` parameter wraps the statement as a sub-select and adds the `ORDER BY`, `LIMIT` and `OFFSET` outside it. For an entity result a sort names entity properties, and an unknown one is refused. For a map result it names output columns: letters, digits and underscores only.
 - **Counts:** a `Page` is counted with `countQuery` when you give one, and otherwise with `SELECT COUNT(*) FROM (statement)`.
-- **Not filtered:** raw SQL is not scoped by soft delete (see above), and `@QueryCache` is refused on a `@Query` method.
+- **Not filtered:** raw SQL is not scoped by soft delete (see above), and `@QueryCache` is refused on a `@SqlQuery` method.
 - **SQL only:** a MongoDB repository throws `OrmException` when the method runs. Use a derived method or the query builder there.
-- **`@NativeQuery("...")`** is the older form: the statement alone, with the same placeholders and entity results. It still works; new code uses `@Query`.
+- **`@NativeQuery("...")`** is the older form: the statement alone, with the same placeholders and entity results. It still works; new code uses `@SqlQuery`.
 
 ## Query builder and query runner
 
@@ -240,7 +240,7 @@ val rows = orm.queryRunner("main").use { it.query("select holder, balance from d
 - A runner belongs to one thread at a time. MongoDB does not offer one: use `transaction { }` there.
 
 <Callout type="note" title="Not in the query builder yet">
-Subqueries, row locks, ordering by a joined property, grouped queries on MongoDB, and update and delete builders are still to come. Use `@Query`, `@NativeQuery` or a query runner for them in the meantime.
+Subqueries, row locks, ordering by a joined property, grouped queries on MongoDB, and update and delete builders are still to come. Use `@SqlQuery`, `@NativeQuery` or a query runner for them in the meantime.
 </Callout>
 
 ## Query caching
@@ -296,7 +296,7 @@ cache.clear()                          // every result of the connection
 
 What is cached and what is not:
 
-- The derived finds, counts and exists methods, and the paged and cursor finders built on them. Not `@Query` or `@NativeQuery`, not `delete`, and not the joined loads (`findAllJoined`), which read the database every time.
+- The derived finds, counts and exists methods, and the paged and cursor finders built on them. Not `@SqlQuery` or `@NativeQuery`, not `delete`, and not the joined loads (`findAllJoined`), which read the database every time.
 - Reads inside a transaction are never cached: they may see rows that are not committed yet.
 - A write through a repository drops the results of its connection, including the cascaded writes to related entities. That is coarse but always correct: a write to one table drops the results of the others on that connection too. Keep `duration` short for data that changes often.
 - A write through the raw `Datastore`, or through `Repository.execute`, does not drop them. Call `clear()` after such a write.

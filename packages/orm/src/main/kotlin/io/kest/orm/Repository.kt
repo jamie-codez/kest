@@ -273,7 +273,7 @@ abstract class BaseRepository<T : Any, ID : Any>(
     protected fun nativeOne(sql: String, args: Array<Any?>): T? = store.nativeQuery(meta, sql, args).firstOrNull()?.let { attach(it) }
     protected fun nativeUpdate(sql: String, args: Array<Any?>): Long = store.nativeUpdate(sql, args)
 
-    // ---- @Query methods (io.kest.orm.jdbc.Query): the generated code calls these ----
+    // ---- @SqlQuery methods (io.kest.orm.jdbc.SqlQuery): the generated code calls these ----
 
     /** The window of a request: a [io.kest.core.Pageable]'s sort and page, or else a [io.kest.core.Sort]; [extra] rows past the page (for a slice). */
     private fun windowOf(paging: io.kest.core.Pageable?, sort: io.kest.core.Sort?, entity: Boolean, extra: Int = 0): NativeWindow {

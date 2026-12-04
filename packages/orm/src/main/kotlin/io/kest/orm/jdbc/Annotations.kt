@@ -21,18 +21,18 @@ package io.kest.orm.jdbc
  *
  * With [Modifying], the statement is an update or delete and the method returns the count of changed rows (`Int`, `Long` or `Unit`).
  * ```
- * @Query("select * from items where category = :category order by name")
+ * @SqlQuery("select * from items where category = :category order by name")
  * fun byCategory(category: String): List<Item>
  *
- * @Query("select * from items where price >= ?1", countQuery = "select count(*) from items where price >= ?1")
+ * @SqlQuery("select * from items where price >= ?1", countQuery = "select count(*) from items where price >= ?1")
  * fun atLeast(min: Long, pageable: Pageable): Page<Item>
  *
- * @Modifying @Query("update items set price = price + :amount where category = :category")
+ * @Modifying @SqlQuery("update items set price = price + :amount where category = :category")
  * fun raise(category: String, @Param("amount") by: Long): Int
  * ```
  */
 @Target(AnnotationTarget.FUNCTION) @Retention(AnnotationRetention.RUNTIME)
-annotation class Query(val value: String, val countQuery: String = "")
+annotation class SqlQuery(val value: String, val countQuery: String = "")
 
 /** The method of a [Query] is an update or delete: it returns the number of changed rows (`Int`, `Long` or `Unit`). */
 @Target(AnnotationTarget.FUNCTION) @Retention(AnnotationRetention.RUNTIME)

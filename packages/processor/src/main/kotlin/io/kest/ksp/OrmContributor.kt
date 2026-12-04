@@ -26,7 +26,7 @@ private const val ORM_ONE_TO_MANY = "io.kest.orm.OneToMany"
 private const val ORM_MANY_TO_ONE = "io.kest.orm.ManyToOne"
 private const val ORM_MANY_TO_MANY = "io.kest.orm.ManyToMany"
 private const val ORM_NATIVE = "io.kest.orm.NativeQuery"
-private const val ORM_QUERY = "io.kest.orm.jdbc.Query"
+private const val ORM_SQL_QUERY = "io.kest.orm.jdbc.SqlQuery"
 private const val ORM_MODIFYING = "io.kest.orm.jdbc.Modifying"
 internal const val ORM_PARAM = "io.kest.orm.jdbc.Param"
 private const val ORM_QUERY_CACHE = "io.kest.orm.QueryCache"
@@ -563,10 +563,10 @@ private fun method(fn: KSFunctionDeclaration, entity: KSClassDeclaration, props:
     val cacheSpec = fn.annotation(ORM_QUERY_CACHE)?.let { a ->
         "io.kest.orm.QueryCacheSpec(${(a.arg("seconds") as? Long) ?: -1L}L, ${kstr((a.arg("id") as? String) ?: "")})"
     }
-    // @Query (io.kest.orm.jdbc) and @NativeQuery both run raw SQL; @NativeQuery is the older form with only the statement
-    val spec = fn.annotation(ORM_QUERY) ?: fn.annotation(ORM_NATIVE)
+    // @SqlQuery (io.kest.orm.jdbc) and @NativeQuery both run raw SQL; @NativeQuery is the older form with only the statement
+    val spec = fn.annotation(ORM_SQL_QUERY) ?: fn.annotation(ORM_NATIVE)
     if (spec != null) {
-        if (cacheSpec != null) throw IllegalArgumentException("@QueryCache is not supported on a raw SQL (@Query) method: use a derived query")
+        if (cacheSpec != null) throw IllegalArgumentException("@QueryCache is not supported on a raw SQL (@SqlQuery) method: use a derived query")
         val modifying = fn.annotation(ORM_MODIFYING) != null
         return rawMethod(fn, head, ret, retQ, toRet, entity, qparams.map { it.first }, pageParam?.first, sortParam?.first, spec, modifying, javaFn)
     }

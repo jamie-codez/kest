@@ -71,19 +71,19 @@ interface Datastore : AutoCloseable {
     /** Round-trips to the database; throws if it cannot be reached. Used by health checks. */
     fun ping() {}
 
-    /** Hand-written SQL (`@Query`, `@NativeQuery`): the rows as [meta], ordered and paged by [window]. Document stores throw. */
+    /** Hand-written SQL (`@SqlQuery`, `@NativeQuery`): the rows as [meta], ordered and paged by [window]. Document stores throw. */
     fun <T : Any> nativeQuery(meta: EntityMeta<T>, sql: String, args: Array<Any?>, window: NativeWindow = NativeWindow.NONE): List<T> =
-        throw OrmException("Datastore '$name' does not support raw SQL (@Query, @NativeQuery)")
+        throw OrmException("Datastore '$name' does not support raw SQL (@SqlQuery, @NativeQuery)")
 
     /** Hand-written SQL returning each row as a map from column label to value. */
     fun nativeRows(sql: String, args: Array<Any?>, window: NativeWindow = NativeWindow.NONE): List<Map<String, Any?>> =
-        throw OrmException("Datastore '$name' does not support raw SQL (@Query, @NativeQuery)")
+        throw OrmException("Datastore '$name' does not support raw SQL (@SqlQuery, @NativeQuery)")
 
     /** Hand-written SQL returning the first column of the first row, or null when there is none. */
     fun nativeValue(sql: String, args: Array<Any?>): Any? =
-        throw OrmException("Datastore '$name' does not support raw SQL (@Query, @NativeQuery)")
+        throw OrmException("Datastore '$name' does not support raw SQL (@SqlQuery, @NativeQuery)")
 
     /** Hand-written update or delete (`@Modifying`): the number of changed rows. */
     fun nativeUpdate(sql: String, args: Array<Any?>): Long =
-        throw OrmException("Datastore '$name' does not support raw SQL (@Query, @NativeQuery)")
+        throw OrmException("Datastore '$name' does not support raw SQL (@SqlQuery, @NativeQuery)")
 }

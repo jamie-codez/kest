@@ -8,7 +8,7 @@ import io.kest.core.Sort
 import io.kest.orm.*
 import io.kest.orm.jdbc.Modifying
 import io.kest.orm.jdbc.Param
-import io.kest.orm.jdbc.Query
+import io.kest.orm.jdbc.SqlQuery
 import io.kest.orm.mysql.mysql
 import io.kest.orm.postgres.postgres
 import io.kest.orm.sql.SqlDatastore
@@ -21,43 +21,43 @@ import kotlin.test.*
 
 /** Raw SQL methods, shared by both databases. The same statements run on PostgreSQL and MySQL. */
 interface RqItems : CrudRepository<RqItem, String> {
-    @Query("select * from rq_items where category = :category order by name")
+    @SqlQuery("select * from rq_items where category = :category order by name")
     fun byCategory(category: String): List<RqItem>
 
-    @Query("select * from rq_items where price >= ?1 order by price desc")
+    @SqlQuery("select * from rq_items where price >= ?1 order by price desc")
     fun atLeast(min: Long): List<RqItem>
 
-    @Query("select * from rq_items where category in (:categories) order by name")
+    @SqlQuery("select * from rq_items where category in (:categories) order by name")
     fun inCategories(categories: List<String>): List<RqItem>
 
-    @Query("select * from rq_items where category = :category", countQuery = "select count(*) from rq_items where category = :category")
+    @SqlQuery("select * from rq_items where category = :category", countQuery = "select count(*) from rq_items where category = :category")
     fun pagedByCategory(category: String, pageable: Pageable): io.kest.core.Page<RqItem>
 
-    @Query("select * from rq_items where category = :category")
+    @SqlQuery("select * from rq_items where category = :category")
     fun pagedWithoutCountQuery(category: String, pageable: Pageable): io.kest.core.Page<RqItem>
 
-    @Query("select * from rq_items where category = :category")
+    @SqlQuery("select * from rq_items where category = :category")
     fun sortedByCategory(category: String, sort: Sort): List<RqItem>
 
-    @Query("select * from rq_items where category = :category")
+    @SqlQuery("select * from rq_items where category = :category")
     fun sliceOfCategory(category: String, pageable: Pageable): Slice<RqItem>
 
-    @Query("select count(*) from rq_items")
+    @SqlQuery("select count(*) from rq_items")
     fun countAll(): Long
 
-    @Query("select max(price) from rq_items")
+    @SqlQuery("select max(price) from rq_items")
     fun maxPrice(): Long?
 
-    @Query("select name from rq_items where price = (select max(price) from rq_items)")
+    @SqlQuery("select name from rq_items where price = (select max(price) from rq_items)")
     fun topName(): String
 
-    @Query("select name, price from rq_items order by price")
+    @SqlQuery("select name, price from rq_items order by price")
     fun priceList(): List<Map<String, Any?>>
 
-    @Query("select * from rq_items where name = :name")
+    @SqlQuery("select * from rq_items where name = :name")
     fun byName(name: String): RqItem?
 
-    @Modifying @Query("update rq_items set price = price + :amount where category = :category")
+    @Modifying @SqlQuery("update rq_items set price = price + :amount where category = :category")
     fun raise(category: String, @Param("amount") by: Long): Int
 }
 

@@ -6,14 +6,14 @@ import com.google.devtools.ksp.symbol.KSFunctionDeclaration
 import com.google.devtools.ksp.symbol.KSType
 
 /**
- * Generates the body of a `@Query` (or `@NativeQuery`) method: the SQL with its placeholders rewritten to JDBC `?`, and the call that runs it through
+ * Generates the body of a `@SqlQuery` (or `@NativeQuery`) method: the SQL with its placeholders rewritten to JDBC `?`, and the call that runs it through
  * the repository's raw helpers. `:name` and `?N` are both accepted; the argument order follows the placeholders in the statement.
  */
 internal fun rawMethod(
     fn: KSFunctionDeclaration, head: String, ret: KSType?, retQ: String, toRet: String, entity: KSClassDeclaration,
     names: List<String>, pageArg: String?, sortArg: String?, query: KSAnnotation, modifying: Boolean, javaFn: Boolean,
 ): String {
-    val where = "@Query on ${fn.simpleName.asString()}"
+    val where = "@SqlQuery on ${fn.simpleName.asString()}"
     val aliases = names.map { n -> fn.parameters.first { it.name?.asString() == n }.annotation(ORM_PARAM)?.string("value")?.ifBlank { null } }
     val (sql, order) = rewritePlaceholders(query.string("value"), names, aliases, where)
     val args = "arrayOf<Any?>(${order.joinToString(", ")})"

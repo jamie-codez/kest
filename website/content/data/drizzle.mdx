@@ -34,7 +34,7 @@ val slice = orders.querySlice(PageRequest.of(1, 20)) { where(Order::customerId w
 
 Works on PostgreSQL, MySQL and MongoDB with the same code.
 
-**Not built:** joins and projections in the DSL (use relations, `@Query` or native SQL for those) and a schema-as-code definition: entities stay annotated Kotlin classes, from which the processor generates the mapping at build time.
+**Not built:** joins and projections in the DSL (use relations, `@SqlQuery` or native SQL for those) and a schema-as-code definition: entities stay annotated Kotlin classes, from which the processor generates the mapping at build time.
 
 
 ## Read more
