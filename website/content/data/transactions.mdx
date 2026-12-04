@@ -82,3 +82,18 @@ class Checkout(private val tx: TransactionManagers, private val orders: OrderRep
 <Callout type="note" title="What is tested">
 Against PostgreSQL, MySQL and MongoDB: commit and rollback, `REQUIRES_NEW` surviving an outer rollback, savepoints, mandatory and never, rollback rules, rollback-only, a read-only write being refused, a timeout, the isolation level inside and restored after, and class-level `@Transactional`.
 </Callout>
+
+
+## With Ktorm
+
+On a Ktorm `Database`, `useTransaction` is the transaction. It rolls back when the block throws, and a nested `useTransaction` joins the outer one instead of opening its own:
+
+```kotlin
+db.useTransaction {
+    db.insert(Departments) { set(it.id, 20); set(it.name, "Sales") }
+    db.useTransaction { db.insert(Departments) { set(it.id, 21); set(it.name, "Support") } }
+    error("roll back")          // both inserts above are rolled back
+}
+```
+
+Kest's `@Transactional` is for the ORM and the services that use it. Ktorm's `useTransaction` is the same guarantee on the DSL. The [Ktorm](/docs/data/ktorm#transactions) page has the example, which runs as a test.

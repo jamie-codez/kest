@@ -450,6 +450,10 @@ The built-in reference site's **Authorize** button sends a bearer token. The oth
 page("data/drizzle", "Drizzle", "A typed query builder, checked by the compiler.", '''
 Drizzle is a TypeScript query builder. The Kotlin equivalent is a **typed query DSL** over your entities: conditions use property references, so a typo or a wrong type is a compile error, and values are always bound as parameters (never concatenated into SQL).
 
+<Callout type="note" title="For Kotlin, the DSL-typed implementation is Ktorm">
+[Ktorm](/docs/data/ktorm) is the typed SQL DSL for Kotlin tables: the same idea as Drizzle, with tables as Kotlin objects and queries checked by the compiler. Drizzle stays in these docs for TypeScript projects. To use Ktorm in Kest, go to the [Ktorm](/docs/data/ktorm) section of the docs, which shows the setup, relations, transactions, pagination, migrations and Java usage.
+</Callout>
+
 ```kotlin
 import io.kest.orm.*
 

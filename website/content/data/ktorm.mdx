@@ -1,9 +1,21 @@
 ---
 title: "Ktorm"
-description: "Ktorm as Kest's ORM for SQL: tables as Kotlin objects, a typed query DSL, transactions, over a pooled connection."
+description: "Ktorm, the typed SQL DSL for Kotlin, in Kest: tables and queries, relations, transactions, pagination, migrations, and Java usage."
 ---
 
-[Ktorm](https://www.ktorm.org) is a lightweight SQL ORM for Kotlin. The ktorm module provides it as a module: the `Database` is injectable, and the connection pool is owned by the application.
+[Ktorm](https://www.ktorm.org) is Kest's typed SQL DSL for Kotlin. Tables are Kotlin objects, and a query is checked by the compiler: a wrong column or a wrong type does not build. The ktorm module gives you the connection pool and an injectable `Database` over it.
+
+<Callout type="note" title="Ktorm is the DSL-typed implementation">
+[Drizzle](/docs/data/drizzle) is the typed query builder for TypeScript. Ktorm is the same idea for Kotlin: SQL you can read, checked at build time, with values always sent as parameters. Drizzle stays in these docs for TypeScript projects. For Kotlin, the page you want is this one.
+</Callout>
+
+## Set it up
+
+```kotlin
+dependencies {
+    implementation("io.kest.framework:ktorm")
+}
+```
 
 ```kotlin
 @Module(imports = [KtormModule::class])
@@ -13,6 +25,8 @@ val app = Kest.create<NotesModule> {
     import(KtormModule.register { url = "jdbc:postgresql://localhost/app"; user = "app"; password = "secret"; poolSize = 10 })
 }
 ```
+
+`KtormService` owns the Hikari pool and the Ktorm `Database` built on it, and is closed when the application shuts down. Inject `KtormService` when you need the pool, and `Database` for queries.
 
 ## Tables and queries
 
@@ -28,23 +42,127 @@ object Notes : Table<Nothing>("notes") {
 }
 ```
 
+## Relations
+
+A column that references another table becomes a property of the entity. Ktorm loads the referenced row with an automatic left join, so `employee.department` is there without a second query.
+
+```kotlin
+interface Department : Entity<Department> {
+    val id: Int
+    var name: String
+}
+
+object Departments : Table<Department>("docs_department") {
+    val id = int("id").primaryKey().bindTo { it.id }
+    val name = varchar("dept_name").bindTo { it.name }
+}
+
+interface Employee : Entity<Employee> {
+    val id: Int
+    var name: String
+    var department: Department
+}
+
+object Employees : Table<Employee>("docs_employee") {
+    val id = int("id").primaryKey().bindTo { it.id }
+    val name = varchar("emp_name").bindTo { it.name }
+    val departmentId = int("department_id").references(Departments) { it.department }
+}
+
+val vince = db.sequenceOf(Employees).filter { it.name eq "vince" }.single()
+vince.department.name                      // "Engineering", loaded with the employee
+
+// an explicit join names both sides yourself
+db.from(Employees)
+    .leftJoin(Departments, on = Employees.departmentId eq Departments.id)
+    .select(Employees.name, Departments.name)
+    .map { it[Employees.name] to it[Departments.name] }
+```
+
+Ktorm models many-to-one through a reference. For the other direction (one department, many employees), query the child table by its foreign key. The [Relations](/docs/data/relations) page covers the whole picture, including Kest's own relations on the ORM.
+
 ## Transactions
 
 ```kotlin
 db.useTransaction {
-    db.insert(Notes) { set(it.id, 1); set(it.text, "kept") }
-    error("roll back")          // the insert above is rolled back
+    db.insert(Departments) { set(it.id, 20); set(it.name, "Sales") }
+    db.useTransaction { db.insert(Departments) { set(it.id, 21); set(it.name, "Support") } }
+    error("roll back")          // both inserts above are rolled back
 }
 ```
 
-The module test checks the rollback against H2, the in-memory database the module's tests use.
+`useTransaction` rolls back when the block throws, checked or not. A nested `useTransaction` joins the outer one: the inner block does not open its own transaction. The [Transactions](/docs/data/transactions) page covers Kest's `@Transactional` and how the two relate.
 
-## The pool
+## Pagination
 
-`KtormService` owns the Hikari pool and the Ktorm `Database` built on it. It is closed when the application shuts down. Inject `KtormService` when you need the pool, and `Database` for queries.
+Ktorm paginates with `limit(offset, count)`, and the total ignores the page. Pagination needs a SQL dialect. Add the support artifact for your database and Ktorm detects it from the classpath:
+
+```kotlin
+dependencies {
+    implementation("org.ktorm:ktorm-support-postgresql:4.2.1")   // or ktorm-support-mysql
+}
+```
+
+```kotlin
+val query = db.from(Catalog).select().orderBy(Catalog.id.asc()).limit(2, 2)   // page 2 of 2 items
+query.map { it[Catalog.title] }                // the two items on the page
+query.totalRecordsInAllPages                   // every row, not just the page
+```
+
+If both support artifacts are on the classpath, detection stops with an error. Set the dialect yourself with `KtormModule.register { dialect = PostgreSqlDialect() }`. The [Pagination](/docs/data/pagination) page covers the ORM's paging, and the same rules for choosing a page size.
+
+## Migrations
+
+Ktorm's documentation does not cover schema migrations, so Kest's migrator runs your SQL files on the Ktorm database. It is the same migrator the ORM uses: a history table, checksums, a lock on PostgreSQL and MySQL, and `revert` with down scripts.
+
+```kotlin
+val migrations = Migration.fromClasspath("db/ktorm")    // reads db/ktorm/migrations.txt
+val result = KtormMigrator(db).migrate(migrations)      // applies the pending ones, once each
+KtormMigrator(db).revert(migrations, steps = 1)         // undoes the newest one with its U script
+```
+
+`db/ktorm/migrations.txt` lists the files, one per line: `V1__create_departments.sql`, `U1__create_departments.sql` and so on. Ktorm tables are not Kest entities, so `MigrationGenerator` cannot compare them with the database. Write Ktorm migrations as SQL. The [Migrations](/docs/data/migrations) page covers the file layout and the generator for the ORM.
+
+## Using Ktorm from Java
+
+<Callout type="warning" title="Usable from Java, not advised in a pure Java project">
+Ktorm works from Java, and the example below is a test that runs. But Ktorm is written for Kotlin. Its DSL depends on inline and reified functions and receiver lambdas. From Java, every call goes through a Kotlin-generated class (`DmlKt`, `QueryKt`) and a lambda that returns `Unit.INSTANCE`. Its entities are Kotlin interfaces, not Java types. A pure Java project should use the Kest repositories or plain JDBC instead.
+
+What makes sense is a mixed project: keep the Ktorm queries in a Kotlin module, and let the Java code call the services in that module. Java and Kotlin share the same classpath and the same Kest container.
+</Callout>
+
+```java
+Container app = Kest.create(NotesModule.class, o -> o.importModules(KtormModule.register(options -> {
+    options.setUrl("jdbc:h2:mem:java-ktorm;DB_CLOSE_DELAY=-1");
+    options.setUser("sa");
+    options.setPassword("");
+})));
+Database db = app.get(Database.class);
+
+DmlKt.insert(db, Notes.INSTANCE, (AssignmentsBuilder b, Notes t) -> {
+    b.set(t.getId(), 1);
+    b.set(t.getText(), "from java");
+    return Unit.INSTANCE;
+});
+
+Query query = QueryKt.select(QuerySourceKt.from(db, Notes.INSTANCE), Notes.INSTANCE.getText());
+List<String> texts = QueryKt.map(query, row -> row.get(Notes.INSTANCE.getText()));   // ["from java"]
+```
 
 ## Async configuration
 
 ```kotlin
 KtormModule.registerAsync { _ -> url = System.getenv("DATABASE_URL") ?: "jdbc:h2:mem:dev" }
 ```
+
+<Callout type="note" title="What is tested">
+The relations, transactions and migrations examples run as tests against H2. The pagination and migrator examples run against PostgreSQL in the container from `tools/test-infra.sh`, and skip themselves when it is not running. The Java example is a test. The explicit `dialect` setting and the Gradle dependency lines are not run by a test; they are the configuration the tests use.
+</Callout>
+
+## Read more
+
+- [Relations](/docs/data/relations)
+- [Transactions](/docs/data/transactions)
+- [Pagination](/docs/data/pagination)
+- [Migrations](/docs/data/migrations)
+- [Drizzle](/docs/data/drizzle), the TypeScript typed query builder
