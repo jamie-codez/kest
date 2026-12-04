@@ -141,7 +141,7 @@ val open = orders.query {
 }
 val one = orders.queryOneOrFail { where(Order::id eq id) }                     // throws EntityNotFoundException
 val (rows, total) = orders.queryManyAndCount { where(Order::status eq "open"); take(20) }   // total ignores the paging
-val owners = owners.queryWith("accounts") { orderBy(Owner::name.asc()) }      // the relation, loaded in one batch per level
+val withAccounts = owners.queryWith("accounts") { orderBy(Owner::name.asc()) }   // the relation, loaded in one batch per level
 ```
 
 Joins work on the relations of the entity, named by their property. `innerJoin` keeps the rows that have a related row matching a condition, and `leftJoinAndSelect` loads the relation with the rows:
@@ -183,11 +183,12 @@ val holder = totals.first()["holder"] as String
 A query runner holds one connection across several calls, like TypeORM's `QueryRunner`. Use it for raw SQL and for a transaction you control step by step:
 
 ```kotlin
+val a = accounts.query { where(Account::holder eq "ann") }.first()
 val runner = orm.queryRunner("main")
 try {
     runner.startTransaction(Isolation.SERIALIZABLE)
     runner.onConnection { accounts.save(a.copy(balance = a.balance - 10)) }     // repositories join the transaction
-    runner.execute("update audit set entries = entries + 1 where id = ?", listOf(1))
+    runner.execute("update doc_accounts set balance = balance + ? where holder = ?", listOf(10L, "cy"))
     runner.commitTransaction()
 } catch (e: Exception) {
     if (runner.isTransactionActive) runner.rollbackTransaction()
@@ -196,7 +197,8 @@ try {
     runner.release()
 }
 
-val rows = runner.query("select holder, balance from accounts where balance >= ?", listOf(50L))   // each row: column label to value
+// a released runner refuses calls, so the read takes its own: each row maps column label to value
+val rows = orm.queryRunner("main").use { it.query("select holder, balance from doc_accounts where balance >= ?", listOf(50L)) }
 ```
 
 - `query` and `execute` take positional `?` parameters. `execute` returns the number of changed rows.
