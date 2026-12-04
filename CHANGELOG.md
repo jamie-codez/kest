@@ -1,3 +1,13 @@
+## [0.7.0](https://github.com/jamie-codez/kest/compare/v0.6.0...v0.7.0) (2026-12-04)
+
+### Features
+
+* **grpc:** generate the .proto from @GrpcMethod handlers ([992c591](https://github.com/jamie-codez/kest/commit/992c5915eb999a729c4695f45d716686c2f08885))
+* **grpc:** health and reflection, names with round-robin, deadlines across calls ([4d009ed](https://github.com/jamie-codez/kest/commit/4d009edfdab59d9e90003383286cef813c5a3609))
+* **openapi:** group with @ApiTags and move parameters into @ApiOperation ([1b6acc8](https://github.com/jamie-codez/kest/commit/1b6acc8e27314dce99741c89b2641739622cfe67))
+* **openapi:** keep @ApiTag alongside @ApiTags ([b28ac37](https://github.com/jamie-codez/kest/commit/b28ac37c788f5f035427955f2c36b1e255c82400))
+* **orm:** query result cache with pluggable stores ([5ff38ac](https://github.com/jamie-codez/kest/commit/5ff38ac756a2adb4ed12b54a9c635ab2100c7bdb))
+
 ## [0.6.0](https://github.com/jamie-codez/kest/compare/v0.5.0...v0.6.0) (2026-12-03)
 
 ### Features
