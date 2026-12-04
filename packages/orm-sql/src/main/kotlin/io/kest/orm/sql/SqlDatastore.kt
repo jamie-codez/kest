@@ -121,7 +121,8 @@ class SqlDatastore(
 
     /** Idempotent: the table is created the first time only. (On MySQL, DDL commits the open transaction, so it must never run again mid-transaction.) */
     override fun register(meta: EntityMeta<*>) {
-        val first = synchronized(metas) { metas.put(meta.name, meta) == null }
+        // The children of a table inheritance share the base's table: the first meta registered for a table makes it (all share its columns).
+        val first = synchronized(metas) { metas.putIfAbsent(meta.name, meta) == null }
         if (first && synchronize) withConnection { createTable(it, meta) }
     }
 
@@ -188,6 +189,8 @@ class SqlDatastore(
         val updatePos = pos { it == idIdx || !cols[it].update }
         val idCol = q(m.idColumn.name)
         val versionSql = m.versionColumn?.let { " AND ${q(it.name)} = ?" } ?: ""
+        // a child of a table inheritance updates only rows of its own kind (an update of another kind's row finds nothing)
+        val kindSql = m.discriminator?.let { " AND ${q(it.column.name)} = ?" } ?: ""
         val ins = cols.indices.filter { cols[it].insert }
         val insG = ins.filter { it != idIdx }
         val upd = cols.indices.filter { it != idIdx && cols[it].update }
@@ -197,7 +200,7 @@ class SqlDatastore(
             insertGenerated = "INSERT INTO $t (${insG.joinToString(", ") { names[it] }}) VALUES (${insG.joinToString(", ") { ph(cols[it]) }})",
             upsert = dialect.upsert(t, ins.map { names[it] }, idCol, ins.map { ph(cols[it]) }, ins.filter { !cols[it].update }.map { names[it] }.toSet(), ins.filter { !cols[it].select }.map { names[it] }.toSet()),
             // a column with select = false is never loaded, so a null value means "not set": keep what is stored
-            update = "UPDATE $t SET ${upd.joinToString(", ") { i -> if (cols[i].select) "${names[i]} = ${ph(cols[i])}" else "${names[i]} = COALESCE(${ph(cols[i])}, ${names[i]})" }} WHERE $idCol = ?$versionSql",
+            update = "UPDATE $t SET ${upd.joinToString(", ") { i -> if (cols[i].select) "${names[i]} = ${ph(cols[i])}" else "${names[i]} = COALESCE(${ph(cols[i])}, ${names[i]})" }} WHERE $idCol = ?$versionSql$kindSql",
             byId = " WHERE $idCol = ?",
             deleteAll = "DELETE FROM $t",
             insertPos = insertPos, generatedPos = generatedPos, updatePos = updatePos,
@@ -267,9 +270,10 @@ class SqlDatastore(
         val next = if (v != null) meta.withVersion(entity, meta.versionOf(entity) + 1) else entity
         val n = c.prepareStatement(s.update).use { ps ->
             meta.write(next, writer(ps, meta, s.updatePos))
-            val after = s.updatePos.max()
-            bindValue(ps, after + 1, meta.idColumn.type, meta.idOf(entity), dialect)
-            if (v != null) ps.setLong(after + 2, meta.versionOf(entity))
+            var p = s.updatePos.max() + 1
+            bindValue(ps, p++, meta.idColumn.type, meta.idOf(entity), dialect)
+            if (v != null) ps.setLong(p++, meta.versionOf(entity))
+            meta.discriminator?.let { ps.setString(p, it.value) }
             ps.executeUpdate()
         }
         if (n == 0) {

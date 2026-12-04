@@ -217,7 +217,7 @@ fun buildProvider(decl: KSClassDeclaration, report: (String) -> Unit): ProviderI
         val injectRepo = p.annotation("io.kest.orm.InjectRepository")
         if (injectRepo != null && target != null) {
             val entity = injectRepo.classList("entity").firstOrNull()
-            val entityAnn = entity?.annotation(ORM_ENTITY)
+            val entityAnn = entity?.entityAnn()
             val kind = when (target.fqn) { "io.kest.orm.sql.Repository" -> "io.kest.orm.sql.SqlRepositories"; "io.kest.orm.mongo.MongoRepository" -> "io.kest.orm.mongo.MongoRepositories"; else -> null }
             val arg = t.arguments.firstOrNull()?.type?.resolve()?.declaration as? KSClassDeclaration
             when {

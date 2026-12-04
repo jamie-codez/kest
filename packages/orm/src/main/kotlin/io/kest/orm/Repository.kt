@@ -136,15 +136,25 @@ abstract class BaseRepository<T : Any, ID : Any>(
     }
 
     private val soft = meta.deleteColumn != null
-    private val aliveById = Soft.scope(meta, Query(Cmp(meta.idColumn.property, Op.EQ, 0)))
+
+    /** The row with [id] that this repository owns: soft-deleted rows only when [live] is false. A plain store lookup when no filter applies. */
+    private fun loadById(id: ID, live: Boolean): T? {
+        if (meta.discriminator == null && (!live || !soft)) return store.findById(meta, id)
+        val (q, a) = Soft.scoped(meta, byId, arrayOf(id), live)
+        return store.find(meta, q, a).firstOrNull()
+    }
+
+    /** Deletes the row with [id] that this repository owns (soft-deleted rows too when [live] is false). */
+    private fun deleteRow(id: ID, live: Boolean): Long = Soft.scoped(meta, byId, arrayOf(id), live).let { (q, a) -> store.delete(meta, q, a) }
 
     // Reads of the whole table or by id are cached only when the connection's query cache is alwaysEnabled (spec null otherwise).
-    override fun findById(id: ID): T? = cachedRows(null, { "${meta.name}|byId" }, arrayOf(id)) {
-        listOfNotNull(if (soft) store.find(meta, aliveById, arrayOf(id)).firstOrNull() else store.findById(meta, id))
+    // Cache keys use the class name, not the table: the children of a table inheritance share one table.
+    override fun findById(id: ID): T? = cachedRows(null, { "${meta.type.qualifiedName}|byId" }, arrayOf(id)) {
+        listOfNotNull(loadById(id, live = true))
     }.firstOrNull()?.let { attach(it) }
-    override fun findAll(): List<T> = attach(cachedRows(null, { "${meta.name}|all" }, NO_ARGS) { store.find(meta, Soft.scope(meta, Query.ALL), NO_ARGS) })
+    override fun findAll(): List<T> = attach(cachedRows(null, { "${meta.type.qualifiedName}|all" }, NO_ARGS) { scopedFind(Query.ALL, NO_ARGS) })
     override fun existsById(id: ID): Boolean = findById(id) != null
-    override fun count(): Long = cachedCount(null, { "${meta.name}|count" }, NO_ARGS) { store.count(meta, Soft.scope(meta, Query.ALL), NO_ARGS) }
+    override fun count(): Long = cachedCount(null, { "${meta.type.qualifiedName}|count" }, NO_ARGS) { Soft.scoped(meta, Query.ALL, NO_ARGS).let { (q, a) -> store.count(meta, q, a) } }
 
     // ---- pagination ----
     /** The sort asked for, checked against the stored properties, with the id as the final key so that pages never overlap. */
@@ -198,21 +208,24 @@ abstract class BaseRepository<T : Any, ID : Any>(
     }
     protected fun pagedList(q: Query, args: Array<Any?>, p: io.kest.core.Pageable): List<T> = queryList(windowed(q, p), args)
     protected fun sortedList(q: Query, args: Array<Any?>, sort: io.kest.core.Sort): List<T> = queryList(Query(q.where, orderFor(q.order, sort), q.limit, q.offset), args)
-    override fun findByIdIncludingDeleted(id: ID): T? = store.findById(meta, id)?.let { attach(it) }
-    override fun findAllIncludingDeleted(): List<T> = attach(store.find(meta, Query.ALL, NO_ARGS))
-    override fun restore(id: ID): Boolean { val e = store.findById(meta, id) ?: return false; store.update(meta, Soft.stamp(meta, Soft.deleted(meta, e, restore = true), false)); return true }
+    override fun findByIdIncludingDeleted(id: ID): T? = loadById(id, live = false)?.let { attach(it) }
+    override fun findAllIncludingDeleted(): List<T> = attach(Soft.scoped(meta, Query.ALL, NO_ARGS, live = false).let { (q, a) -> store.find(meta, q, a) })
+    override fun restore(id: ID): Boolean { val e = loadById(id, live = false) ?: return false; store.update(meta, Soft.stamp(meta, Soft.deleted(meta, e, restore = true), false)); return true }
     override fun hardDelete(id: ID): Boolean =
-        if (removes) store.transaction { Cascades.delete(store, meta, id, ::storeFor) } else store.delete(meta, byId, arrayOf(id)) > 0
+        if (removes) store.transaction { Cascades.delete(store, meta, id, ::storeFor) } else deleteRow(id, live = false) > 0
     @Suppress("UNCHECKED_CAST")
     override fun deleteById(id: ID): Boolean =
         if (soft) { val e = findById(id); if (e == null) false else { store.update(meta, Soft.stamp(meta, Soft.deleted(meta, e, restore = false), false)); true } }
-        else if (removes) store.transaction { Cascades.delete(store, meta, id, ::storeFor) } else store.delete(meta, byId, arrayOf(id)) > 0
+        else if (removes) store.transaction { Cascades.delete(store, meta, id, ::storeFor) } else deleteRow(id, live = true) > 0
     @Suppress("UNCHECKED_CAST")
     override fun delete(entity: T): Boolean = deleteById(meta.idOf(entity) as ID)
     override fun deleteAll(): Long =
-        if (soft) findAll().onEach { store.update(meta, Soft.stamp(meta, Soft.deleted(meta, it, restore = false), false)) }.size.toLong() else store.delete(meta, Query.ALL, NO_ARGS)
+        if (soft) findAll().onEach { store.update(meta, Soft.stamp(meta, Soft.deleted(meta, it, restore = false), false)) }.size.toLong()
+        else Soft.scoped(meta, Query.ALL, NO_ARGS).let { (q, a) -> store.delete(meta, q, a) }
     /** Resolves conditions on related entities the datastore cannot join itself, see [RelationFilters]. */
-    private fun prepared(q: Query, args: Array<Any?>): Pair<Query, Array<Any?>> = RelationFilters.resolve(meta, store, Soft.scope(meta, q), args, ::storeFor)
+    private fun prepared(q: Query, args: Array<Any?>): Pair<Query, Array<Any?>> =
+        Soft.scoped(meta, q, args).let { (sq, sa) -> RelationFilters.resolve(meta, store, sq, sa, ::storeFor) }
+    private fun scopedFind(q: Query, args: Array<Any?>): List<T> = Soft.scoped(meta, q, args).let { (sq, sa) -> store.find(meta, sq, sa) }
 
     override fun findWhere(query: Query, vararg args: Any?): List<T> = attach(findRows(query, arrayOf(*args)))
 

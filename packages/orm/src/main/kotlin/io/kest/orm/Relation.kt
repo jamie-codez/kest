@@ -56,7 +56,7 @@ internal object RelationLoader {
         val parentIds = parents.map { meta.idOf(it)!! }.distinct()
         fun loadNested(rows: List<Any>): List<Any> = load(target, rows, nested, storeFor)
         fun byIds(ids: List<Any>): List<Any> =
-            if (ids.isEmpty()) emptyList() else loadNested(targetStore.find(target, Soft.scope(target, Query(Cmp(target.idColumn.property, Op.IN, 0))), arrayOf(ids)))
+            if (ids.isEmpty()) emptyList() else loadNested(Soft.scoped(target, Query(Cmp(target.idColumn.property, Op.IN, 0)), arrayOf(ids)).let { (q, a) -> targetStore.find(target, q, a) })
 
         val j = rel.junction
         if (j != null) {
@@ -72,7 +72,7 @@ internal object RelationLoader {
         }
         return when (rel.kind) {
             RelationKind.ONE_TO_MANY -> {
-                val children = loadNested(targetStore.find(target, Soft.scope(target, Query(Cmp(rel.key, Op.IN, 0))), arrayOf(parentIds)))
+                val children = loadNested(Soft.scoped(target, Query(Cmp(rel.key, Op.IN, 0)), arrayOf(parentIds)).let { (q, a) -> targetStore.find(target, q, a) })
                 val byParent = children.groupBy { k(target.get(it, rel.key)) }
                 parents.map { p -> rel.set(p, byParent[k(meta.idOf(p))] ?: emptyList<Any>()) }
             }
