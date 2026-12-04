@@ -2,6 +2,7 @@ package store
 
 import io.kest.core.Json
 import io.kest.orm.*
+import io.kest.orm.mongo.mongo
 import io.kest.orm.mysql.mysql
 import io.kest.orm.postgres.postgres
 import io.kest.orm.sql.SqlDatastore
@@ -32,6 +33,15 @@ class FxCents : ColumnTransformer<Double, Long> { override fun to(value: Double)
 )
 @Repository("pg") interface FxPgThings : CrudRepository<FxThing, String>
 @Repository("my") interface FxMyThings : CrudRepository<FxThing, String>
+
+@Entity("fx_mongo_things") data class FxMoThing(
+    @Id @Generated val id: String? = null,
+    @Column(select = false) val secret: String? = null,
+    @Column(insert = false, default = "'auto'") val note: String? = null,
+    @Column(update = false) val owner: String? = null,
+    @Column(transformer = FxUpper::class) val code: String,
+)
+@Repository("mo") interface FxMoThings : CrudRepository<FxMoThing, String>
 
 @Entity("fx_places") data class FxPlace(@Id @Generated val id: String? = null, val name: String, val where: Point? = null, @Column(type = "GEOMETRY") val shape: Geometry? = null)
 @Repository("my") interface FxMyPlaces : CrudRepository<FxPlace, String>
@@ -73,10 +83,30 @@ class ColumnFeaturesTest {
             assertEquals("s3", ds.nativeScalarText("SELECT secret FROM fx_things"), "[$c] a null value did not wipe the unloaded column")
             repo.save(after.copy(secret = "s4")); assertEquals("s4", ds.nativeScalarText("SELECT secret FROM fx_things"), "[$c] a value is written")
 
-            // a query on a converted column sees the stored form
+            // a query compares the value as given, so a converted column is matched by its stored form
             assertEquals(1, repo.findAll().size)
+            assertEquals(1, repo.findWhere(Query(Cmp("code", Op.EQ, 0)), "ABC").size, "[$c] the stored form matches")
             ds.nativeUpdate("DROP TABLE IF EXISTS fx_things", emptyArray())
         }
+    }
+
+    @Test fun `on MongoDB transformers apply, and the select, insert and update flags do not`() {
+        val orm = try {
+            Orm { synchronize = true
+                mongo("mo", env("MONGO_URI", "mongodb://localhost:57017/?replicaSet=rs0"), database = "kest_fx") }
+                .also { opened += it; it.connection("mo").ping() }
+        } catch (e: Exception) { assumeTrue(false, "MongoDB not reachable"); error("unreachable") }
+        val repo = FxMoThings_Impl(orm)
+        repo.deleteAll()
+        val saved = repo.save(FxMoThing(secret = "s3", note = "ignored", owner = "ann", code = "abc"))
+        val read = repo.findById(saved.id!!)!!
+        assertEquals("abc", read.code, "a transformer's from runs when reading")
+        assertEquals(1, repo.findWhere(Query(Cmp("code", Op.EQ, 0)), "ABC").size, "a query compares the value as given: the stored form matches")
+        assertEquals(0, repo.findWhere(Query(Cmp("code", Op.EQ, 0)), "abc").size, "the property value does not match: queries are not converted")
+        assertEquals("s3", read.secret, "select = false is not honoured on MongoDB: the value is read")
+        assertEquals("ignored", read.note, "insert = false is not honoured on MongoDB: the value is stored")
+        repo.save(read.copy(owner = "mallory"))
+        assertEquals("mallory", repo.findById(saved.id!!)!!.owner, "update = false is not honoured on MongoDB")
     }
 
     @Test fun `spatial columns - Point and Geometry as WKT on MySQL`() {

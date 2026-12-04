@@ -82,10 +82,6 @@ val (rows, total) = users.findAndCount(mapOf("active" to true), "name", limit = 
 
 Also `@Id`, `@Generated(strategy)` (identity, UUID, ObjectId), `@Unique`, `@Version` (optimistic locking), `@Index(columns..., unique, name)` (repeatable). Supported types: `String`, `Int`, `Long`, `Short`, `Boolean`, `Double`, `Float`, `BigDecimal`, `UUID`, `Instant`, `LocalDate`, `LocalDateTime`, `ByteArray` and enums. On MongoDB `name`, `unique` and `index` apply; the SQL-specific options are ignored.
 
-<Callout type="gap" title="Not built">
-TypeORM's `insert`/`update`/`select: false` flags, column transformers, `simple-array`/`simple-json`, spatial types, and table inheritance. Put a JSON string in a `String` column with `@Column(type = "jsonb")`.
-</Callout>
-
 ## Created, updated and deleted dates
 
 ```kotlin
@@ -305,9 +301,9 @@ class Lowercase : ColumnTransformer<String, String> { override fun to(value: Str
 
 - `select = false` needs a nullable property (it reads as `null`). Saving an entity whose value is `null` leaves the stored value alone, so a loaded-then-saved entity does not wipe it; set it by passing a value.
 - A transformer's `to` runs when writing, `from` when reading. Stored types: String, Int, Long, Short, Boolean, Double, Float, BigDecimal, UUID, Instant, LocalDate, LocalDateTime, ByteArray. Null skips it.
-- Queries by derived finder methods on a converted column compare the stored form.
+- Queries are not converted. A derived finder on a converted column compares the value you pass as it is, so pass the stored form. For a transformer that stores a prefix, `findByCode("abc")` does not find a row stored as `"x-abc"`; `findByCode("x-abc")` does. (MySQL's default collation also ignores case in `=`, which is a database setting, not the transformer.)
 - **Spatial:** `Point(x, y)` and `Geometry(wkt)` map to `POINT` / `GEOMETRY` columns and are converted with `ST_GeomFromText` / `ST_AsText`. Tested on MySQL; PostgreSQL needs PostGIS (`@Column(type = "geometry")`) and is untested. There is no native `point` type support and no MongoDB mapping.
-- These flags, transformers and the JSON types apply to SQL datastores. MongoDB stores converted values but ignores `select`, `insert` and `update`.
+- The `select`, `insert` and `update` flags are SQL only: MongoDB ignores them. Transformers do apply on MongoDB (converted when written and read), but a query compares the value as passed there too.
 
 ## Table inheritance
 

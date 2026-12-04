@@ -41,7 +41,7 @@ The same code against PostgreSQL would differ only in the connection line.
 ## Differences you must know
 
 - **Transactions** (`@Transactional`) need a **replica set**, which is MongoDB's own rule. A single standalone server cannot do them. (The test setup starts a one-node replica set.)
-- `@Column(select/insert/update)` flags and column **transformers** are SQL-only: MongoDB stores the converted value but ignores those three flags.
+- The `@Column(select/insert/update)` flags are SQL only: MongoDB ignores them. Column **transformers** do apply: the value is converted when it is written and read back. A query compares the value you pass as it is, so pass the stored form.
 - **Relations** to entities in another database work with batched loading ([Overview](/docs/data/databases)). There are no joins: related data is loaded with extra queries, in batches.
 
 ## Test it
