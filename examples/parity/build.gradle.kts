@@ -12,6 +12,7 @@ dependencies {
     implementation(project(":json-jackson"))
     implementation(project(":validation"))
     implementation(project(":config"))
+    implementation(project(":storage"))
     implementation(project(":security"))
     implementation(project(":throttler"))
     implementation(project(":cache"))
