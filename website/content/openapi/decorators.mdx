@@ -48,12 +48,14 @@ class OrdersController {
 
 ## What makes an endpoint "secured"
 
-`@Role` and `@Roles` mark an operation as secured. `@Authenticated` does **not**: an endpoint protected only by `@Authenticated` shows as open in the docs until you also add `@ApiBearerAuth`.
+`@Role`, `@Roles`, `@Authenticated` and `@Private` mark an operation as secured. They work on a method, on its controller or on its resolver, so a whole controller can be secured in one place. `@Public` on a method or a controller opts it back out.
 
 ```kotlin
-@Authenticated @ApiBearerAuth @Get("/me")
+@Authenticated @Get("/me")
 fun me(): Profile = ...
 ```
+
+The **kind** of credential (bearer, API key, OAuth2) comes from the security schemes you declare in `useDocs { }`; if none are declared, a secured operation names `bearerAuth`. See [Security](/docs/openapi/security).
 
 **Hidden is not secret.** `@ApiHidden` only omits the endpoint from the docs. Protect it with a guard as usual.
 
@@ -63,7 +65,7 @@ For the **kind** of authentication (bearer, API key, OAuth2) shown in the OpenAP
 
 ## Test it
 
-`DocsDecoratorsTest` in `examples/platform-tests/src/test/kotlin/plat/DocsExamplesTest.kt` checks that `@ApiBearerAuth` and `@Role` mark operations as secured, that `@Authenticated` alone does not, and that `@ApiHidden` on a class or a handler leaves those operations out of the export.
+`DocsDecoratorsTest` in `examples/platform-tests/src/test/kotlin/plat/DocsExamplesTest.kt` checks that `@ApiBearerAuth`, `@Role` and `@Authenticated` mark operations as secured, that `@Public` opts one out, and that `@ApiHidden` on a class or a handler leaves those operations out of the export.
 
 
 ## Read more

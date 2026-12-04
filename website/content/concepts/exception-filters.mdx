@@ -95,6 +95,27 @@ class AuditingFilter(private val audit: AuditLog) : BaseExceptionFilter() {
 
 Narrow it with `@Catch(SomeException::class)` and the standard handler still answers everything else. Override `respond(exception, request, extraHeaders)` instead to change only the **body** while keeping the logging and reporting.
 
+## Exceptions with a code, a description or a whole body
+
+Every built-in exception takes the same optional arguments: `message`, `errorCode`, `cause` and `description`. `errorCode` adds a field to the response, `description` replaces the standard `error` text, and `cause` is **not sent** in the response:
+
+```kotlin
+@Get("/coded") fun coded(): String = throw BadRequestException("Password is too weak", errorCode = "WEAK_PASSWORD")
+// 400 {"statusCode":400,"message":"Password is too weak","error":"Bad Request","errorCode":"WEAK_PASSWORD"}
+
+@Get("/described") fun described(): String = throw BadRequestException("Bad input", description = "Some error description")
+// 400 {"statusCode":400,"message":"Bad input","error":"Some error description"}
+
+@Get("/plain") fun plain(): String = throw HttpException(422, "Unprocessable", errorCode = "BAD_SKU")
+// 422 {"statusCode":422,"message":"Unprocessable","error":"Unprocessable Entity","errorCode":"BAD_SKU"}
+
+@Get("/custom") fun custom(): String = throw HttpException.withBody(
+    mapOf("status" to 403, "error" to "This is a custom message"), 403, cause = IllegalStateException("inner"))
+// 403 {"status":403,"error":"This is a custom message"}: the body you give replaces the default one
+```
+
+Use `HttpException.withBody` when your API has its own error shape (a Problem Details object, for example). The body is written as JSON, as the other errors are.
+
 ## Controller advice
 
 Spring's `@ControllerAdvice` for exceptions. Exception filters attach to a route or controller; advice handles every controller, in one class:

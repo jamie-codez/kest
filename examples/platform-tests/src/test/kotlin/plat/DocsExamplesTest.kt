@@ -95,7 +95,7 @@ class DocsDecoratorsTest {
             assertNull(paths["/products"]["get"]["security"], "an open endpoint has no security requirement")
             assertNotNull(paths["/products"]["post"]["security"], "@ApiBearerAuth secures it")
             assertNotNull(paths["/products/{id}"]["delete"]["security"], "@Role secures it")
-            assertNull(paths["/products/me"]["get"]["security"], "@Authenticated alone does not")
+            assertNotNull(paths["/products/me"]["get"]["security"], "@Authenticated secures it")
             assertNull(paths["/products/debug/{id}"], "@ApiHidden on a handler leaves it out")
             assertNull(paths["/internal/flush"], "@ApiHidden on a class leaves out every handler in it")
         } finally { m.close() }

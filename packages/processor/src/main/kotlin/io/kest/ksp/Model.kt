@@ -34,7 +34,7 @@ class Dep(
 }
 
 /** How one handler parameter is filled: PARAM | QUERY | HEADER | BODY | REQUEST | CONTEXT. */
-class ParamInfo(val kind: String, val name: String, val type: KSType, val default: String? = null, val optional: Boolean = type.isMarkedNullable, val groups: List<String> = emptyList(), val objectBinding: Boolean = false)
+class ParamInfo(val kind: String, val name: String, val type: KSType, val default: String? = null, val optional: Boolean = type.isMarkedNullable, val groups: List<String> = emptyList(), val objectBinding: Boolean = false, /** Pipe classes named on the parameter (`@Param("id", ParseIntPipe::class)`). */ val pipes: List<String> = emptyList())
 
 class RouteInfo(
     val fn: KSFunctionDeclaration,
@@ -167,6 +167,7 @@ fun buildRoutes(decl: KSClassDeclaration, report: (String) -> Unit): List<RouteI
                 bound != null && bound.first == "BODY" -> ParamInfo("BODY", bound.second.string("value"), t, groups = p.annotation(HTTP + "Validated")?.classList("groups")?.map { it.fqn } ?: emptyList())
                 bound != null -> ParamInfo(bound.first, bound.second.string("value").ifBlank { p.name?.asString() ?: "" }, t,
                     objectBinding = bound.second.string("value").isEmpty() && (bound.first == "QUERY" || bound.first == "PARAM") && isObjectType(t),
+                    pipes = bound.second.classList("pipes").map { it.fqn },
                     groups = p.annotation(HTTP + "Validated")?.classList("groups")?.map { it.fqn } ?: emptyList(),
                     default = if (bound.first == "FILE" || bound.first == "FILES") ((bound.second.arg("maxSize") as? Number)?.toLong() ?: 2097152L).toString()      // the size limit
                         else bound.second.string("defaultValue").takeIf { it.isNotEmpty() && it != "\u0000" },

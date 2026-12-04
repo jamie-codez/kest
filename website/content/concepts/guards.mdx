@@ -81,6 +81,38 @@ class ShopController {
 
 Guards run on [WebSocket](/docs/websockets/guards), [microservice](/docs/microservices/guards) and gRPC handlers too, so one policy covers every way into your application.
 
+## App-wide guards, and the Reflector
+
+A guard marked `@AppGuard` runs before every route, as NestJS's `APP_GUARD` does. It must be listed in a module's `providers`:
+
+```kotlin
+@AppGuard @Injectable class KeyGuard : Guard {
+    override suspend fun canActivate(ctx: ExecutionContext): Boolean = ctx.request.header("x-key") == "k"
+}
+```
+
+To read a decorator back, use `Reflector`. This is NestJS's `Reflector` with `SetMetadata`, written with a `@Metadata` annotation:
+
+```kotlin
+@Metadata annotation class Tier(val value: String)
+
+@Injectable class TierGuard : Guard {
+    override suspend fun canActivate(ctx: ExecutionContext): Boolean {
+        val tier = Reflector.getAllAndOverride<Tier>(ctx)?.value ?: return true   // the handler's, else the controller's
+        return ctx.request.header("x-tier") == tier
+    }
+}
+
+@Controller("/tiers") @UseGuards(TierGuard::class) class TierController {
+    @Tier("gold") @Get("/gold") fun gold(): String = "gold"    // needs gold
+    @Get("/open") fun open(): String = "open"                  // no decorator: nothing to check
+}
+```
+
+- `Reflector.getAllAndOverride<T>(ctx)`: the handler's decorator, else the controller's.
+- `Reflector.getAllAndMerge<T>(ctx)`: every decorator of that type, handler first.
+- `Reflector.getFromHandler<T>(ctx)`: only the handler's.
+
 ## Guard or middleware?
 
 A guard knows **which endpoint** is being called and its annotations, so it is the right place for permission rules. Middleware does not know the route: use it for request-wide things like CORS or request ids ([Middleware](/docs/concepts/middleware)).

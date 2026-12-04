@@ -191,5 +191,9 @@ class StorageModule {
         }
         @JvmStatic fun forRootAsync(configure: StorageOptions.(Resolver) -> Unit): DynamicModule =
             DynamicModule.async(StorageModule::class, listOf(StorageService::class)) { r -> forRoot { configure(r) } }
+
+        /** NestJS `forRootAsync({ inject: [ConfigService], useFactory })`: the injected dependency is the lambda's parameter. */
+        @kotlin.jvm.JvmName("typedAsync")
+        inline fun <reified A : Any> forRootAsync(crossinline configure: StorageOptions.(A) -> Unit): DynamicModule = forRootAsync { r -> configure(r.get(A::class)) }
     }
 }
