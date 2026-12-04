@@ -24,7 +24,11 @@ class SqlDatastore(
     val dialectName: String get() = dialect.name
 
     /** The transaction open on the calling thread. */
-    private class TxState(val conn: Connection, val deadlineNanos: Long) { var rollbackOnly = false }
+    /**
+     * The state bound to the calling thread. A transaction sets it with [inTx] true. A [QueryRunner] binds its own connection here
+     * while it is in use, with [inTx] false until it starts a transaction, so repositories inside it run on that connection.
+     */
+    private class TxState(val conn: Connection, val deadlineNanos: Long, var inTx: Boolean = true) { var rollbackOnly = false }
     private val current = ThreadLocal<TxState?>()
     private val metas = LinkedHashMap<String, EntityMeta<*>>()
     private val statements = ConcurrentHashMap<EntityMeta<*>, Statements>()
@@ -33,19 +37,20 @@ class SqlDatastore(
 
     override fun <R> transaction(block: () -> R): R = transaction(TransactionOptions.DEFAULT, block)
 
-    override fun inTransaction(): Boolean = current.get() != null
-    override fun setRollbackOnly() { (current.get() ?: throw IllegalTransactionStateException("[$name] there is no open transaction")).rollbackOnly = true }
+    override fun inTransaction(): Boolean = current.get()?.inTx == true
+    override fun setRollbackOnly() { (current.get()?.takeIf { it.inTx } ?: throw IllegalTransactionStateException("[$name] there is no open transaction")).rollbackOnly = true }
 
     override fun <R> transaction(options: TransactionOptions, block: () -> R): R {
         val outer = current.get()
+        val open = outer?.takeIf { it.inTx }                  // a QueryRunner's idle connection is not a transaction yet
         return when (options.propagation) {
-            Propagation.REQUIRED -> if (outer != null) joined(outer, options, block) else begin(options, block)
-            Propagation.REQUIRES_NEW -> suspended { begin(options, block) }
+            Propagation.REQUIRED -> if (open != null) joined(open, options, block) else begin(options, block, outer)
+            Propagation.REQUIRES_NEW -> suspended { begin(options, block, null) }
             Propagation.SUPPORTS -> block()
-            Propagation.MANDATORY -> if (outer == null) throw TransactionRequiredException("[$name] this call needs a transaction and none is open") else joined(outer, options, block)
-            Propagation.NEVER -> if (outer != null) throw IllegalTransactionStateException("[$name] this call must not run inside a transaction") else block()
+            Propagation.MANDATORY -> if (open == null) throw TransactionRequiredException("[$name] this call needs a transaction and none is open") else joined(open, options, block)
+            Propagation.NEVER -> if (open != null) throw IllegalTransactionStateException("[$name] this call must not run inside a transaction") else block()
             Propagation.NOT_SUPPORTED -> suspended(block)
-            Propagation.NESTED -> if (outer == null) begin(options, block) else savepointed(outer, options, block)
+            Propagation.NESTED -> if (open == null) begin(options, block, outer) else savepointed(open, options, block)
         }
     }
 
@@ -69,15 +74,13 @@ class SqlDatastore(
         } finally { runCatching { outer.conn.releaseSavepoint(sp) } }
     }
 
-    private fun <R> begin(options: TransactionOptions, block: () -> R): R {
-        val conn = dataSource.connection
+    /** [pinned] is a QueryRunner's idle state: the transaction runs on its connection, which stays open afterwards. */
+    private fun <R> begin(options: TransactionOptions, block: () -> R, pinned: TxState?): R {
+        val conn = pinned?.conn ?: dataSource.connection
         val previousIsolation = runCatching { conn.transactionIsolation }.getOrDefault(Connection.TRANSACTION_NONE)
         try {
             conn.autoCommit = false
-            if (options.isolation != Isolation.DEFAULT) conn.transactionIsolation = when (options.isolation) {
-                Isolation.READ_UNCOMMITTED -> Connection.TRANSACTION_READ_UNCOMMITTED; Isolation.READ_COMMITTED -> Connection.TRANSACTION_READ_COMMITTED
-                Isolation.REPEATABLE_READ -> Connection.TRANSACTION_REPEATABLE_READ; else -> Connection.TRANSACTION_SERIALIZABLE
-            }
+            if (options.isolation != Isolation.DEFAULT) conn.transactionIsolation = levelOf(options.isolation)
             if (options.readOnly) conn.isReadOnly = true
             val state = TxState(conn, if (options.timeoutSeconds > 0) System.nanoTime() + options.timeoutSeconds * 1_000_000_000L else 0L)
             current.set(state)
@@ -93,12 +96,19 @@ class SqlDatastore(
         } catch (e: SQLException) {
             throw translate(e)
         } finally {
-            current.set(null)
+            current.set(pinned)
             runCatching { conn.autoCommit = true }
             if (options.readOnly) runCatching { conn.isReadOnly = false }
             if (options.isolation != Isolation.DEFAULT && previousIsolation != Connection.TRANSACTION_NONE) runCatching { conn.transactionIsolation = previousIsolation }
-            runCatching { conn.close() }
+            if (pinned == null) runCatching { conn.close() }
         }
+    }
+
+    private fun levelOf(isolation: Isolation): Int = when (isolation) {
+        Isolation.READ_UNCOMMITTED -> Connection.TRANSACTION_READ_UNCOMMITTED
+        Isolation.READ_COMMITTED -> Connection.TRANSACTION_READ_COMMITTED
+        Isolation.REPEATABLE_READ -> Connection.TRANSACTION_REPEATABLE_READ
+        else -> Connection.TRANSACTION_SERIALIZABLE
     }
 
     private inline fun <R> withConnection(block: (Connection) -> R): R {
@@ -111,6 +121,111 @@ class SqlDatastore(
     }
 
     private inline fun <R> guard(block: () -> R): R = try { block() } catch (e: SQLException) { throw translate(e) }
+
+    override fun createQueryRunner(): QueryRunner = Runner()
+
+    /** A connection held across calls: raw SQL, explicit transactions, and repositories on the same connection inside [onConnection]. */
+    private inner class Runner : QueryRunner {
+        private var state: TxState? = null
+        private var released = false
+        private var previousIsolation = Connection.TRANSACTION_NONE
+
+        override val connection: String get() = name
+        override val isConnected: Boolean get() = state != null
+        override val isTransactionActive: Boolean get() = state?.inTx == true
+
+        override fun connect() {
+            check(!released) { "[$name] this QueryRunner was released; take a new one from Orm.queryRunner()" }
+            if (state == null) state = TxState(guard { dataSource.connection }, 0L, inTx = false)
+        }
+
+        private fun ensure(): TxState { connect(); return state!! }
+
+        private fun requireTx(): TxState {
+            val s = state
+            if (s == null || !s.inTx) throw IllegalTransactionStateException("[$name] no transaction is open on this QueryRunner")
+            return s
+        }
+
+        override fun query(sql: String, params: List<Any?>): List<Map<String, Any?>> {
+            val s = ensure()
+            return guard { s.conn.prepareStatement(sql).use { ps -> bind(ps, params); ps.executeQuery().use { rows(it) } } }
+        }
+
+        override fun execute(sql: String, params: List<Any?>): Long {
+            val s = ensure()
+            return guard { s.conn.prepareStatement(sql).use { ps -> bind(ps, params); ps.executeUpdate().toLong() } }
+        }
+
+        private fun bind(ps: PreparedStatement, params: List<Any?>) {
+            params.forEachIndexed { i, v -> if (v == null) ps.setNull(i + 1, java.sql.Types.NULL) else ps.setObject(i + 1, v) }
+        }
+
+        private fun rows(rs: java.sql.ResultSet): List<Map<String, Any?>> {
+            val md = rs.metaData
+            val labels = (1..md.columnCount).map { md.getColumnLabel(it) }
+            val out = ArrayList<Map<String, Any?>>()
+            while (rs.next()) {
+                val row = LinkedHashMap<String, Any?>()
+                labels.forEachIndexed { i, label -> row[label] = rs.getObject(i + 1) }
+                out += row
+            }
+            return out
+        }
+
+        override fun startTransaction(isolation: Isolation) {
+            val s = ensure()
+            if (s.inTx) throw IllegalTransactionStateException("[$name] a transaction is already open on this QueryRunner")
+            guard {
+                previousIsolation = runCatching { s.conn.transactionIsolation }.getOrDefault(Connection.TRANSACTION_NONE)
+                s.conn.autoCommit = false
+                if (isolation != Isolation.DEFAULT) s.conn.transactionIsolation = levelOf(isolation)
+            }
+            s.rollbackOnly = false
+            s.inTx = true
+        }
+
+        override fun commitTransaction() {
+            val s = requireTx()
+            try {
+                if (s.rollbackOnly) {
+                    guard { s.conn.rollback() }
+                    throw UnexpectedRollbackException("[$name] the transaction was marked rollback-only, so it was rolled back instead of committed")
+                }
+                guard { s.conn.commit() }
+            } finally { endTransaction(s) }
+        }
+
+        override fun rollbackTransaction() {
+            val s = requireTx()
+            try { guard { s.conn.rollback() } } finally { endTransaction(s) }
+        }
+
+        private fun endTransaction(s: TxState) {
+            s.inTx = false
+            s.rollbackOnly = false
+            runCatching { s.conn.autoCommit = true }
+            if (previousIsolation != Connection.TRANSACTION_NONE) runCatching { s.conn.transactionIsolation = previousIsolation }
+        }
+
+        override fun <R> onConnection(block: () -> R): R {
+            val s = ensure()
+            val outer = current.get()
+            current.set(s)
+            try { return block() } finally { current.set(outer) }
+        }
+
+        override fun release() {
+            released = true
+            val s = state ?: return
+            state = null
+            if (s.inTx) runCatching { s.conn.rollback() }
+            s.inTx = false
+            runCatching { s.conn.autoCommit = true }
+            if (previousIsolation != Connection.TRANSACTION_NONE) runCatching { s.conn.transactionIsolation = previousIsolation }
+            runCatching { s.conn.close() }
+        }
+    }
 
     private fun translate(e: SQLException): OrmException =
         if (dialect.isDuplicateKey(e)) DuplicateKeyException("[$name] ${e.message}", e) else OrmException("[$name] ${e.message}", e)

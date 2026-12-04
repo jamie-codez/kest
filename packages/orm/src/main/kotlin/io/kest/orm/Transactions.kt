@@ -63,6 +63,9 @@ class TransactionManager(private val store: Datastore, val connection: String) {
 
     /** Makes the open transaction roll back when it ends, without throwing. */
     fun setRollbackOnly() = store.setRollbackOnly()
+
+    /** A [QueryRunner] on this connection, for raw SQL and transactions you control step by step. */
+    fun queryRunner(): QueryRunner = store.createQueryRunner()
 }
 
 /** One [TransactionManager] per connection. `@Transactional("main")` and `get("main")` pick by connection name; no name means the only (or `default`) connection. */

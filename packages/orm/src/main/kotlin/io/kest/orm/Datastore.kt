@@ -24,6 +24,9 @@ interface Datastore : AutoCloseable {
     /** Marks the open transaction so it rolls back when it ends. */
     fun setRollbackOnly() {}
 
+    /** A connection held across calls, see [QueryRunner]. Only SQL datastores offer one. */
+    fun createQueryRunner(): QueryRunner = throw OrmException("Datastore '$name' does not offer a QueryRunner: use transaction(...) instead")
+
     /** When true, [register] also creates the entity's table / collection. Set by [Orm.Builder.synchronize]. */
     var synchronize: Boolean
 
