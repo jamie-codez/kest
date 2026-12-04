@@ -44,7 +44,11 @@ object Notes : Table<Nothing>("notes") {
 
 ## Relations
 
-A column that references another table becomes a property of the entity. Ktorm loads the referenced row with an automatic left join, so `employee.department` is there without a second query.
+Ktorm has no relation annotations: a relation is a column that references another table, or a table of its own that links two tables. Each of the four kinds below has a **foreign key** form (a column in a table you already have) and a **junction table** form (a table of its own, with a column for each side). The examples run as the `relationships` test on the Ktorm module.
+
+Ktorm 4.2.1 has no helper for unique constraints, so the uniqueness that makes a relation one to one lives in the database. Put it in your migration, as the SQL below does.
+
+The examples use these tables from the section above:
 
 ```kotlin
 interface Department : Entity<Department> {
@@ -69,17 +73,137 @@ object Employees : Table<Employee>("docs_employee") {
     val departmentId = int("department_id").references(Departments) { it.department }
 }
 
-val vince = db.sequenceOf(Employees).filter { it.name eq "vince" }.single()
-vince.department.name                      // "Engineering", loaded with the employee
-
-// an explicit join names both sides yourself
-db.from(Employees)
-    .leftJoin(Departments, on = Employees.departmentId eq Departments.id)
-    .select(Employees.name, Departments.name)
-    .map { it[Employees.name] to it[Departments.name] }
+val vince = db.sequenceOf(Employees).filter { it.name eq "vince" }.single()   // employee 1, in department 10
 ```
 
-Ktorm models many-to-one through a reference. For the other direction (one department, many employees), query the child table by its foreign key. The [Relations](/docs/data/relations) page covers the whole picture, including Kest's own relations on the ORM.
+### One to one
+
+**Foreign key.** An employee has one parking space. The parking row holds the employee's id, in a column that is unique:
+
+```sql
+create table docs_parking (id int primary key, park_label varchar(100) not null, employee_id int not null unique references docs_employee(id))
+```
+
+```kotlin
+interface Parking : Entity<Parking> {
+    val id: Int
+    var label: String
+    var employee: Employee
+}
+
+object Parkings : Table<Parking>("docs_parking") {
+    val id = int("id").primaryKey().bindTo { it.id }
+    val label = varchar("park_label").bindTo { it.label }
+    val employeeId = int("employee_id").references(Employees) { it.employee }
+}
+
+db.sequenceOf(Parkings).filter { it.label eq "P1" }.single().employee.name    // "vince", loaded through the reference
+db.sequenceOf(Parkings).find { it.employeeId eq vince.id }                     // the other side: the row that holds the id
+```
+
+**Junction table.** A desk has one employee, and an employee has one desk. The junction table has a unique column for each side:
+
+```sql
+create table docs_desk (id int primary key, desk_label varchar(100) not null)
+create table docs_desk_assignment (desk_id int not null unique references docs_desk(id), employee_id int not null unique references docs_employee(id))
+```
+
+```kotlin
+interface Desk : Entity<Desk> {
+    val id: Int
+    var label: String
+}
+
+object Desks : Table<Desk>("docs_desk") {
+    val id = int("id").primaryKey().bindTo { it.id }
+    val label = varchar("desk_label").bindTo { it.label }
+}
+
+object DeskAssignments : Table<Nothing>("docs_desk_assignment") {
+    val deskId = int("desk_id")
+    val employeeId = int("employee_id")
+}
+
+db.from(Desks)
+    .innerJoin(DeskAssignments, on = Desks.id eq DeskAssignments.deskId)
+    .innerJoin(Employees, on = DeskAssignments.employeeId eq Employees.id)
+    .select(Desks.label, Employees.name)
+```
+
+### One to many
+
+**Foreign key.** A department has many employees, and each employee's `department_id` is the link. The employees of a department are the rows that hold its id:
+
+```kotlin
+db.sequenceOf(Employees).filter { it.departmentId eq 10 }.toList()    // the employees of department 10
+```
+
+**Junction table.** Each employee is posted to one department, and a department has many postings. The unique `employee_id` is what limits an employee to one department:
+
+```sql
+create table docs_posting (employee_id int not null unique references docs_employee(id), department_id int not null references docs_department(id))
+```
+
+```kotlin
+object Postings : Table<Nothing>("docs_posting") {
+    val employeeId = int("employee_id")
+    val departmentId = int("department_id")
+}
+
+db.from(Postings)
+    .innerJoin(Employees, on = Postings.employeeId eq Employees.id)
+    .select(Employees.name)
+    .where { Postings.departmentId eq 10 }                             // the employees of department 10
+```
+
+### Many to one
+
+**Foreign key.** An employee has one department. That is the `department` reference on `Employees` shown above, so `vince.department.name` loads the department with the employee.
+
+**Junction table.** The same `docs_posting` table, read from the employee's side. The employee's one department comes from the junction:
+
+```kotlin
+db.from(Postings)
+    .innerJoin(Departments, on = Postings.departmentId eq Departments.id)
+    .select(Departments.name)
+    .where { Postings.employeeId eq 1 }                                // vince's department
+```
+
+### Many to many
+
+Ktorm has one form for many to many: a join table with a column for each side. Nothing else is needed, since the join table is the link:
+
+```sql
+create table docs_course (id int primary key, course_title varchar(100) not null)
+create table docs_enrolment (course_id int not null references docs_course(id), employee_id int not null references docs_employee(id), primary key (course_id, employee_id))
+```
+
+```kotlin
+interface Course : Entity<Course> {
+    val id: Int
+    var title: String
+}
+
+object Courses : Table<Course>("docs_course") {
+    val id = int("id").primaryKey().bindTo { it.id }
+    val title = varchar("course_title").bindTo { it.title }
+}
+
+object Enrolments : Table<Nothing>("docs_enrolment") {
+    val courseId = int("course_id")
+    val employeeId = int("employee_id")
+}
+
+db.from(Enrolments)
+    .innerJoin(Courses, on = Enrolments.courseId eq Courses.id)
+    .select(Courses.title)
+    .where { Enrolments.employeeId eq 1 }                              // the courses vince takes
+```
+
+<Callout type="note" title="Junction tables are plain columns">
+A junction table has no entity, so its columns are plain `int`s. Its foreign keys and unique constraints are in the SQL, which is where your migration puts them. Kest's ORM can declare the same links on an entity: see [Relations](/docs/data/relations) for the ORM's four kinds.
+</Callout>
+
 
 ## Transactions
 

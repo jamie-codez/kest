@@ -674,14 +674,14 @@ class SqlDatastore(
                 register(lm)
                 "r.${q(target.idColumn.name)} IN (SELECT j.${q(lm.column("child").name)} FROM ${q(lm.name)} j WHERE j.${q(lm.column("parent").name)} = $outer)"
             }
-            rel.kind == RelationKind.ONE_TO_MANY -> "r.${q(target.column(rel.key).name)} = $outer"
-            rel.kind == RelationKind.MANY_TO_ONE -> "r.${q(target.idColumn.name)} = ${q(m.name)}.${q(m.column(rel.key).name)}"
-            else -> {
+            rel.inverse -> "r.${q(target.column(rel.key).name)} = $outer"           // the target holds the key: one to many, or one to one with mappedBy
+            rel.kind == RelationKind.MANY_TO_MANY -> {
                 val through = rel.through!!
                 if (rel.throughConnection.isNotEmpty() && rel.throughConnection != name) throw OrmException("The join table of '$relName' is on another connection")
                 register(through)
                 "r.${q(target.idColumn.name)} IN (SELECT j.${q(through.column(rel.joinChild!!).name)} FROM ${q(through.name)} j WHERE j.${q(through.column(rel.joinParent!!).name)} = $outer)"
             }
+            else -> "r.${q(target.idColumn.name)} = ${q(m.name)}.${q(m.column(rel.key).name)}" // this entity holds the key: many to one, or one to one with a joinColumn
         }
         sb.append("EXISTS (SELECT 1 FROM ${q(target.name)} r WHERE $link AND ")
         condition()
@@ -745,7 +745,7 @@ class SqlDatastore(
             val lt = q(link.first)
             "LEFT JOIN $lt ON $lt.${q(link.second)} = $pt.${q(meta.idColumn.name)} LEFT JOIN $ct ON $ct.${q(target.idColumn.name)} = $lt.${q(link.third)}"
         } else {
-            val on = if (relation.kind == RelationKind.ONE_TO_MANY) "$ct.${q(target.column(relation.key).name)} = $pt.${q(meta.idColumn.name)}"
+            val on = if (relation.inverse) "$ct.${q(target.column(relation.key).name)} = $pt.${q(meta.idColumn.name)}"
                      else "$ct.${q(target.idColumn.name)} = $pt.${q(meta.column(relation.key).name)}"
             "LEFT JOIN $ct ON $on"
         }
@@ -763,7 +763,7 @@ class SqlDatastore(
                         val entry = rows.getOrPut(meta.idOf(parent).toString()) { parent to ArrayList() }
                         if (rs.getObject(childId) != null) entry.second += target.read(cr)       // a LEFT JOIN row without a child has NULLs here
                     }
-                    rows.values.map { (p, kids) -> relation.set(p, if (relation.kind == RelationKind.MANY_TO_ONE) kids.firstOrNull() else kids) }
+                    rows.values.map { (p, kids) -> relation.set(p, if (relation.single) kids.firstOrNull() else kids) }
                 }
             }
         }

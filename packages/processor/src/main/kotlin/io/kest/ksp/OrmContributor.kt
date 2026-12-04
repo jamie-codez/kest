@@ -25,6 +25,7 @@ private const val ORM_JOIN_TABLE = "io.kest.orm.JoinTable"
 private const val ORM_ONE_TO_MANY = "io.kest.orm.OneToMany"
 private const val ORM_MANY_TO_ONE = "io.kest.orm.ManyToOne"
 private const val ORM_MANY_TO_MANY = "io.kest.orm.ManyToMany"
+private const val ORM_ONE_TO_ONE = "io.kest.orm.OneToOne"
 private const val ORM_NATIVE = "io.kest.orm.NativeQuery"
 private const val ORM_SQL_QUERY = "io.kest.orm.jdbc.SqlQuery"
 private const val ORM_MODIFYING = "io.kest.orm.jdbc.Modifying"
@@ -103,6 +104,8 @@ internal class Rel(
     /** Kotlin expression building the [io.kest.orm.Junction], when the links live in a junction table. */
     val junction: String? = null,
     val orphanRemoval: Boolean = false,
+    /** A one-to-one whose own property holds the key (its joinColumn). */
+    val ownsKey: Boolean = false,
 )
 
 internal fun metaFqn(d: KSClassDeclaration) = (d.packageName.asString().let { if (it.isEmpty()) "" else "$it." }) + d.simpleName.asString() + "_Entity"
@@ -164,7 +167,7 @@ internal class EntityModel(val decl: KSClassDeclaration, val table: String, val 
                     val ref = if (shape == Shape.JAVA_POJO && r.getter != null) "e.${r.getter}()" else "e.${r.name}"
                     val read = when { r.lazy -> "{ e -> $ref?.let { l -> if (l.isInitialized()) l.value else null } }"; r.getter != null -> "{ e -> e.${r.getter}() }"; else -> "{ e -> e.${r.name} }" }
                     val extras = (if (r.cascade.isEmpty()) "" else ", cascade = setOf(${r.cascade.joinToString { "io.kest.orm.Cascade.$it" }})") + ", get = $read" +
-                        (if (r.junction != null) ", junction = ${r.junction}" else "") + (if (r.orphanRemoval) ", orphanRemoval = true" else "") +
+                        (if (r.junction != null) ", junction = ${r.junction}" else "") + (if (r.orphanRemoval) ", orphanRemoval = true" else "") + (if (r.ownsKey) ", ownsKey = true" else "") +
                         (if (r.lazy) ", lazy = true, setLazy = { e, f -> ${assignTo("lazy { ${valueOf("f()")} }")} }" else "")
                     appendLine("        ${kstr(r.name)} to io.kest.orm.Relation<$fqn>(${kstr(r.name)}, io.kest.orm.RelationKind.${r.kind}, ${r.targetMeta}, ${kstr(r.connection)}, ${kstr(r.key)}, " +
                         "${r.throughMeta ?: "null"}, ${kstr(r.throughConnection)}, ${r.joinParent?.let { kstr(it) } ?: "null"}, ${r.joinChild?.let { kstr(it) } ?: "null"}$extras) { e, v -> $assign },")
@@ -300,7 +303,7 @@ internal class EntityModel(val decl: KSClassDeclaration, val table: String, val 
             val shape = decl.shape()
             if (shape == Shape.KOTLIN && Modifier.DATA !in decl.modifiers) { fail("@Entity ${decl.fqn} must be a data class (the generated mapper uses its constructor and copy()), or a Java record / class"); return null }
             val all = membersOf(decl)
-            val relNames = setOf(ORM_ONE_TO_MANY, ORM_MANY_TO_ONE, ORM_MANY_TO_MANY)
+            val relNames = setOf(ORM_ONE_TO_MANY, ORM_MANY_TO_ONE, ORM_ONE_TO_ONE, ORM_MANY_TO_MANY)
             val relMembers = all.filter { m -> relNames.any { m.annotation(it) != null } }
             val members = all - relMembers.toSet()
             if (members.isEmpty()) { fail("@Entity ${decl.fqn} has no persistent properties"); return null }
@@ -379,6 +382,8 @@ internal class EntityModel(val decl: KSClassDeclaration, val table: String, val 
                 fun entityOf(a: Ann, arg: String): KSClassDeclaration? =
                     ((a.arg(arg) as? KSType)?.declaration as? KSClassDeclaration)?.takeIf { it.entityAnn() != null }
                         ?: run { fail("@Entity ${decl.fqn}: relation '${m.name}' names a $arg that is not an @Entity"); ok = false; null }
+                fun isUnique(d: KSClassDeclaration, prop: String): Boolean =
+                    membersOf(d).firstOrNull { it.name == prop }?.let { p -> p.annotation(ORM_UNIQUE) != null || p.annotation(ORM_COLUMN)?.bool("unique") == true } == true
                 fun hasProp(d: KSClassDeclaration, prop: String, what: String): Boolean =
                     membersOf(d).any { it.name == prop }.also { if (!it) { fail("@Entity ${decl.fqn}: relation '${m.name}' uses $what '$prop', which is not a stored property of ${d.fqn}"); ok = false } }
                 if (shape == Shape.JAVA_RECORD) { fail("@Entity ${decl.fqn}: relations are not supported on Java records (a record cannot be copied with a loaded relation). Use a Java class with setters or a Kotlin data class"); ok = false; continue }
@@ -389,10 +394,10 @@ internal class EntityModel(val decl: KSClassDeclaration, val table: String, val 
                 val cap = m.name.replaceFirstChar { it.uppercase() }
                 val setter = if (shape == Shape.JAVA_POJO) "set$cap".takeIf { it in methods2 } else null
                 val getter = "get$cap".takeIf { it in methods2 }
-                val one = m.annotation(ORM_MANY_TO_ONE); val many = m.annotation(ORM_ONE_TO_MANY); val mm = m.annotation(ORM_MANY_TO_MANY)
+                val one = m.annotation(ORM_MANY_TO_ONE); val many = m.annotation(ORM_ONE_TO_MANY); val oneOne = m.annotation(ORM_ONE_TO_ONE); val mm = m.annotation(ORM_MANY_TO_MANY)
                 val jt = m.annotation(ORM_JOIN_TABLE)
                 val isSet = typeName == "kotlin.collections.Set" || typeName == "kotlin.collections.MutableSet" || typeName == "java.util.Set"
-                val ownRel = many ?: one ?: mm ?: continue
+                val ownRel = many ?: one ?: oneOne ?: mm ?: continue
                 fun cascadeOf(a: Ann) = (a.arg("cascade") as? List<*>).orEmpty().map { when (it) { is KSType -> it.declaration.simpleName.asString(); is KSClassDeclaration -> it.simpleName.asString(); is SrcRef -> it.name.substringAfterLast('.'); else -> it.toString().substringAfterLast('.') } }
                 val cascade = cascadeOf(ownRel)
                 val orphan = many?.bool("orphanRemoval") == true
@@ -407,10 +412,12 @@ internal class EntityModel(val decl: KSClassDeclaration, val table: String, val 
                     val self = ownerTable == targetTable
                     val parentCol = j.string("joinColumn").ifBlank { if (self) "owner_id" else "${ownerTable}_id" }
                     val childCol = j.string("inverseJoinColumn").ifBlank { if (self) "target_id" else "${targetTable}_id" }
-                    val limit = when { many != null -> "CHILD"; one != null -> "PARENT"; else -> "NONE" }
+                    val limit = when { many != null -> "CHILD"; one != null -> "PARENT"; oneOne != null -> "BOTH"; else -> "NONE" }
                     "io.kest.orm.Junction(${kstr(j.string("name").ifBlank { "${ownerTable}_${snake(m.name)}" })}, ${kstr(parentCol)}, ${kstr(childCol)}, io.kest.orm.LinkLimit.$limit, ${kstr(j.string("connection"))})"
                 }
-                if (cascade.isNotEmpty() && one != null && cascade.any { it != "PERSIST" }) { fail("@Entity ${decl.fqn}: relation '${m.name}': a many-to-one relation can cascade PERSIST only"); ok = false; continue }
+                // the side that holds a foreign key saves its parent first (PERSIST); removing the parent is the other side's job
+                val holdsKey = one != null || (oneOne != null && oneOne.string("joinColumn").isNotEmpty())
+                if (cascade.isNotEmpty() && holdsKey && cascade.any { it != "PERSIST" }) { fail("@Entity ${decl.fqn}: relation '${m.name}': a relation that holds the foreign key can cascade PERSIST only"); ok = false; continue }
                 if ((junction != null || orphan) && cascade.contains("PERSIST") && !m.nullable && !isLazy) {
                     fail("@Entity ${decl.fqn}: relation '${m.name}' cascades PERSIST ${if (orphan) "with orphanRemoval" else "into a junction table"}, so the property must be nullable (`List<X>? = null`): null means \"not loaded, leave the stored links alone\" and an empty list means \"remove them all\""); ok = false; continue
                 }
@@ -428,6 +435,22 @@ internal class EntityModel(val decl: KSClassDeclaration, val table: String, val 
                         else if (one.string("joinColumn").isEmpty()) { fail("@Entity ${decl.fqn}: relation '${m.name}' needs joinColumn (this entity's foreign-key property), or @JoinTable to keep the link in a junction table"); ok = false }
                         else if (one.string("joinColumn") !in storedNames) { fail("@Entity ${decl.fqn}: relation '${m.name}' uses joinColumn '${one.string("joinColumn")}', which is not a stored property of ${decl.fqn}"); ok = false }
                         else rels += Rel(m.name, "MANY_TO_ONE", metaFqn(target), target.fqn, conn(one), one.string("joinColumn"), null, "", null, null, "one", setter, cascade, lazyFlag, getter)
+                    }
+                    oneOne != null -> {
+                        val fk = oneOne.string("joinColumn"); val back = oneOne.string("mappedBy")
+                        when {
+                            junction != null -> rels += Rel(m.name, "ONE_TO_ONE", metaFqn(target), target.fqn, conn(oneOne), "", null, "", null, null, "one", setter, cascade, lazyFlag, getter, junction)
+                            fk.isNotEmpty() && back.isNotEmpty() -> { fail("@Entity ${decl.fqn}: relation '${m.name}' sets both joinColumn and mappedBy: the side that holds the key sets joinColumn, the other side sets mappedBy"); ok = false }
+                            fk.isNotEmpty() -> when {
+                                fk !in storedNames -> { fail("@Entity ${decl.fqn}: relation '${m.name}' uses joinColumn '$fk', which is not a stored property of ${decl.fqn}"); ok = false }
+                                !isUnique(decl, fk) -> { fail("@Entity ${decl.fqn}: relation '${m.name}' is one to one, so its joinColumn '$fk' must be @Unique"); ok = false }
+                                else -> rels += Rel(m.name, "ONE_TO_ONE", metaFqn(target), target.fqn, conn(oneOne), fk, null, "", null, null, "one", setter, cascade, lazyFlag, getter, ownsKey = true)
+                            }
+                            back.isEmpty() -> { fail("@Entity ${decl.fqn}: relation '${m.name}' needs joinColumn (this entity's foreign-key property, which is @Unique) or mappedBy (the target's foreign-key property), or @JoinTable"); ok = false }
+                            !hasProp(target, back, "mappedBy") -> ok = false
+                            !isUnique(target, back) -> { fail("@Entity ${decl.fqn}: relation '${m.name}' is one to one, so the mappedBy property '$back' of ${target.fqn} must be @Unique"); ok = false }
+                            else -> rels += Rel(m.name, "ONE_TO_ONE", metaFqn(target), target.fqn, conn(oneOne), back, null, "", null, null, "one", setter, cascade, lazyFlag, getter)
+                        }
                     }
                     mm != null -> {
                         if (junction != null) rels += Rel(m.name, "MANY_TO_MANY", metaFqn(target), target.fqn, conn(mm), "", null, "", null, null, if (isSet) "Set" else "List", setter, cascade, lazyFlag, getter, junction)
@@ -485,7 +508,7 @@ private fun generateRepository(decl: KSClassDeclaration, children: List<KSClassD
     if (entity == null || idType == null) { fail("${decl.fqn}: cannot resolve the entity and id types of CrudRepository"); return null }
     if (entity.entityAnn() == null) { fail("${decl.fqn}: ${entity.fqn} is not annotated with @Entity"); return null }
     val connection = decl.annotation(ORM_REPOSITORY)!!.string("value").ifBlank { entity.entityAnn()!!.string("connection") }.ifBlank { "default" }
-    val relAnns = listOf(ORM_ONE_TO_MANY, ORM_MANY_TO_ONE, ORM_MANY_TO_MANY)
+    val relAnns = listOf(ORM_ONE_TO_MANY, ORM_MANY_TO_ONE, ORM_ONE_TO_ONE, ORM_MANY_TO_MANY)
     // a table-inheritance base has no properties of its own: its derived methods see the properties of all its children
     val entityMembers = if (entity.annotation(ORM_INHERITANCE) != null) children.filter { c -> c.directSupers().any { it.fqn == entity.fqn } }.flatMap { membersOf(it) }.distinctBy { it.name }
         else membersOf(entity)

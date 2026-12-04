@@ -5,8 +5,11 @@ import kotlin.reflect.KClass
 /** One row of a junction table: a link between an owner's id and a target's id. */
 class JunctionRow(val id: String?, val parent: Any, val child: Any)
 
-/** Which end of a junction may appear only once: one-to-many (the child), many-to-one (the owner), none for many-to-many. */
-enum class LinkLimit { NONE, PARENT, CHILD }
+/**
+ * Which end of a junction may appear only once: one-to-many (the child), many-to-one (the owner), both for one-to-one, none for
+ * many-to-many.
+ */
+enum class LinkLimit { NONE, PARENT, CHILD, BOTH }
 
 /**
  * A junction table Kest manages for a relation declared with `@JoinTable`. The table is described by an entity of its own ([meta]), built when first needed from the
@@ -32,8 +35,8 @@ class JunctionMeta internal constructor(private val j: Junction, parentType: Col
     override val name: String = j.table
     override val columns: List<ColumnMeta> = listOf(
         ColumnMeta("id", "id", ColumnType.STRING, nullable = false, id = true, length = 36),
-        ColumnMeta(j.parentColumn, "parent", parentType, nullable = false, unique = j.unique == LinkLimit.PARENT, length = if (parentType == ColumnType.STRING) 64 else 0),
-        ColumnMeta(j.childColumn, "child", childType, nullable = false, unique = j.unique == LinkLimit.CHILD, length = if (childType == ColumnType.STRING) 64 else 0),
+        ColumnMeta(j.parentColumn, "parent", parentType, nullable = false, unique = j.unique == LinkLimit.PARENT || j.unique == LinkLimit.BOTH, length = if (parentType == ColumnType.STRING) 64 else 0),
+        ColumnMeta(j.childColumn, "child", childType, nullable = false, unique = j.unique == LinkLimit.CHILD || j.unique == LinkLimit.BOTH, length = if (childType == ColumnType.STRING) 64 else 0),
     )
     override val idColumn: ColumnMeta = columns[0]
     override val idStrategy: IdStrategy = IdStrategy.OBJECT_ID
