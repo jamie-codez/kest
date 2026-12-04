@@ -184,6 +184,8 @@ class StorageOptions { var driver: StorageDriver = InMemoryStorage() }
 @Module(global = true)
 class StorageModule {
     companion object {
+        @JvmStatic fun register(configure: StorageOptions.() -> Unit): DynamicModule = forRoot(configure)
+        @JvmStatic fun registerAsync(configure: StorageOptions.(io.kest.core.Resolver) -> Unit): DynamicModule = forRootAsync(configure)
         /** `import(StorageModule.forRoot { driver = LocalStorage(Path.of("uploads")) })` */
         @JvmStatic fun forRoot(configure: StorageOptions.() -> Unit = {}): DynamicModule {
             val service = StorageService(StorageOptions().apply(configure).driver)

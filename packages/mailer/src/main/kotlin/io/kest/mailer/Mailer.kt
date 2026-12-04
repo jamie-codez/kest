@@ -116,6 +116,9 @@ class MailerService(private val o: MailerOptions) {
 @Module(global = true)
 class MailerModule {
     companion object {
+        @JvmStatic fun register(configure: MailerOptions.() -> Unit): DynamicModule = forRoot(configure)
+        @JvmStatic fun register(configure: java.util.function.Consumer<MailerOptions>): DynamicModule = forRoot(configure)
+        @JvmStatic fun registerAsync(configure: MailerOptions.(io.kest.core.Resolver) -> Unit): DynamicModule = forRootAsync(configure)
         @JvmStatic fun forRoot(configure: MailerOptions.() -> Unit): DynamicModule {
             val service = MailerService(MailerOptions().apply(configure))
             return DynamicModule(MailerModule::class, listOf(ProviderDef(type = MailerService::class, factory = { service })))

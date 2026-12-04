@@ -39,7 +39,7 @@ class OrmContributor : Contributor {
 
     override fun process(resolver: Resolver, env: Env) {
         val entities = resolver.getSymbolsWithAnnotation(ORM_ENTITY).filterIsInstance<KSClassDeclaration>().filter { it.fqn !in done && it.annotation(ORM_INHERITANCE) == null }.toList()
-        val repos = resolver.getSymbolsWithAnnotation(ORM_REPOSITORY).filterIsInstance<KSClassDeclaration>().filter { it.fqn !in done }.toList()
+        val repos = resolver.getSymbolsWithAnnotation(ORM_REPOSITORY).filterIsInstance<KSClassDeclaration>().filter { it.fqn !in done && it.classKind == com.google.devtools.ksp.symbol.ClassKind.INTERFACE }.toList()
         for (e in entities) {
             done += e.fqn
             val model = EntityModel.of(e) { env.logger.error(it, e) } ?: continue

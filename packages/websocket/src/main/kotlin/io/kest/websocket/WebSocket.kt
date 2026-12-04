@@ -199,6 +199,7 @@ internal class UnknownEventException(val event: String) : RuntimeException("Unkn
 @Module(global = true)
 class WebSocketModule {
     companion object {
+        @JvmStatic fun register(): DynamicModule = forRoot()
         @JvmStatic fun forRoot(): DynamicModule = DynamicModule(WebSocketModule::class, listOf(ProviderDef(type = WsServer::class, factory = { r -> WsServer { r.get(Codec::class) } })))
     }
 }

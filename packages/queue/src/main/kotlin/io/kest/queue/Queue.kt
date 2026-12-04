@@ -251,6 +251,9 @@ class QueueOptions { var store: QueueStore = InMemoryQueueStore() }
 @Module(global = true)
 class QueueModule {
     companion object {
+        @JvmStatic fun register(configure: QueueOptions.() -> Unit): DynamicModule = forRoot(configure)
+        @JvmStatic fun register(configure: java.util.function.Consumer<QueueOptions>): DynamicModule = forRoot(configure)
+        @JvmStatic fun registerAsync(configure: QueueOptions.(io.kest.core.Resolver) -> Unit): DynamicModule = forRootAsync(configure)
         @JvmStatic fun forRoot(configure: QueueOptions.() -> Unit = {}): DynamicModule {
             val o = QueueOptions().apply(configure)
             return DynamicModule(QueueModule::class, listOf(ProviderDef(type = QueueService::class, factory = { r -> QueueService(r.get(Container::class), o.store) { r.get(io.kest.http.Codec::class) } })))

@@ -78,7 +78,9 @@ val KSClassDeclaration.fqn: String get() = qualifiedName?.asString() ?: simpleNa
 fun KSAnnotated.annotation(fqn: String): KSAnnotation? =
     annotations.firstOrNull { it.annotationType.resolve().declaration.qualifiedName?.asString() == fqn }
         // a stereotype: an annotation that is itself annotated @Injectable (like Spring's @Component), e.g. `@Resolver`
-        ?: if (fqn == INJECTABLE) annotations.firstNotNullOfOrNull { a -> a.annotationType.resolve().declaration.annotations.firstOrNull { it.annotationType.resolve().declaration.qualifiedName?.asString() == INJECTABLE } } else null
+        ?: if (fqn == INJECTABLE) (annotations.firstNotNullOfOrNull { a -> a.annotationType.resolve().declaration.annotations.firstOrNull { it.annotationType.resolve().declaration.qualifiedName?.asString() == INJECTABLE } }
+            // @Repository on a class is a stereotype of @Injectable too (on an interface it is the ORM repository, handled before this check)
+            ?: annotations.firstOrNull { it.annotationType.resolve().declaration.qualifiedName?.asString() == ORM_REPOSITORY }) else null
 
 fun KSAnnotation.arg(name: String): Any? = arguments.firstOrNull { it.name?.asString() == name }?.value
 

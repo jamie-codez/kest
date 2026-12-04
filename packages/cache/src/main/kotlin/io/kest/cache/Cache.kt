@@ -151,6 +151,9 @@ class CacheInterceptor(private val cache: CacheService) : Interceptor {
 @Module(global = true)
 class CacheModule {
     companion object {
+        @JvmStatic fun forRoot(configure: CacheOptions.() -> Unit = {}): DynamicModule = register(configure)
+        @JvmStatic fun forRoot(configure: java.util.function.Consumer<CacheOptions>): DynamicModule = forRoot { configure.accept(this) }
+        @JvmStatic fun forRootAsync(configure: CacheOptions.(io.kest.core.Resolver) -> Unit): DynamicModule = registerAsync(configure)
         @JvmStatic fun register(configure: CacheOptions.() -> Unit = {}): DynamicModule {
             val o = CacheOptions().apply(configure)
             return DynamicModule(CacheModule::class, listOf(

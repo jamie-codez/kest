@@ -232,6 +232,8 @@ class WorkflowEngine(private val options: WorkflowOptions) : OnApplicationBootst
 @Module(global = true)
 class WorkflowModule {
     companion object {
+        @JvmStatic fun register(configure: WorkflowOptions.() -> Unit): DynamicModule = forRoot(configure)
+        @JvmStatic fun registerAsync(configure: WorkflowOptions.(io.kest.core.Resolver) -> Unit): DynamicModule = forRootAsync(configure)
         @JvmStatic fun forRoot(configure: WorkflowOptions.() -> Unit): DynamicModule {
             val options = WorkflowOptions().apply(configure)
             return DynamicModule(WorkflowModule::class, listOf(ProviderDef(type = WorkflowEngine::class, factory = { WorkflowEngine(options) })))

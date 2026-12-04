@@ -77,6 +77,7 @@ class EventEmitter(private val container: Container?) : OnApplicationBootstrap {
 @Module(global = true)
 class EventEmitterModule {
     companion object {
+        @JvmStatic fun register(): DynamicModule = forRoot()
         @JvmStatic fun forRoot(): DynamicModule = DynamicModule(EventEmitterModule::class, listOf(ProviderDef(type = EventEmitter::class, factory = { r -> EventEmitter(r.get(Container::class)) })))
     }
 }

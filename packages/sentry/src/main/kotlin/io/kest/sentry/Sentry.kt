@@ -136,6 +136,8 @@ class SentryReporter(private val options: SentryOptions) : ErrorReporter, OnShut
 @Module(global = true)
 class SentryModule {
     companion object {
+        @JvmStatic fun register(configure: SentryOptions.() -> Unit): DynamicModule = forRoot(configure)
+        @JvmStatic fun registerAsync(configure: SentryOptions.(io.kest.core.Resolver) -> Unit): DynamicModule = forRootAsync(configure)
         @JvmStatic fun forRoot(configure: SentryOptions.() -> Unit): DynamicModule {
             val reporter = SentryReporter(SentryOptions().apply(configure))
             return DynamicModule(SentryModule::class, listOf(ProviderDef(type = SentryReporter::class, factory = { reporter })))

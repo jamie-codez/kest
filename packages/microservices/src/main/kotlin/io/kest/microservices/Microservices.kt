@@ -348,6 +348,9 @@ class ClientsOptions {
 @Module(global = true)
 class ClientsModule {
     companion object {
+        @JvmStatic fun forRoot(configure: ClientsOptions.() -> Unit = {}): DynamicModule = register(configure)
+        @JvmStatic fun forRoot(configure: java.util.function.Consumer<ClientsOptions>): DynamicModule = forRoot { configure.accept(this) }
+        @JvmStatic fun forRootAsync(configure: (io.kest.core.Resolver) -> ClientsOptions): DynamicModule = registerAsync(configure)
         @JvmStatic fun register(configure: ClientsOptions.() -> Unit): DynamicModule = registerAsync { ClientsOptions().apply(configure) }
 
         /** NestJS `ClientsModule.registerAsync`: the clients are configured from the container, e.g. from a `ConfigService`. */

@@ -44,6 +44,11 @@ class EngineViewRenderer(private val o: ViewsOptions) : ViewRenderer {
 @Module(global = true)
 class ViewsModule {
     companion object {
+        @JvmStatic fun register(configure: ViewsOptions.() -> Unit = {}): DynamicModule = forRoot(configure)
+        @JvmStatic fun forRootAsync(configure: ViewsOptions.(io.kest.core.Resolver) -> Unit): DynamicModule =
+            DynamicModule.async(ViewsModule::class, listOf(ViewRenderer::class)) { r -> forRoot { configure(r) } }
+        @JvmStatic fun registerAsync(configure: ViewsOptions.(io.kest.core.Resolver) -> Unit): DynamicModule = forRootAsync(configure)
+        @JvmStatic fun register(configure: java.util.function.Consumer<ViewsOptions>): DynamicModule = forRoot(configure)
         @JvmStatic fun forRoot(configure: ViewsOptions.() -> Unit = {}): DynamicModule {
             val renderer = EngineViewRenderer(ViewsOptions().apply(configure))
             return DynamicModule(ViewsModule::class, listOf(ProviderDef(type = ViewRenderer::class, factory = { renderer })))
