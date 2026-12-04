@@ -2,10 +2,16 @@
 title: "Overview"
 description: "See the modules, providers and routes of a running application."
 ---
-{/* gen-pages */}
+
+Turn devtools on in the HTTP configuration. Give it a token, so the endpoints are not open to everyone who can reach the server:
 
 ```kotlin
-app.http(adapter) { useDevtools { token = System.getenv("DEVTOOLS_TOKEN") } }
+app.http(adapter) {
+    useDevtools {
+        enabled = System.getenv("ENV") != "production"          // off in production
+        token = System.getenv("DEVTOOLS_TOKEN")                  // required on every request when set
+    }
+}
 ```
 
 | Endpoint | Returns |
@@ -14,7 +20,28 @@ app.http(adapter) { useDevtools { token = System.getenv("DEVTOOLS_TOKEN") } }
 | `GET /_devtools/graph` | JSON: every module with its imports, exports, controllers and providers (and each provider's scope) |
 | `GET /_devtools/routes` | JSON: every route with its served path, handler, and the guards, interceptors, filters and pipes that apply to it |
 
+## Ask the running application
+
+```bash
+curl -H "x-devtools-token: $DEVTOOLS_TOKEN" http://localhost:8080/_devtools/graph     # the module graph
+curl -H "x-devtools-token: $DEVTOOLS_TOKEN" http://localhost:8080/_devtools/routes    # every route and what guards it
+curl http://localhost:8080/_devtools/routes                                           # 401 when a token is set
+```
+
 The route list shows what guards each route really has, so "is this endpoint protected?" is answered from the running application, not from reading code.
+
+## Test it
+
+The same check works in a test. With a token set, a request without it is refused:
+
+```kotlin
+@Test fun `graph and routes need the token`() {
+    val m = Testing.createModule<AppModule>()
+    val s = m.startHttp(NettyHttpAdapter(0)) { useDevtools { token = "s3cret" } }
+    assertEquals(401, s.get("/_devtools/graph").status)
+    assertEquals(200, s.get("/_devtools/graph", mapOf("x-devtools-token" to "s3cret")).status)
+}
+```
 
 **It exposes how the application is built.** Turn it off in production (`enabled = false`) or set a `token`: every request then needs the header `x-devtools-token`. (The page reads the token from `localStorage` key `kest-devtools-token`.)
 

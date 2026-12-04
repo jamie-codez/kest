@@ -10,6 +10,16 @@ Reproduce with `bench/scripts/run-http.sh` and `./gradlew :bench:ormbench` (the 
 **Machine:** Apple M2 Pro (10 cores), 16 GB, macOS, JDK 21 (JetBrains Runtime). Servers run with `-Xms512m -Xmx512m`, one JVM each, the load generator in a separate JVM.
 **Netty:** 4.2.0 with the NIO transport (the macOS native kqueue transport is not on the classpath, so these numbers are not what Linux with epoll would give).
 
+## Run them yourself
+
+```bash
+export JAVA_HOME=/path/to/jdk-21                    # the scripts need JDK 21
+bench/scripts/run-http.sh 64 4 10                   # HTTP: connections, warm-up seconds, measured seconds
+./gradlew :bench:ormbench                           # ORM: needs PostgreSQL, start it with tools/test-infra.sh up db
+```
+
+The HTTP script starts each engine in its own JVM and drives it from a load generator in another JVM. Compare numbers only from the same machine and the same arguments.
+
 ## HTTP engines
 
 The same four endpoints written three ways, so the framework's own cost is visible:

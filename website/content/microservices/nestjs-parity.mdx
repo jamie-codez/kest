@@ -2,7 +2,6 @@
 title: "NestJS microservices parity"
 description: "Which NestJS microservice features Kest has, and where they are."
 ---
-{/* gen-pages */}
 
 Kest follows the NestJS microservices model. This table lists each NestJS feature, what Kest has in its place, and where to read about it.
 
@@ -35,6 +34,83 @@ Kest follows the NestJS microservices model. This table lists each NestJS featur
 | Testing with a microservice in a test module | `Testing.createModule`, `createMicroservice` on a free port | done |
 
 Beyond NestJS: supervised consumers and workers that restart when they crash, a heartbeat watchdog, and actors whose mailboxes survive a crash. See [Supervision](/docs/reliability/supervision).
+
+## Side by side
+
+The same service in NestJS and in Kest.
+
+**Serve a microservice on its own.** NestJS:
+
+```typescript
+const app = await NestFactory.createMicroservice(AppModule, { transport: Transport.TCP, options: { port: 3001 } });
+await app.listen();
+```
+
+Kest:
+
+```kotlin
+val service = createMicroservice<AppModule>(TcpOptions(3001)).listen()
+```
+
+**Hybrid: HTTP and a microservice in one process.** NestJS:
+
+```typescript
+app.connectMicroservice({ transport: Transport.TCP, options: { port: 3001 } });
+await app.startAllMicroservices();
+await app.listen(3000);
+```
+
+Kest:
+
+```kotlin
+app.connectMicroservice(TcpOptions(3001))
+app.startAllMicroservices()
+app.http(NettyHttpAdapter(3000)) { ... }
+```
+
+**An object pattern, matched by content.** NestJS:
+
+```typescript
+@MessagePattern({ cmd: 'total', scope: 'orders' })
+total(@Payload('items') items: number[]) { return items.reduce((a, b) => a + b, 0); }
+```
+
+Kest:
+
+```kotlin
+@MessagePattern("""{"cmd":"total","scope":"orders"}""") fun total(@Payload("items") items: List<Int>): Int = items.sum()
+
+shop.send<Int>(mapOf("scope" to "orders", "cmd" to "total"), mapOf("items" to listOf(4, 5)))   // 9
+```
+
+**An RPC error with details.** NestJS:
+
+```typescript
+throw new RpcException({ message: 'quantity must be positive', status: 422, error: { field: 'quantity' } });
+```
+
+Kest:
+
+```kotlin
+@MessagePattern("reject") fun reject(): Int = throw RpcException("quantity must be positive", 422, mapOf("field" to "quantity"))
+```
+
+**The message context.** NestJS:
+
+```typescript
+@MessagePattern('who')
+who(@Payload() value: number, @Ctx() ctx: RmqContext) { return ctx.getPattern(); }
+```
+
+Kest:
+
+```kotlin
+@MessagePattern("who") fun who(@Ctx ctx: MessageContext, value: Int): String = "${ctx.pattern}:$value:${ctx.transport}"
+```
+
+## Test it
+
+The behaviour above is checked by `NestMicroserviceTest` over TCP, which needs no broker: patterns, object patterns, `@Ctx`, RPC errors, reconnects, and the hybrid start-up.
 
 
 ## Read more

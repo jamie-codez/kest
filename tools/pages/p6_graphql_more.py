@@ -52,20 +52,62 @@ It does **not** run for plain property reads (a `name` field on a returned objec
 ''' + more(("Directives", "graphql/directives"), ("Plugins", "graphql/plugins")))
 
 page("graphql/plugins", "Plugins", "Hook into query execution with a graphql-java Instrumentation.", '''
-A plugin is a graphql-java `Instrumentation`: it is told when a query starts, when each field is fetched and when the query ends. Use it for tracing, metrics, persisted queries or caching.
+A plugin is a graphql-java `Instrumentation`: it is told when a query starts and ends, when parsing and validation run, and when each field is fetched. Use it for tracing, metrics, persisted queries and caching. To wrap each **resolver** rather than the whole query, use [middleware](/docs/graphql/field-middleware) instead.
+
+## Time every query
+
+```kotlin
+import graphql.ExecutionResult
+import graphql.execution.instrumentation.*
+import io.kest.core.Logger
+
+class QueryTimer : SimplePerformantInstrumentation() {
+    private val log = Logger("GraphQL")
+
+    override fun beginExecution(p: InstrumentationExecutionParameters, s: InstrumentationState?): InstrumentationContext<ExecutionResult> {
+        val started = System.nanoTime()
+        return SimpleInstrumentationContext.whenCompleted { _, error ->
+            val ms = (System.nanoTime() - started) / 1_000_000
+            log.log("query took $ms ms${if (error != null) " and failed: ${error.message}" else ""}: ${p.query.take(60)}")
+        }
+    }
+}
+```
+
+## Register it
 
 ```kotlin
 useGraphQL {
     schema = SDL
-    plugin(TracingInstrumentation())           // from graphql-java
-    plugin(object : SimplePerformantInstrumentation() {
-        override fun beginExecution(p: InstrumentationExecutionParameters, s: InstrumentationState?) =
-            metrics.counter("graphql.queries").also { it.increment() }.let { super.beginExecution(p, s) }
-    })
+    plugin(QueryTimer())
+    plugin(TracingInstrumentation())      // graphql-java's tracing: per-field timings in the response
 }
 ```
 
-The built-in depth and complexity limits ([Complexity](/docs/graphql/complexity)) are themselves instrumentations and run alongside yours.
+`TracingInstrumentation` is graphql-java's own, from `graphql.execution.instrumentation.tracing`. Your plugins and the built-in depth and complexity limits ([Complexity](/docs/graphql/complexity)) all run together.
+
+## Add to every response
+
+`responseExtensions` adds entries to the `extensions` of every result, for example a server name or a trace id:
+
+```kotlin
+useGraphQL {
+    schema = SDL
+    responseExtensions = { _ -> mapOf("server" to "orders-1") }
+}
+```
+
+## Plugin or middleware?
+
+| | Plugin (`plugin`) | Middleware (`middleware`) |
+|---|---|---|
+| runs around | the whole query: parse, validate, execute | each resolver call |
+| typical use | tracing, query metrics, persisted queries | a check or timing around one field |
+| sees | the query text and variables, the final result | the field and the value it returns |
+
+## Test it
+
+`DocsGraphQLTest` in `examples/platform-tests/src/test/kotlin/plat/DocsExamplesTest.kt` runs the query timer, `TracingInstrumentation` and `responseExtensions` from this page against a real schema.
 ''' + more(("Complexity", "graphql/complexity"), ("Field middleware", "graphql/field-middleware")))
 
 page("graphql/extensions", "Extensions", "Add your own data to the response's extensions.", '''

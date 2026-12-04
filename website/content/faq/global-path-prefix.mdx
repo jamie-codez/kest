@@ -2,12 +2,21 @@
 title: "Global path prefix"
 description: "Put every route under /api (or any prefix)."
 ---
-{/* gen-pages */}
 
 **The question:** *How do I serve all my routes under `/api`, but keep `/health` at the root?*
 
 ```kotlin
-app.http(adapter) { setGlobalPrefix("/api", exclude = listOf("/health", "/metrics")) }
+app.http(NettyHttpAdapter(8080)) {
+    setGlobalPrefix("/api", exclude = listOf("/health", "/metrics"))
+}
+```
+
+With `UsersController` at `@Controller("/users")` and `HealthController` at `@Controller("/health")`:
+
+```bash
+curl http://localhost:8080/api/users       # 200: the users controller
+curl http://localhost:8080/health          # 200: excluded, so no prefix
+curl http://localhost:8080/users           # 404: the old address is gone
 ```
 
 `GET /users` becomes `GET /api/users`; the excluded paths (and everything below them) stay where they are. With [versioning](/docs/http/versioning) the prefix comes first: `/api/v1/users`.
@@ -23,6 +32,21 @@ app.http(adapter) { setGlobalPrefix("/api", exclude = listOf("/health", "/metric
 - **One address for API and front end** (`/api/...` is Kest, everything else is your website: see [Next.js](/docs/recipes/nextjs)).
 - A reverse proxy can route `/api` to Kest by path alone.
 - It keeps API URLs distinct from pages.
+
+## Test it
+
+The prefix is part of the application, so test it through the HTTP layer:
+
+```kotlin
+@Test fun `prefix applies, except to excluded paths`() {
+    Testing.createModule<AppModule>().use { m ->
+        val s = m.startHttp(JdkHttpAdapter(0)) { setGlobalPrefix("/api", exclude = listOf("/health")) }
+        s.get("/api/users").expectStatus(200)
+        s.get("/health").expectStatus(200)
+        assertEquals(404, s.get("/users").status)
+    }
+}
+```
 
 ## Things to remember
 

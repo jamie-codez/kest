@@ -2,7 +2,6 @@
 title: "Async local storage"
 description: "Values that follow a request without being passed around."
 ---
-{/* gen-pages */}
 
 In Node the `AsyncLocalStorage` class carries a request id or the current tenant through every function the request touches. Kest has `RequestContext` for the same job:
 
@@ -22,7 +21,58 @@ app.http(adapter) {
 - Outside a request (a scheduled job, a command) the context is empty: open one with `RequestContext.run(mapOf("job" to "nightly")) { ... }`.
 - `RequestContext.snapshot()` copies everything, for passing to a thread pool that does not inherit.
 
-For per-request **objects** (not just values) use request-scoped providers instead: they are built once per request and injected like any other provider.
+## A request id that reaches the log
+
+```kotlin
+@Injectable class OrderAudit {
+    fun log(msg: String): String = "[${RequestContext["requestId"]}] $msg"
+}
+
+@Controller("/orders")
+class OrdersController(private val audit: OrderAudit) {
+    @Get fun list(): String = audit.log("listing orders")       // no request parameter anywhere below the controller
+}
+```
+
+```bash
+curl -H "x-request-id: abc" http://localhost:8080/orders      # [abc] listing orders
+curl -H "x-request-id: def" http://localhost:8080/orders      # [def] listing orders
+```
+
+Each request sees only its own value, even when they run at the same time.
+
+## A background job with its own context
+
+```kotlin
+val job = RequestContext.run(mapOf("job" to "nightly")) {
+    audit.log("starting")                                      // the log line carries the job name, not a request id
+    RequestContext["job"]
+}
+```
+
+## Coroutines
+
+`RequestContext.runSuspending` is the coroutine version. The context follows the coroutine onto whatever thread runs it, so `withContext(Dispatchers.IO)` keeps the values:
+
+```kotlin
+suspend fun reindex() = RequestContext.runSuspending(mapOf("job" to "reindex")) {
+    withContext(Dispatchers.IO) { RequestContext["job"] }      // "reindex"
+}
+```
+
+## Test it
+
+```kotlin
+@Test fun `the request id follows the request into a service`() {
+    Testing.createModule<AppModule>().use { m ->
+        val s = m.startHttp(JdkHttpAdapter(0)) {
+            useRequestContext { request -> mapOf("requestId" to (request.header("x-request-id") ?: "none")) }
+        }
+        s.get("/orders", mapOf("x-request-id" to "abc")).expectBodyContains("[abc] listing orders")
+        assertEquals(null, RequestContext["requestId"])            // outside a request the context is empty
+    }
+}
+```
 
 
 ## Read more

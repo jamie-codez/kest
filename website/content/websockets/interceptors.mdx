@@ -4,28 +4,99 @@ description: "Wrap message handlers: time them, log them, change their results."
 ---
 {/* gen-pages */}
 
-An [interceptor](/docs/concepts/interceptors) wraps a handler call, and it works for message handlers too: it runs before the handler, calls `next.handle()`, and sees the value the handler returns (which becomes the acknowledgement sent back to the client).
+An [interceptor](/docs/concepts/interceptors) wraps a handler call. For WebSocket events it runs before the handler, calls `next.handle()`, and sees the value the handler returns. That value becomes the acknowledgement sent back to the client under the same event name.
+
+## Time every event
 
 ```kotlin
 @Injectable
 class MessageTiming : Interceptor {
     private val log = Logger("WsTiming")
     override suspend fun intercept(ctx: ExecutionContext, next: CallHandler): Any? {
-        val t = System.nanoTime()
+        val started = System.nanoTime()
         try { return next.handle() }
-        finally { log.debug("${ctx.handler} took ${(System.nanoTime() - t) / 1_000_000} ms") }
+        finally { log.debug("${ctx.handler} took ${(System.nanoTime() - started) / 1_000_000} ms") }
+    }
+}
+```
+
+## Limit how fast one caller can send
+
+```kotlin
+@Injectable
+class MessageRateLimit : Interceptor {
+    private class Window(val start: Long, var count: Int)
+    private val windows = ConcurrentHashMap<String, Window>()
+
+    override suspend fun intercept(ctx: ExecutionContext, next: CallHandler): Any? {
+        val who = ctx.principal?.id ?: "anonymous"
+        val now = System.currentTimeMillis()
+        val window = windows.compute(who) { _, old ->
+            if (old == null || now - old.start >= 1_000) Window(now, 1) else old.also { it.count++ }
+        }!!
+        if (window.count > 5) throw TooManyRequestsException("slow down: 5 messages a second")
+        return next.handle()
+    }
+}
+```
+
+The limit is per principal. Without a guard that sets `ctx.principal`, every anonymous client shares one bucket, so put a guard in front of this gateway.
+
+## Use them on a gateway
+
+```kotlin
+@Injectable
+class TokenGuard : Guard {
+    override suspend fun canActivate(ctx: ExecutionContext): Boolean {
+        val token = ctx.request.query["token"]?.firstOrNull() ?: throw UnauthorizedException("token required")
+        ctx.principal = SimplePrincipal(token, if (token == "admin-token") setOf("ADMIN") else setOf("USER"))
+        return true
     }
 }
 
-@WebSocketGateway("/chat") @UseInterceptors(MessageTiming::class)
-class ChatGateway { ... }
+@WebSocketGateway("/chat")
+@UseGuards(TokenGuard::class)                                    // authenticates the handshake, so ctx.principal is set
+@UseInterceptors(MessageTiming::class, MessageRateLimit::class)
+class ChatGateway {
+    @SubscribeMessage("shout")
+    fun shout(text: String): String = text.uppercase()             // the return value is the acknowledgement
+}
 ```
 
-Typical uses: **metrics** per event (count messages, time handlers; see [Metrics](/docs/platform/metrics)), **auditing** who sent what, **rate limiting** a chatty client, or adding a field to every acknowledgement.
+## The client
 
-For flood control, count messages per `ctx.request` / connection inside an interceptor and throw `TooManyRequestsException`-style errors (an `HttpException` with status 429) when a client sends too many: the sender receives an `exception` message and other clients are unaffected.
+```js
+const ws = new WebSocket("ws://localhost:8080/chat?token=admin-token");
+ws.onopen = () => ws.send(JSON.stringify({ event: "shout", data: "hello" }));
+ws.onmessage = (m) => { const { event, data } = JSON.parse(m.data); console.log(event, data); };   // "shout" "HELLO"
+```
 
-The interceptor sees the handshake as the request, the handler name, and the annotations on the handler and gateway, like for HTTP. Attach to a gateway or a single handler with `@UseInterceptors`.
+## When a limit is hit
+
+The sender receives an `exception` message, and other clients are unaffected:
+
+```json
+{ "event": "exception", "data": { "status": 429, "message": "slow down: 5 messages a second" } }
+```
+
+An unexpected error is logged and sent as `{ "status": 500, "message": "Internal server error" }`, and the detail stays on the server.
+
+## Start the WebSocket server
+
+A gateway needs the WebSocket server, which the WebSocket module provides through `forRoot()`. Import it when the application starts, then serve it on your HTTP adapter:
+
+```kotlin
+val app = Kest.run<AppModule> { import(WebSocketModule.forRoot()) }
+app.http(NettyHttpAdapter(8080)) { useWebSockets() }
+```
+
+## Test it
+
+`DocsWebSocketTest` in `examples/platform-tests/src/test/kotlin/plat/DocsExamplesTest.kt` connects a WebSocket client to the gateway above: it checks the acknowledgement, and that the sixth message in one second is refused with status 429.
+
+## Where they attach
+
+The interceptor sees the handshake as its request, the handler name, and the annotations on the handler and gateway, like for HTTP. Attach one to a whole gateway with `@UseInterceptors` on the class, or to a single handler on the method.
 
 
 ## Read more

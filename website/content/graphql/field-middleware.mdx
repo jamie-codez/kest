@@ -2,13 +2,11 @@
 title: "Field middleware"
 description: "Wrap every resolver call: timing, logging, caching."
 ---
-{/* gen-pages */}
 
 Middleware wraps **every** resolver method (`@Query`, `@Mutation`, `@Subscription`, `@ResolveField`). It sees the field and decides what happens around `next()`:
 
 ```kotlin
 useGraphQL {
-    schema = SDL
     middleware { env, next ->
         val start = System.nanoTime()
         try { next() }
@@ -17,9 +15,55 @@ useGraphQL {
 }
 ```
 
+`env` is the `DataFetchingEnvironment` from graphql-java, so `env.field.name` is the field being resolved. `next()` runs the resolver and returns its value.
+
+## Timing every field
+
+```kotlin
+@Resolver
+class ProductResolver {
+    @Query fun greeting(): String = "hi"
+    @Mutation fun addProduct(input: NewProduct): String = "added ${input.name}"
+}
+```
+
+With the middleware above, each resolver call writes one log line with the field's name and its duration: a `{ greeting }` query logs `greeting`, and a `mutation { addProduct(...) }` logs `addProduct`. Each resolver call is one middleware call, in the order the requests arrive.
+
+## Answering from a cache
+
+A middleware may return a value without calling `next()`. The resolver then does not run at all:
+
+```kotlin
+private val cache = ConcurrentHashMap<String, Any?>()
+
+useGraphQL {
+    middleware { env, next ->
+        cache.getOrPut(env.field.name) { next() }      // the resolver runs once per field; later calls read the cache
+    }
+}
+```
+
+Three identical `{ price }` queries run the resolver once. Use a cache key that includes the arguments (for example `env.field.name + env.arguments`) when the answer depends on them, and a time limit when the data changes.
+
+## Order and errors
+
 Several `middleware { }` blocks run in the order you add them, the first being outermost. A middleware may change the result, return a cached value without calling `next()`, or throw (the error reaches the client like any resolver error).
 
 It does **not** run for plain property reads (a `name` field on a returned object); only for resolver methods. To affect specific fields only, use a [directive](/docs/graphql/directives).
+
+## Test it
+
+```kotlin
+@Test fun `the middleware sees each resolver call, and a cache skips the resolver`() {
+    val cache = ConcurrentHashMap<String, Any?>()
+    val m = Testing.createModule<AppModule>()
+    val s = m.startHttp(NettyHttpAdapter(0)) { useGraphQL {
+        middleware { env, next -> cache.getOrPut(env.field.name) { next() } }
+    } }
+    repeat(3) { assertTrue("9.99" in s.post("/graphql", Json.stringify(mapOf("query" to "{ price }"))).text) }
+    assertEquals(1, PriceResolver.hits.get())                // the resolver ran once
+}
+```
 
 
 ## Read more

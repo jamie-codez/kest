@@ -2,7 +2,6 @@
 title: "Primitives"
 description: "Tools, resources and prompts."
 ---
-{/* gen-pages */}
 
 MCP has three building blocks. Choosing the right one makes your server easy for an assistant to use.
 
@@ -36,13 +35,36 @@ Parameter names and types become the tool's **JSON schema**; **non-nullable para
 
 Set the hints honestly: `readOnly = true` for lookups, `destructive = true` for deletes or irreversible changes. Assistants use them to decide when to ask the human first.
 
+What an assistant receives for `find_product` (trimmed):
+
+```json
+{
+  "name": "find_product",
+  "description": "Looks a product up by SKU",
+  "inputSchema": { "type": "object", "properties": { "sku": { "type": "string" } }, "required": ["sku"] },
+  "annotations": { "readOnlyHint": true, "destructiveHint": false }
+}
+```
+
 ## Resources
 
 Data the assistant **reads** rather than calls: a document, a report, a config. Each has a fixed **URI** (`inventory://low-stock`) and a MIME type (`application/json` by default). Use resources for reference data that does not need arguments.
 
+```kotlin
+@McpResource(uri = "config://shipping", name = "Shipping rules", mimeType = "text/plain")
+fun shippingRules(): String = "Orders over 50 ship free. Everything else ships in 3 days."
+```
+
 ## Prompts
 
 A **prompt** is a template the *user* picks in their assistant ("Restock plan for ..."). It returns text (a plain `String` becomes one user message) or several `PromptMessage(role, text)` messages. They guide the assistant to use your tools and resources well.
+
+```kotlin
+@McpPrompt("restock_plan", "Drafts a restock plan")
+fun plan(category: String): String = "Plan a restock for $category using the inventory://low-stock resource."
+// prompts/get with {"category": "tools"} returns one user message:
+// "Plan a restock for tools using the inventory://low-stock resource."
+```
 
 ## Which to choose
 
@@ -51,6 +73,16 @@ A **prompt** is a template the *user* picks in their assistant ("Restock plan fo
 - A **starting question** for people → prompt.
 
 Not supported: resource templates (URIs with parameters) and subscriptions.
+
+## Test it
+
+```kotlin
+val mcp = McpTestClient(module.get<McpServer>())
+assertEquals(listOf("sku"), (mcp.tools().single { it["name"] == "find_product" }["inputSchema"] as Map<*, *>)["required"])
+assertTrue("B2" in mcp.read("inventory://low-stock"))
+assertEquals("user" to "Plan a restock for tools using the inventory://low-stock resource.",
+    mcp.prompt("restock_plan", mapOf("category" to "tools")).single())
+```
 
 
 ## Read more
