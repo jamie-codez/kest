@@ -20,9 +20,23 @@ internal object Soft {
     /** [q] restricted to rows that are not soft-deleted (unchanged for entities without a `@DeleteDate`). */
     fun scope(meta: EntityMeta<*>, q: Query): Query {
         val d = meta.deleteColumn ?: return q
-        return q.cached("soft-scope") {
+        return q.cached("soft-scope:${meta.type.qualifiedName}") {
             val alive = Cmp(d.property, Op.IS_NULL)
             Query(if (q.where == null) alive else And(listOf(q.where, alive)), q.order, q.limit, q.offset)
         }
+    }
+
+    /**
+     * [q] and its arguments restricted to the rows [meta] owns: not soft-deleted (unless [live] is false), and for a child of a
+     * table inheritance, of its kind. The kind is bound as one more argument, after [args].
+     */
+    fun <T : Any> scoped(meta: EntityMeta<T>, q: Query, args: Array<Any?>, live: Boolean = true): Pair<Query, Array<Any?>> {
+        val base = if (live) scope(meta, q) else q
+        val d = meta.discriminator ?: return base to args
+        val scoped = base.cached("kind:${meta.type.qualifiedName}:${args.size}") {
+            val kind = Cmp(d.column.property, Op.EQ, args.size)
+            Query(base.where?.let { And(listOf(it, kind)) } ?: kind, base.order, base.limit, base.offset)
+        }
+        return scoped to (args + d.value)
     }
 }
