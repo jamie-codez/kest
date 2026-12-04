@@ -74,6 +74,20 @@ class GrpcMetadata(val headers: Map<String, String>, val deadline: Deadline? = n
     fun remaining(): java.time.Duration? = deadline?.let { java.time.Duration.ofNanos(it.timeRemaining(TimeUnit.NANOSECONDS)) }
 }
 
+/**
+ * The transport context of a gRPC call, for a `@Ctx` / `@Context` parameter (or a parameter of this type): the service and method
+ * called, and the [metadata] of the call.
+ */
+class GrpcContext(val service: String, val method: String, val metadata: GrpcMetadata)
+
+/**
+ * A class that serves gRPC methods: the entry point of a gRPC service, as a controller is for HTTP. Its `@GrpcMethod` handlers are
+ * served like any others; it is a stereotype of `@Injectable`, so it is listed in a module's `providers`.
+ */
+@io.kest.core.Injectable
+@Target(AnnotationTarget.CLASS) @Retention(AnnotationRetention.RUNTIME)
+annotation class Router
+
 /** A running gRPC server. [health] answers the standard health checks: every served service starts SERVING. */
 class RunningGrpc internal constructor(private val server: Server, val health: HealthStatusManager) : AutoCloseable {
     val port: Int get() = server.port
@@ -169,6 +183,10 @@ fun Container.grpc(port: Int, schema: ProtoSchema, tls: GrpcTls? = null, reflect
             b.method.params.forEachIndexed { i, p ->
                 args[i] = when {
                     p.type.classifier == GrpcMetadata::class -> GrpcMetadata(caller.headers, caller.deadline)
+                    p.type.classifier == GrpcContext::class || p.annotations.any { it is io.kest.microservices.Ctx || it is io.kest.microservices.Context } -> {
+                        val (service, method) = path.trim('/').split('/', limit = 2).let { it[0] to it.getOrElse(1) { "" } }
+                        GrpcContext(service, method, GrpcMetadata(caller.headers, caller.deadline))
+                    }
                     used -> null
                     else -> { used = true
                         if (inbox == null) fromMap(unaryRequest ?: emptyMap(), p.type).let { ctx.piped(it, ParamKind.BODY, p.name, p.type) ?: it }

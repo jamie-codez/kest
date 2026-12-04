@@ -245,7 +245,12 @@ class QueueService(private val container: Container, val store: QueueStore, priv
     override fun onApplicationShutdown(signal: String?) { running.set(false); supervisors.forEach { it.stop() }; store.close() }
 }
 
-class QueueOptions { var store: QueueStore = InMemoryQueueStore() }
+class QueueOptions {
+    var store: QueueStore = InMemoryQueueStore()
+    /** How many times a subscriber of the [QueueEventBus] is tried again after a failed delivery, and how long it waits in between. */
+    var eventBusRetries: Int = 3
+    var eventBusRetryDelay: java.time.Duration = java.time.Duration.ofMillis(100)
+}
 
 /** NestJS `BullModule.forRoot(...)`. */
 @Module(global = true)
@@ -256,10 +261,13 @@ class QueueModule {
         @JvmStatic fun registerAsync(configure: QueueOptions.(io.kest.core.Resolver) -> Unit): DynamicModule = forRootAsync(configure)
         @JvmStatic fun forRoot(configure: QueueOptions.() -> Unit = {}): DynamicModule {
             val o = QueueOptions().apply(configure)
-            return DynamicModule(QueueModule::class, listOf(ProviderDef(type = QueueService::class, factory = { r -> QueueService(r.get(Container::class), o.store) { r.get(io.kest.http.Codec::class) } })))
+            return DynamicModule(QueueModule::class, listOf(
+                ProviderDef(type = QueueService::class, factory = { r -> QueueService(r.get(Container::class), o.store) { r.get(io.kest.http.Codec::class) } }),
+                ProviderDef(type = QueueEventBus::class, factory = { QueueEventBus(o.eventBusRetries, o.eventBusRetryDelay) }),
+            ))
         }
         @JvmStatic fun forRootAsync(configure: QueueOptions.(io.kest.core.Resolver) -> Unit): DynamicModule =
-            DynamicModule.async(QueueModule::class, listOf(QueueService::class)) { r -> forRoot { configure(r) } }
+            DynamicModule.async(QueueModule::class, listOf(QueueService::class, QueueEventBus::class)) { r -> forRoot { configure(r) } }
         @kotlin.jvm.JvmName("typedAsync")
         inline fun <reified A : Any> forRootAsync(crossinline configure: QueueOptions.(A) -> Unit): DynamicModule = forRootAsync { r -> configure(r.get(A::class)) }
         @JvmStatic fun forRoot(configure: java.util.function.Consumer<QueueOptions>): DynamicModule = forRoot { configure.accept(this) }

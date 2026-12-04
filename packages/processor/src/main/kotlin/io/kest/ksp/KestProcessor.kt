@@ -24,6 +24,7 @@ class KestProcessor(codegen: CodeGenerator, logger: KSPLogger) : SymbolProcessor
         ValidationContributor(),   // io.kest.validation: constraint annotations
         OrmContributor(),          // io.kest.orm: @Entity mappers, @Repository implementations
         TransactionalContributor(),// io.kest.orm: @Transactional wrapper subclasses
+        HandlerContributor(),      // io.kest.microservices: @MessagePattern / @EventPattern / @Ctx only in @Handler or @Controller classes
         // OpenApiContributor(), TransformerContributor() ... as those packages arrive
     )
 

@@ -1,5 +1,7 @@
 package ms.docs
 
+import io.kest.microservices.Handler
+
 import io.kest.core.Injectable
 import io.kest.core.Kest
 import io.kest.core.Module
@@ -50,7 +52,7 @@ class MemBusClient : ClientTransport {
 
 data class MemOrder(val id: String = "", val total: Int = 0)
 
-@Injectable
+@Handler
 class MemHandlers {
     companion object { val placed: MutableList<String> = CopyOnWriteArrayList() }
     @MessagePattern("orders.find") fun find(id: String): MemOrder = MemOrder(id, 42)

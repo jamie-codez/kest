@@ -37,6 +37,20 @@ annotation class Payload(val value: String = "")
 @Target(AnnotationTarget.VALUE_PARAMETER) @Retention(AnnotationRetention.RUNTIME)
 annotation class Ctx
 
+/** The same as [Ctx], under NestJS's name: `fun f(@Context ctx: RmqContext)`. */
+@Discoverable
+@Target(AnnotationTarget.VALUE_PARAMETER) @Retention(AnnotationRetention.RUNTIME)
+annotation class Context
+
+/**
+ * A class that handles messages and events, as a controller handles HTTP requests: `@Handler class OrderHandler(...) { @MessagePattern("order.get") fun get(...) }`.
+ * Guards, interceptors, filters, pipes and pre-request hooks apply to its handlers as they do to controllers. [MessagePattern], [EventPattern],
+ * [Ctx] and [Context] are allowed only in a class that is `@Handler` or `@Controller`; the build reports any other place.
+ */
+@Injectable
+@Target(AnnotationTarget.CLASS) @Retention(AnnotationRetention.RUNTIME)
+annotation class Handler
+
 /** Add a parameter of this type to a handler to learn where the message came from. */
 class MessageContext(val pattern: String, val transport: String, val context: Any? = null)
 
@@ -120,6 +134,15 @@ class MessageMeta(val transport: String, val context: Any? = null, private val s
     }
 }
 
+/**
+ * Carries request-scoped values (trace context, for one) across a message. The sending side [inject]s them into the message headers;
+ * the receiving side [wrap]s the handler, so the handler runs with them in effect. Tracing in the opentelemetry package is one such propagator.
+ */
+interface MessagePropagator {
+    fun inject(headers: MutableMap<String, String>)
+    fun <T> wrap(headers: Map<String, String>, block: () -> T): T
+}
+
 /** The receiving side of a transport: moves envelope strings from the wire to [handler] and the answers back. */
 interface MicroserviceTransport : AutoCloseable {
     val name: String
@@ -153,6 +176,7 @@ class MessageRouter(
     private val transportName: String = "",
     private val pipeline: HandlerPipeline? = null,
     private val eventRetry: HandlerRetry = HandlerRetry.NONE,
+    private val propagators: List<MessagePropagator> = emptyList(),
 ) {
     private val log = Logger("Microservice")
     private val requests = HashMap<String, BoundMethod<MessagePattern>>()
@@ -205,7 +229,17 @@ class MessageRouter(
     }
 
     /** Runs [body] inside the guards / interceptors / filters / pipes pipeline (if any); message headers play the role of request headers. */
-    private fun guarded(b: BoundMethod<*>, msg: Envelope.Parsed, pattern: String, meta: MessageMeta, body: suspend (HttpContext?) -> Any?): Any? {
+    private fun guarded(b: BoundMethod<*>, msg: Envelope.Parsed, pattern: String, meta: MessageMeta, body: suspend (HttpContext?) -> Any?): Any? =
+        propagated(msg.headers) { guardedBody(b, msg, pattern, meta, body) }
+
+    /** Runs [block] inside every propagator, the first one outermost. */
+    private fun propagated(headers: Map<String, String>, block: () -> Any?): Any? {
+        var run: () -> Any? = block
+        for (propagator in propagators.asReversed()) { val inner = run; run = { propagator.wrap(headers) { inner() } } }
+        return run()
+    }
+
+    private fun guardedBody(b: BoundMethod<*>, msg: Envelope.Parsed, pattern: String, meta: MessageMeta, body: suspend (HttpContext?) -> Any?): Any? {
         val p = pipeline ?: return runSuspend { body(null) }
         val request = HttpRequest(HttpMethod.POST, "/$pattern", headers = msg.headers.entries.associate { it.key.lowercase() to listOf(it.value) })
         return runSuspend { p.run(b, request, codec) { ctx -> body(ctx) } }
@@ -218,7 +252,7 @@ class MessageRouter(
             val kind = p.type.classifier as? KClass<*>
             args[i] = when {
                 kind == MessageContext::class -> ctx
-                p.annotations.any { it is Ctx } -> meta.context ?: ctx
+                p.annotations.any { it is Ctx || it is Context } -> meta.context ?: ctx
                 meta.context != null && kind != null && kind.isInstance(meta.context) -> meta.context
                 p.annotations.any { it is Payload } -> {
                     val name = (p.annotations.first { it is Payload } as Payload).value
@@ -248,8 +282,8 @@ class RunningMicroservice(private val transport: MicroserviceTransport, val patt
  * Starts listening for messages on [transport], like `app.connectMicroservice(...)` + `app.startAllMicroservices()`. The same container can
  * also serve HTTP (a hybrid application): call `container.http(...)` as well. [retry] applies to event handlers.
  */
-fun Container.microservice(transport: MicroserviceTransport, retry: HandlerRetry = HandlerRetry.NONE, configure: PipelineConfig.() -> Unit = {}): RunningMicroservice {
-    val router = MessageRouter(this, get(Codec::class), transport.name, HandlerPipeline(this, PipelineConfig().apply(configure)), retry)
+fun Container.microservice(transport: MicroserviceTransport, retry: HandlerRetry = HandlerRetry.NONE, propagators: List<MessagePropagator> = emptyList(), configure: PipelineConfig.() -> Unit = {}): RunningMicroservice {
+    val router = MessageRouter(this, get(Codec::class), transport.name, HandlerPipeline(this, PipelineConfig().apply(configure)), retry, propagators)
     transport.listen(router.patterns) { text, meta -> router.handle(text, meta) }
     Logger("Microservice").log("${transport.name} microservice listening for ${router.patterns.sorted()}")
     return RunningMicroservice(transport, router.patterns)
@@ -264,8 +298,25 @@ object Microservices {
 
 /** NestJS `ClientProxy`: send requests and events to another service over a transport. */
 @Provided
-class ClientProxy(private val transport: ClientTransport, private val codec: () -> Codec, private val defaultTimeout: Duration = Duration.ofSeconds(10)) : AutoCloseable {
+class ClientProxy @JvmOverloads constructor(
+    private val transport: ClientTransport,
+    private val codec: () -> Codec,
+    private val defaultTimeout: Duration = Duration.ofSeconds(10),
+    private val propagators: List<MessagePropagator> = emptyList(),
+    /** How many events are kept while the broker is down, sent by the next send, emit or [flush]. 0 keeps none: an event sent while the broker is down is lost. */
+    private val emitBuffer: Int = 0,
+) : AutoCloseable {
     private var connected = false
+    private class Unsent(val pattern: String, val data: String, val headers: Map<String, String>)
+    private val unsent = java.util.concurrent.ConcurrentLinkedQueue<Unsent>()
+
+    /** The headers of one outgoing message: the proxy's own, the call's, and what the propagators add (trace context). */
+    private fun outgoing(extra: Map<String, String>): Map<String, String> {
+        val all = LinkedHashMap<String, String>(headers)
+        all.putAll(extra)
+        propagators.forEach { it.inject(all) }
+        return all
+    }
 
     /** Sent with every request and event, e.g. `proxy.headers["authorization"] = "Bearer ..."`; guards on the receiving side see them as request headers. */
     val headers: MutableMap<String, String> = ConcurrentHashMap()
@@ -275,9 +326,10 @@ class ClientProxy(private val transport: ClientTransport, private val codec: () 
     /** Sends a request and decodes the answer as [type]. Throws [RpcException] if the handler failed or the call timed out. */
     @JvmOverloads
     fun <T> send(pattern: String, data: Any?, type: KType?, timeout: Duration = defaultTimeout, extraHeaders: Map<String, String> = emptyMap()): T? {
+        if (emitBuffer > 0) flush()
         connect()
         val id = UUID.randomUUID().toString()
-        val reply = try { transport.request(Patterns.normalize(pattern), id, encode(data), timeout, headers + extraHeaders) } catch (e: TimeoutException) { throw RpcException("No answer for '$pattern' within ${timeout.toMillis()} ms", 408) }
+        val reply = try { transport.request(Patterns.normalize(pattern), id, encode(data), timeout, outgoing(extraHeaders)) } catch (e: TimeoutException) { throw RpcException("No answer for '$pattern' within ${timeout.toMillis()} ms", 408) }
         val msg = Envelope.parse(reply)
         msg.error?.let { throw RpcException(it["message"]?.toString() ?: "remote error", (it["status"] as? Number)?.toInt(), it["error"]) }
         val json = msg.responseJson ?: return null
@@ -315,7 +367,7 @@ class ClientProxy(private val transport: ClientTransport, private val codec: () 
     fun <T : Any> send(pattern: String, data: Any?, type: Class<T>): T? {
         connect()
         val id = UUID.randomUUID().toString()
-        val reply = try { transport.request(Patterns.normalize(pattern), id, encode(data), defaultTimeout, headers) } catch (e: TimeoutException) { throw RpcException("No answer for '$pattern' within ${defaultTimeout.toMillis()} ms", 408) }
+        val reply = try { transport.request(Patterns.normalize(pattern), id, encode(data), defaultTimeout, outgoing(emptyMap())) } catch (e: TimeoutException) { throw RpcException("No answer for '$pattern' within ${defaultTimeout.toMillis()} ms", 408) }
         val msg = Envelope.parse(reply)
         msg.error?.let { throw RpcException(it["message"]?.toString() ?: "remote error", (it["status"] as? Number)?.toInt(), it["error"]) }
         val json = msg.responseJson ?: return null
@@ -323,7 +375,28 @@ class ClientProxy(private val transport: ClientTransport, private val codec: () 
     }
 
     /** Fire and forget: handlers annotated `@EventPattern` run; nothing comes back. */
-    fun emit(pattern: String, data: Any? = null) { connect(); transport.publish(Patterns.normalize(pattern), encode(data), headers.toMap()) }
+    fun emit(pattern: String, data: Any? = null) {
+        val msg = Unsent(Patterns.normalize(pattern), encode(data), outgoing(emptyMap()))
+        if (emitBuffer == 0) { connect(); transport.publish(msg.pattern, msg.data, msg.headers); return }
+        flush()
+        if (!trySend(msg)) {
+            if (unsent.size >= emitBuffer) throw RpcException("Could not send '$pattern': the broker is down and the buffer of $emitBuffer events is full", 503)
+            unsent += msg
+        }
+    }
+
+    private fun trySend(m: Unsent): Boolean = try { connect(); transport.publish(m.pattern, m.data, m.headers); true } catch (e: Exception) { false }
+
+    /** Sends the events kept while the broker was down, in the order they were emitted. Returns how many were sent; stops at the first failure. */
+    fun flush(): Int {
+        var sent = 0
+        while (true) {
+            val next = unsent.peek() ?: break
+            if (!trySend(next)) break
+            unsent.poll(); sent++
+        }
+        return sent
+    }
     fun emit(pattern: Map<String, Any?>, data: Any? = null) = emit(Patterns.of(pattern), data)
 
     private fun encode(data: Any?): String = if (data == null) "null" else String(codec().encode(data, null))
@@ -339,7 +412,12 @@ class Clients(private val proxies: Map<String, ClientProxy>) : OnApplicationShut
 
 class ClientsOptions {
     internal val clients = LinkedHashMap<String, ClientTransport>()
+    internal val propagators = mutableListOf<MessagePropagator>()
     var timeout: Duration = Duration.ofSeconds(10)
+    /** Events kept while a broker is down and sent once it is back (see [ClientProxy]). 0, the default, keeps none. */
+    var emitBuffer: Int = 0
+    /** Adds a [MessagePropagator] to every client: trace context, for example, goes into each message's headers. */
+    fun propagate(propagator: MessagePropagator) { propagators += propagator }
     fun client(name: String, transport: ClientTransport) { clients[name] = transport }
     /** The client for a transport options object: `client("USERS", TcpOptions(4000))`. */
     fun client(name: String, options: MicroserviceOptions) { clients[name] = options.createClient() }
@@ -357,7 +435,7 @@ class ClientsModule {
         @JvmStatic fun registerAsync(configure: (Resolver) -> ClientsOptions): DynamicModule =
             DynamicModule(ClientsModule::class, listOf(ProviderDef(type = Clients::class, factory = { r ->
                 val o = configure(r)
-                Clients(o.clients.mapValues { (_, t) -> ClientProxy(t, { r.get(Codec::class) }, o.timeout) })
+                Clients(o.clients.mapValues { (_, t) -> ClientProxy(t, { r.get(Codec::class) }, o.timeout, o.propagators.toList(), o.emitBuffer) })
             })))
 
         @JvmStatic fun register(configure: java.util.function.Consumer<ClientsOptions>): DynamicModule = register { configure.accept(this) }
