@@ -1,0 +1,33 @@
+---
+title: "Tutorials"
+description: "Fifteen NestJS tutorials rebuilt with Kest, each a runnable package with a test that runs it over HTTP, sockets or a broker."
+---
+{/* gen-pages */}
+
+Each tutorial follows a NestJS tutorial: the same application, built with Kest. Every one is a package under `examples/tutorials/src/main/kotlin/tutorials/` with a test under `src/test/kotlin/tutorials/` that runs it. 
+| # | Tutorial | Package | Needs |
+|---|---|---|---|
+| 1 | [REST API with JWT](/docs/tutorials/rest-jwt) | `restjwt` | nothing (in-memory H2) |
+| 2 | [Google sign-in](/docs/tutorials/google-login) | `googlelogin` | nothing |
+| 3 | [MongoDB CRUD](/docs/tutorials/mongodb-crud) | `mongocrud` | MongoDB replica set on port 57017 |
+| 4 | [GraphQL API](/docs/tutorials/graphql-api) | `graphql` | nothing |
+| 5 | [E-commerce backend](/docs/tutorials/ecommerce) | `ecommerce` | nothing |
+| 6 | [Multi-tenant SaaS](/docs/tutorials/multi-tenant) | `tenants` | nothing |
+| 7 | [Project board with live updates](/docs/tutorials/project-board-sse) | `pm` | nothing |
+| 8 | [Realtime chat](/docs/tutorials/realtime-chat) | `chat` | nothing |
+| 9 | [Booking system](/docs/tutorials/booking) | `booking` | nothing |
+| 10 | [Background jobs](/docs/tutorials/background-jobs) | `jobs` | nothing |
+| 11 | [File uploads](/docs/tutorials/file-uploads) | `uploads` | nothing |
+| 12 | [Payments with signed webhooks](/docs/tutorials/payments-webhooks) | `payments` | nothing |
+| 13 | [AI chat backend](/docs/tutorials/ai-chat) | `aichat` | nothing (a scripted model) |
+| 14 | [MCP server](/docs/tutorials/mcp-server) | `mcp` | nothing |
+| 15 | [RabbitMQ microservices](/docs/tutorials/rabbitmq-services) | `rabbit` | RabbitMQ on port 55672 |
+
+Start the test containers with `tools/test-infra.sh up brokers` (RabbitMQ) and `tools/test-infra.sh up db` (MongoDB). A tutorial whose service is not running is skipped, and the test output says why.
+
+## Where NestJS and Kest differ
+
+The tutorials keep the NestJS structure: a module, controllers, providers, guards and pipes. Three things are simpler on purpose:
+
+- **Databases.** Where NestJS uses PostgreSQL, the SQL tutorials use H2 in memory with Ktorm, so they run anywhere. Only the JDBC URL changes for PostgreSQL.
+- **Tests.** Each tutorial has a test that walks the whole flow over HTTP or a socket, rather than a unit test per class.

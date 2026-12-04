@@ -16,7 +16,7 @@ import kotlin.test.*
 
 data class OrderPlaced(val id: String, val total: Int)
 
-@Injectable
+@Handler
 class NestOrderHandlers {
     val placed = CopyOnWriteArrayList<OrderPlaced>()
     val flakyTries = AtomicInteger()

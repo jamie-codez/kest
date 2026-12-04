@@ -36,7 +36,7 @@ class Denied : RuntimeException("denied")
     override suspend fun catch(exception: Throwable, ctx: ExecutionContext) = HttpResponse(403, body = "custom: ${exception.message} in ${ctx.handler}".toByteArray())
 }
 
-@Injectable @UseGuards(TokenGuard::class)
+@Handler @UseGuards(TokenGuard::class)
 class SecureService {
     @MessagePattern("secure.hello") fun hello(name: String) = "hi $name"
     @Role("ADMIN") @MessagePattern("secure.admin") fun admin() = "admin ok"

@@ -220,6 +220,10 @@ class ConfigService(private val values: Map<String, String>, private val prefix:
 @Module(global = true)
 class ConfigModule {
     companion object {
+        @JvmStatic fun register(configure: ConfigOptions.() -> Unit = {}): DynamicModule = forRoot(configure)
+        @JvmStatic fun forRootAsync(configure: ConfigOptions.(io.kest.core.Resolver) -> Unit): DynamicModule =
+            DynamicModule.async(ConfigModule::class, listOf(ConfigService::class)) { r -> forRoot { configure(r) } }
+        @JvmStatic fun registerAsync(configure: ConfigOptions.(io.kest.core.Resolver) -> Unit): DynamicModule = forRootAsync(configure)
         @JvmStatic fun forRoot(configure: ConfigOptions.() -> Unit = {}): DynamicModule {
             val options = ConfigOptions().apply(configure)
             val service = ConfigService(load(options))

@@ -136,6 +136,8 @@ class TracedAspect(private val tracing: Tracing) : AspectWrapper {
 @Module(global = true)
 class OpenTelemetryModule {
     companion object {
+        @JvmStatic fun register(configure: TracingOptions.() -> Unit): DynamicModule = forRoot(configure)
+        @JvmStatic fun registerAsync(configure: TracingOptions.(io.kest.core.Resolver) -> Unit): DynamicModule = forRootAsync(configure)
         @JvmStatic fun forRootAsync(configure: TracingOptions.(io.kest.core.Resolver) -> Unit): DynamicModule =
             DynamicModule.async(OpenTelemetryModule::class, listOf(Tracing::class, TracedAspect::class)) { r -> forRoot { configure(r) } }
         @kotlin.jvm.JvmName("typedAsync")

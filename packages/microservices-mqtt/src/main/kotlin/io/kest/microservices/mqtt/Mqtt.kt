@@ -53,7 +53,7 @@ class MqttServer @JvmOverloads constructor(
     private var mqtt: ResilientMqtt? = null
     private val client get() = mqtt?.client
 
-    override fun listen(patterns: Set<String>, handler: (String, MessageMeta) -> String?) {
+    override fun listen(patterns: Set<String>, handler: (String, MessageMeta) -> Sequence<String>?) {
         val m = withRetries("connecting to MQTT at $url", retryAttempts, retryDelay) { connect(url, user, password, "kest-srv") }; mqtt = m; val c = m.client
         for (p in patterns) m.subscribe(p) { topic, msg ->
             Thread.ofVirtual().start {
@@ -62,7 +62,7 @@ class MqttServer @JvmOverloads constructor(
                     val meta = MessageMeta(name, MqttContext(topic, msg.qos, msg.isRetained))
                     val resp = handler(text, meta)
                     val replyTo = Envelope.parse(text).replyTo
-                    if (resp != null && replyTo != null) c.publish(replyTo, message(resp))
+                    if (resp != null && replyTo != null) resp.forEach { c.publish(replyTo, message(it)) }
                     meta.settle()
                 } catch (e: Exception) { io.kest.core.Logger("MqttServer").error("Handler error: $e") }
             }
@@ -92,6 +92,12 @@ class MqttClientTransport @JvmOverloads constructor(
         val f = pending.expect(id)
         client!!.publish(pattern, message(Envelope.request(pattern, id, dataJson, replyTopic, headers)))
         return pending.await(id, f, timeout)
+    }
+
+    override fun requestStream(pattern: String, id: String, dataJson: String, timeout: Duration, headers: Map<String, String>): Sequence<String> {
+        val replies = pending.expectStream(id, timeout)
+        client!!.publish(pattern, message(Envelope.request(pattern, id, dataJson, replyTopic, headers)))
+        return replies
     }
 
     override fun publish(pattern: String, dataJson: String, headers: Map<String, String>) { client!!.publish(pattern, message(Envelope.request(pattern, null, dataJson, null, headers))) }

@@ -65,7 +65,7 @@ class RedisServer @JvmOverloads constructor(private val host: String = "localhos
     private var subscriber: ResilientSubscriber? = null
     private val pool by lazy { JedisPool(host, port) }
 
-    override fun listen(patterns: Set<String>, handler: (String, MessageMeta) -> String?) {
+    override fun listen(patterns: Set<String>, handler: (String, MessageMeta) -> Sequence<String>?) {
         if (patterns.isEmpty()) return
         subscriber = ResilientSubscriber(host, port, password, patterns.toTypedArray(), { channel, message ->
             Thread.ofVirtual().start {
@@ -73,7 +73,7 @@ class RedisServer @JvmOverloads constructor(private val host: String = "localhos
                     val replyTo = Envelope.parse(message).replyTo ?: "$channel.reply"
                     val meta = MessageMeta(name, RedisContext(channel, replyTo))
                     val resp = handler(message, meta)
-                    if (resp != null) pool.resource.use { it.publish(replyTo, resp) }
+                    resp?.forEach { answer -> pool.resource.use { it.publish(replyTo, answer) } }
                     meta.settle()
                 } catch (e: Exception) { io.kest.core.Logger("RedisServer").error("Handler error: $e") }
             }
@@ -99,6 +99,12 @@ class RedisClient @JvmOverloads constructor(private val host: String = "localhos
         val f = pending.expect(id)
         pool.resource.use { it.publish(pattern, Envelope.request(pattern, id, dataJson, replyChannel, headers)) }
         return pending.await(id, f, timeout)
+    }
+
+    override fun requestStream(pattern: String, id: String, dataJson: String, timeout: Duration, headers: Map<String, String>): Sequence<String> {
+        val replies = pending.expectStream(id, timeout)
+        pool.resource.use { it.publish(pattern, Envelope.request(pattern, id, dataJson, replyChannel, headers)) }
+        return replies
     }
 
     override fun publish(pattern: String, dataJson: String, headers: Map<String, String>) { pool.resource.use { it.publish(pattern, Envelope.request(pattern, null, dataJson, null, headers)) } }

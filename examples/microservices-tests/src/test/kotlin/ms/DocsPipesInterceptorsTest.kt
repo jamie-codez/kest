@@ -43,7 +43,7 @@ class DocRegisterDto(@NotBlank val name: String = "", @Size(min = 3) val code: S
         try { next.handle() } catch (e: IllegalArgumentException) { throw RpcException(e.message ?: "bad input", status = 422) }
 }
 
-@Injectable class DocUsers {
+@Handler class DocUsers {
     @UsePipes(ValidationPipe::class) @MessagePattern("doc.register")
     fun register(dto: DocRegisterDto): String = "registered ${dto.name}"
 

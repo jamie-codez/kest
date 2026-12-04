@@ -161,6 +161,7 @@ class SchedulerRegistry(private val container: Container) : OnApplicationBootstr
 @Module(global = true)
 class ScheduleModule {
     companion object {
+        @JvmStatic fun register(): DynamicModule = forRoot()
         @JvmStatic fun forRoot(): DynamicModule =
             DynamicModule(ScheduleModule::class, listOf(ProviderDef(type = SchedulerRegistry::class, factory = { r -> SchedulerRegistry(r.get(Container::class)) })))
     }

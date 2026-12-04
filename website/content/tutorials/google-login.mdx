@@ -1,0 +1,48 @@
+---
+title: "Google sign-in"
+description: "The client signs in with Google; the API verifies Google's ID token and issues its own tokens, linking accounts by email."
+---
+{/* gen-pages */}
+
+## What you build
+
+An API that accepts a Google ID token from the client, verifies it, creates or links the app user for that email, and returns the app's own tokens. The tutorial reuses the token service of the REST tutorial.
+
+## The code
+
+Everything is in `examples/tutorials/src/main/kotlin/tutorials/googlelogin/`.
+
+- `GoogleLogin.kt`: the tables, `GoogleIdTokenVerifier` (checks the RS256 signature, issuer and audience), `AccountStore.signIn` (links by email), `GoogleAuthController` and the module.
+- `src/test/kotlin/tutorials/googlelogin/GoogleLoginTest.kt`: signs tokens with a local RSA key.
+
+```kotlin
+@Controller("/auth")
+class GoogleAuthController(private val verifier: GoogleIdTokenVerifier, private val accounts: AccountStore) {
+    @Public @Post("/google")
+    fun google(@Body dto: GoogleDto): TokenPair = accounts.signIn(verifier.verify(dto.idToken)).let { tokens.pair(it) }
+}
+```
+
+## What the test proves
+
+- A token signed by someone else's key, issued to another app, expired, or for an email Google has not verified is refused with 401.
+- Signing in again with the same Google account gives the same app user.
+- A second Google account with the same verified email is linked to the same app user.
+- A different email is a different user.
+
+> In production the public key is Google's published certificate. The test uses a local key in its place, which is why the verifier takes the key as a parameter.
+
+## Run it
+
+```bash
+./gradlew :examples:tutorials:test --tests 'tutorials.googlelogin.*'
+```
+
+The test starts the application on a random port and talks to it over real HTTP. It needs no external service unless the tutorial says so.
+
+
+## Read more
+
+- [Tutorials overview](/docs/tutorials/overview)
+- [Validation](/docs/http/validation)
+- [Security](/docs/security/authentication)

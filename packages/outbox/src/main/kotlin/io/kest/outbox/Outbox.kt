@@ -172,6 +172,8 @@ class OutboxService(private val options: OutboxOptions) : OnApplicationBootstrap
 @Module(global = true)
 class OutboxModule {
     companion object {
+        @JvmStatic fun register(configure: OutboxOptions.() -> Unit): DynamicModule = forRoot(configure)
+        @JvmStatic fun registerAsync(configure: OutboxOptions.(io.kest.core.Resolver) -> Unit): DynamicModule = forRootAsync(configure)
         @JvmStatic fun forRoot(configure: OutboxOptions.() -> Unit = {}): DynamicModule {
             val options = OutboxOptions().apply(configure)
             return DynamicModule(OutboxModule::class, listOf(ProviderDef(type = OutboxService::class, factory = { OutboxService(options) })))

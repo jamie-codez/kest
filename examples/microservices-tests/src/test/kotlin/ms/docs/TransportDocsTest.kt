@@ -22,7 +22,7 @@ data class Order(val id: String = "", val total: Int = 0)
 data class OrderPlaced(val id: String = "", val total: Int = 0)
 
 // 1. The service: its handlers do not depend on the transport.
-@Injectable
+@Handler
 class OrderHandlers {
     companion object { val placed: MutableList<String> = CopyOnWriteArrayList() }
     @MessagePattern("orders.find") fun find(id: String): Order = Order(id, 42)

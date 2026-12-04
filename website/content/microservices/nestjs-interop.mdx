@@ -1,0 +1,42 @@
+---
+title: "NestJS interop"
+description: "A Kest service and a NestJS client talk to each other over TCP, in both directions, with NestJS 11."
+---
+
+Kest speaks the NestJS wire format for TCP, so a NestJS client can call a Kest service and a Kest client can call a NestJS service, with nothing special on either side.
+
+## A Kest service, called from NestJS
+
+```kotlin
+@Handler class SumHandler {
+    @MessagePattern("sum") fun sum(numbers: List<Int>): Int = numbers.sum()
+}
+```
+
+```js
+// NestJS 11 client
+const client = ClientProxyFactory.create({ transport: Transport.TCP, options: { host: '127.0.0.1', port } })
+const total = await lastValueFrom(client.send('sum', [1, 2, 3]))   // 6
+```
+
+## A NestJS service, called from Kest
+
+```js
+@Controller()
+class SumController {
+  @MessagePattern('sum')
+  sum(numbers) { return { sum: numbers.reduce((a, b) => a + b, 0) } }
+}
+```
+
+```kotlin
+val client = TcpClient("127.0.0.1", port)
+ClientProxy(client, { codec }).send<Map<String, Int>>("sum", listOf(1, 2, 3))   // {sum=6}
+```
+
+Both directions are tested against a real NestJS 11 peer. The NestJS project lives in `examples/microservices-tests/nest-interop` and runs as part of the test suite when Node is installed; without Node the tests are skipped.
+
+## What is not interoperable
+
+- **Streamed replies** are not checked against NestJS. See [streamed replies](/microservices/streaming-replies).
+- **Custom serializers** change the payload format, so both sides need the same one. See [custom serializers](/microservices/serializers).
