@@ -1,0 +1,35 @@
+---
+title: "Custom serializers"
+description: "Replace the payload codec for one client or one service: a serializer for a wire format, or a JSON shape a team agrees on."
+---
+
+A message's payload is encoded with the container's `Codec`, the same one HTTP uses. You can replace it for one client, or for one service, without touching the rest of the application.
+
+```kotlin
+class WrappingCodec(private val inner: Codec) : Codec {
+    override fun decode(bytes: ByteArray, type: KType): Any? {
+        val wrapped = (Json.parseObject(String(bytes)) as Map<*, *>)["wrapped"]
+        return inner.decode(Json.stringify(wrapped).toByteArray(), type)
+    }
+    override fun encode(value: Any, type: KType?): ByteArray =
+        """{"wrapped":${String(inner.encode(value, type))}}""".toByteArray()
+}
+
+// the service reads and writes the same format
+app.microservice(TcpServer(3001), codec = WrappingCodec(app.get(Codec::class)))
+
+// a client that sends it
+ClientsModule.register { client("ORDERS", TcpClient("localhost", 3001), WrappingCodec(inner)) }
+```
+
+## The rule for a serializer
+
+The message envelope carries the payload as JSON, so a serializer must write **JSON** (a value that can sit after `"data":` or `"response":`). Binary formats are carried as a JSON string, for example base64.
+
+Both ends must agree on the format. The payload-serializer test sends a call through a serializing client to a serializing service, and checks that the payload on the wire is the serializer's output.
+
+## Scope
+
+- `client(name, transport, serializer)` sets the codec for that client only.
+- `microservice(transport, codec = …)` sets it for that service only.
+- Without either, the container's `Codec` is used, so changing the JSON library changes every message.

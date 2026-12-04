@@ -1,0 +1,41 @@
+---
+title: "Tracing and buffered events"
+description: "One trace across services through a broker, and events kept while the broker is down, sent in order when it comes back."
+---
+
+## Trace context through the broker
+
+A `MessagePropagator` carries request-scoped values with each message. The sending side writes them into the message headers; the receiving side runs the handler with them in effect.
+
+`TracingMessagePropagator` in the opentelemetry module does this for the W3C trace context. The sending service writes a `traceparent` header, and the receiving service runs its handler in a consumer span that is a child of the sender's span.
+
+```kotlin
+// sending service
+ClientsModule.register {
+    client("BILLING", transport)
+    propagate(TracingMessagePropagator(tracing))
+}
+
+// receiving service
+app.microservice(transport, propagators = listOf(TracingMessagePropagator(tracing)))
+```
+
+The propagator test checks that the header carries the sender's trace id, and that a handler on the receiving side runs in that trace. A message without a `traceparent` starts a new trace.
+
+## Buffered events
+
+`emitBuffer` keeps events the broker refused while it is down. They are sent, in the order they were emitted, by the next `send`, `emit` or `flush()`.
+
+```kotlin
+ClientsModule.register {
+    emitBuffer = 1000
+    client("ORDERS", transport)
+}
+
+proxy.emit("order.created", order)   // kept if the broker is down
+proxy.flush()                        // sends what is kept, returns how many
+```
+
+- With `emitBuffer = 0` (the default) an event sent while the broker is down throws.
+- A full buffer refuses the event with a 503 `RpcException`, so the caller can decide what to do.
+- Events are not written to disk: a buffered event is lost if the process stops.

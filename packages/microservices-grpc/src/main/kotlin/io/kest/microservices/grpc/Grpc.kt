@@ -48,11 +48,15 @@ import io.kest.http.ParamKind
 import io.kest.http.PipelineConfig
 import io.kest.microservices.RpcException
 import java.io.InputStream
+import java.lang.reflect.Proxy
 import java.time.Duration
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.TimeUnit
+import kotlin.reflect.KClass
+import kotlin.reflect.KFunction
 import kotlin.reflect.KType
+import kotlin.reflect.full.memberFunctions
 import kotlin.reflect.typeOf
 
 /**
@@ -406,4 +410,41 @@ class GrpcClient(private val channel: ManagedChannel, private val schema: ProtoS
             return GrpcClient(channel, schema, codec)
         }
     }
+}
+
+/**
+ * A typed stub for a service: [S] is a Kotlin interface whose methods are the service's RPCs, found by name (`sayHello` calls `SayHello`).
+ * A method returning a `Sequence` is a server stream, one taking an `Iterable` is a client stream, and any other is a unary call. The
+ * types come from the interface, so the calls are checked by the compiler and need no generated code.
+ *
+ * ```
+ * interface Greeter { fun sayHello(request: HelloRequest): HelloReply; fun count(request: CountRequest): Sequence<Num> }
+ * val greeter = client.stub<Greeter>("Greeter")
+ * greeter.sayHello(HelloRequest("Ann", 1, emptyList(), Level.LOW)).message
+ * ```
+ */
+inline fun <reified S : Any> GrpcClient.stub(service: String): S = stub(S::class, service)
+
+fun <S : Any> GrpcClient.stub(type: KClass<S>, service: String): S {
+    val functions = type.memberFunctions.associateBy { it.name }
+    return Proxy.newProxyInstance(type.java.classLoader, arrayOf(type.java)) { proxy, method, args ->
+        when (method.name) {
+            "toString" -> return@newProxyInstance "gRPC stub for $service"
+            "hashCode" -> return@newProxyInstance System.identityHashCode(proxy)
+            "equals" -> return@newProxyInstance (proxy === args?.get(0))
+        }
+        val fn: KFunction<*> = functions[method.name] ?: error("${type.simpleName}.${method.name} is not a method of the stub")
+        val rpc = method.name.replaceFirstChar { it.uppercase() }
+        val request = args?.getOrNull(0)
+        val returns = fn.returnType
+        val takesList = fn.parameters.getOrNull(1)?.type?.classifier.let { it == Iterable::class || it == List::class }
+        when {
+            returns.classifier == Sequence::class -> {
+                val element = returns.arguments.single().type ?: error("${type.simpleName}.${method.name} needs a typed element")
+                serverStream<Any?>(service, rpc, request, element).asSequence()
+            }
+            takesList -> clientStream<Any?>(service, rpc, (request as Iterable<Any?>), returns)
+            else -> unary<Any?>(service, rpc, request, returns)
+        }
+    } as S
 }

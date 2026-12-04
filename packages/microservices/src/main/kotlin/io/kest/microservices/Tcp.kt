@@ -48,7 +48,7 @@ class TcpServer @JvmOverloads constructor(
     /** The port actually bound (useful with port 0). */
     val boundPort: Int get() = server?.localPort ?: port
 
-    override fun listen(patterns: Set<String>, handler: (String, MessageMeta) -> String?) {
+    override fun listen(patterns: Set<String>, handler: (String, MessageMeta) -> Sequence<String>?) {
         val ss = withRetries("binding port $port", retryAttempts, retryDelay) { ServerSocket(port, 128, InetAddress.getByName(host)) }
         server = ss
         supervisor = io.kest.core.supervisedThread("tcp-accept-$port", maxRestarts = 20, withinSeconds = 60) {
@@ -64,7 +64,7 @@ class TcpServer @JvmOverloads constructor(
         }
     }
 
-    private fun serve(s: Socket, handler: (String, MessageMeta) -> String?) {
+    private fun serve(s: Socket, handler: (String, MessageMeta) -> Sequence<String>?) {
         try {
             val input = BufferedInputStream(s.getInputStream()); val out = s.getOutputStream()
             while (true) {
@@ -72,7 +72,7 @@ class TcpServer @JvmOverloads constructor(
                 Thread.ofVirtual().start {
                     try {
                         val meta = MessageMeta(name)
-                        handler(msg, meta)?.let { Frames.write(out, it) }
+                        handler(msg, meta)?.forEach { answer -> synchronized(out) { Frames.write(out, answer) } }   // one frame at a time: streamed chunks of several messages share the socket
                     } catch (e: IOException) { /* client gone */ } catch (e: Throwable) { log.error("message failed: $e") }
                 }
             }
@@ -130,6 +130,15 @@ class TcpClient @JvmOverloads constructor(
             log.warn("request '$pattern' could not be sent: ${e.message}")
         }
         return try { pending.await(id, f, timeout) } catch (e: TimeoutException) { throw e } catch (e: java.util.concurrent.ExecutionException) { throw RpcException(e.cause?.message ?: "connection closed", 503) }
+    }
+
+    override fun requestStream(pattern: String, id: String, dataJson: String, timeout: Duration, headers: Map<String, String>): Sequence<String> {
+        val replies = pending.expectStream(id, timeout)
+        try { Frames.write(writer().getOutputStream(), Envelope.request(pattern, id, dataJson, null, headers)) } catch (e: IOException) {
+            pending.complete(id, Envelope.error(id, "connection failed: ${e.message}", 503))
+            log.warn("request '$pattern' could not be sent: ${e.message}")
+        }
+        return replies
     }
 
     override fun publish(pattern: String, dataJson: String, headers: Map<String, String>) = Frames.write(writer().getOutputStream(), Envelope.request(pattern, null, dataJson, null, headers))

@@ -1,0 +1,50 @@
+---
+title: "Ktorm"
+description: "Ktorm as Kest's ORM for SQL: tables as Kotlin objects, a typed query DSL, transactions, over a pooled connection."
+---
+
+[Ktorm](https://www.ktorm.org) is a lightweight SQL ORM for Kotlin. The ktorm module provides it as a module: the `Database` is injectable, and the connection pool is owned by the application.
+
+```kotlin
+@Module(imports = [KtormModule::class])
+class NotesModule
+
+val app = Kest.create<NotesModule> {
+    import(KtormModule.register { url = "jdbc:postgresql://localhost/app"; user = "app"; password = "secret"; poolSize = 10 })
+}
+```
+
+## Tables and queries
+
+```kotlin
+object Notes : Table<Nothing>("notes") {
+    val id = int("id").primaryKey()
+    val text = varchar("text")
+}
+
+@Injectable class NoteRepository(private val db: Database) {
+    fun add(id: Int, text: String) = db.insert(Notes) { set(it.id, id); set(it.text, text) }
+    fun all(): List<String> = db.from(Notes).select(Notes.text).map { it[Notes.text]!! }
+}
+```
+
+## Transactions
+
+```kotlin
+db.useTransaction {
+    db.insert(Notes) { set(it.id, 1); set(it.text, "kept") }
+    error("roll back")          // the insert above is rolled back
+}
+```
+
+The module test checks the rollback against H2, the in-memory database the module's tests use.
+
+## The pool
+
+`KtormService` owns the Hikari pool and the Ktorm `Database` built on it. It is closed when the application shuts down. Inject `KtormService` when you need the pool, and `Database` for queries.
+
+## Async configuration
+
+```kotlin
+KtormModule.registerAsync { _ -> url = System.getenv("DATABASE_URL") ?: "jdbc:h2:mem:dev" }
+```

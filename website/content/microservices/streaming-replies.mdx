@@ -1,0 +1,34 @@
+---
+title: "Streamed replies"
+description: "A handler that returns a Sequence answers item by item, over TCP and every broker, and the caller reads each item as it arrives."
+---
+
+A handler that returns a `Sequence` streams its answer. Each item goes out as soon as the handler produces it, the caller receives the items in order, and the stream ends with an end envelope.
+
+```kotlin
+@Handler class CountHandler {
+    @MessagePattern("count") fun count(n: Int): Sequence<Int> = (1..n).asSequence()
+}
+
+// the caller: items arrive one by one, the first one before the last is produced
+proxy.stream<Int>("count", 4).forEach { println(it) }      // 1, 2, 3, 4
+```
+
+Call `stream<T>(pattern, data)` on the calling side. It returns a `Sequence` that decodes each item when it arrives.
+
+## What the caller sees
+
+- **Items arrive in order**, and the sequence ends when the handler's sequence ends.
+- **A failure part way through** delivers the items already sent, then throws `RpcException`. The handler's own exception is logged on the service side and never sent to the caller.
+- **`send` on a streamed handler** returns its first item. Use `stream` to read them all.
+- **Guards, interceptors and filters** run around the call that returns the sequence. The items are produced afterwards, as the caller reads them.
+
+## On the wire
+
+Each item is an envelope with the same `id` and `"isDisposed": false`. The stream ends with `{"id": …, "isDisposed": true}`. A transport that carries a single answer (`send`) reads only the first envelope.
+
+The streamed-reply test runs the same checks on TCP, Redis, NATS, MQTT, RabbitMQ and Kafka. NestJS clients are not checked for streamed replies; the single-answer NestJS interop is.
+
+<Callout type="note" title="Custom transporters">
+A custom transport answers with a `Sequence<String>` from its listener, and implements `requestStream` to hand the chunks back to the caller. The default `requestStream` returns the single answer of `request`, so transports that do not stream need no change.
+</Callout>
