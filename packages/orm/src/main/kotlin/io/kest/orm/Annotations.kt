@@ -91,7 +91,7 @@ annotation class TableInheritance(val column: String = "dtype")
 @Target(AnnotationTarget.CLASS) @Retention(AnnotationRetention.RUNTIME)
 annotation class ChildEntity(val value: String = "")
 
-/** A hand-written SQL statement for a repository method. `:name` parameters are rewritten to `?` at build time. SQL datastores only. */
+/** The older form of `io.kest.orm.jdbc.SqlQuery`: a hand-written SQL statement with `:name` parameters, and no count query, paging or `@Modifying`. SQL datastores only. */
 @Target(AnnotationTarget.FUNCTION) @Retention(AnnotationRetention.RUNTIME)
 annotation class NativeQuery(val value: String)
 
@@ -119,6 +119,17 @@ annotation class OneToMany(val target: KClass<*>, val mappedBy: String = "", val
  * Add [JoinTable] (and leave [joinColumn] empty) to keep the link in a junction table. [cascade] `PERSIST` saves the parent first and sets the foreign key. */
 @Target(AnnotationTarget.VALUE_PARAMETER, AnnotationTarget.PROPERTY, AnnotationTarget.FIELD, AnnotationTarget.FUNCTION) @Retention(AnnotationRetention.RUNTIME)
 annotation class ManyToOne(val target: KClass<*>, val joinColumn: String = "", val connection: String = "", val cascade: Array<Cascade> = [])
+
+/**
+ * A row on each side. The side that holds the foreign key names that property in [joinColumn], and the property must be [Unique]:
+ * `@OneToOne(Profile::class, joinColumn = "profileId") val profile: Profile? = null`, with `@Unique val profileId: String = ""` beside it.
+ * The other side names the same property in [mappedBy] and reads the row back: `@OneToOne(User::class, mappedBy = "profileId") val user: User? = null`.
+ * The relation property is nullable: `null` means "not loaded", so a save leaves that row alone. [cascade] `PERSIST` on the side that holds
+ * the key saves the other row first; on the other side it saves the row with the key set.
+ * Add [JoinTable] (and leave [joinColumn] and [mappedBy] empty) to keep the link in a junction table; each side then has at most one link.
+ */
+@Target(AnnotationTarget.VALUE_PARAMETER, AnnotationTarget.PROPERTY, AnnotationTarget.FIELD, AnnotationTarget.FUNCTION) @Retention(AnnotationRetention.RUNTIME)
+annotation class OneToOne(val target: KClass<*>, val mappedBy: String = "", val joinColumn: String = "", val connection: String = "", val cascade: Array<Cascade> = [])
 
 /**
  * Many to many through a join entity [through] that has a [joinParent] property (this entity's id) and a [joinChild] property (the target's id):

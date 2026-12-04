@@ -8,10 +8,15 @@ import io.kest.core.OnApplicationShutdown
 import io.kest.core.ProviderDef
 import io.kest.core.Resolver
 import org.ktorm.database.Database
+import org.ktorm.database.SqlDialect
 import org.ktorm.logging.ConsoleLogger
 import org.ktorm.logging.LogLevel
 
-/** Where the database is and how the connection pool is sized. `url` is a JDBC url, for example `jdbc:postgresql://localhost/app`. */
+/**
+ * Where the database is and how the connection pool is sized. `url` is a JDBC url, for example `jdbc:postgresql://localhost/app`.
+ * The SQL dialect (what Ktorm writes for pagination, for example) is detected from the `ktorm-support-*` artifact on the classpath;
+ * set [dialect] when more than one is present.
+ */
 class KtormOptions {
     var url: String = ""
     var user: String? = null
@@ -19,6 +24,8 @@ class KtormOptions {
     var poolSize: Int = 10
     /** Print each SQL statement, with its parameters, to the console. */
     var logSql: Boolean = false
+    /** An explicit dialect, such as `PostgreSqlDialect()` from `ktorm-support-postgresql`. Null detects it from the classpath. */
+    var dialect: SqlDialect? = null
 }
 
 /** The pool and the Ktorm [database] built on it. Closed when the application shuts down. Provided by [KtormModule]. */
@@ -31,7 +38,8 @@ class KtormService(options: KtormOptions) : OnApplicationShutdown, AutoCloseable
         maximumPoolSize = options.poolSize
         poolName = "kest-ktorm"
     })
-    val database: Database = Database.connect(pool, logger = if (options.logSql) ConsoleLogger(LogLevel.DEBUG) else org.ktorm.logging.NoOpLogger)
+    private val logger = if (options.logSql) ConsoleLogger(LogLevel.DEBUG) else org.ktorm.logging.NoOpLogger
+    val database: Database = options.dialect?.let { Database.connect(pool, dialect = it, logger = logger) } ?: Database.connect(pool, logger = logger)
 
     override fun onApplicationShutdown(signal: String?) = close()
     override fun close() = pool.close()

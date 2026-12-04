@@ -363,6 +363,8 @@ class MongoDatastore(
         is And -> Filters.and(c.parts.map { cond(m, it, args) })
         is Or -> Filters.or(c.parts.map { cond(m, it, args) })
         is Not -> Filters.nor(cond(m, c.inner, args))
+        // the orm resolves these into IN conditions before a document store sees them (see RelationFilters)
+        is Match -> throw OrmException("internal: a condition on related rows (${c.relation}) reached MongoDB unresolved")
         is Cmp -> {
             if ('.' in c.property) throw OrmException("Filtering on a related entity ('${c.property}') needs a SQL datastore; MongoDB documents hold no joins. Load the relation with fetch() or query the other collection first")
             val col = m.column(c.property)

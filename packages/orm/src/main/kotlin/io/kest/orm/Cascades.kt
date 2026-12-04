@@ -33,7 +33,7 @@ internal object Cascades {
         var current = entity
         // 1. a parent that this entity points to must exist first, and its key goes into our foreign key
         for (rel in meta.relations.values) {
-            if (rel.kind != RelationKind.MANY_TO_ONE || rel.junction != null || Cascade.PERSIST !in rel.cascade) continue
+            if (!rel.ownsKey || rel.junction != null || Cascade.PERSIST !in rel.cascade) continue
             val parent = rel.get(current) ?: continue
             val target = rel.target as EntityMeta<Any>
             val saved = save(storeFor(rel.connection).also { it.register(target) }, target, parent, storeFor)
@@ -51,15 +51,15 @@ internal object Cascades {
                 j != null -> {
                     val children = values.map { save(targetStore, target, it, storeFor) }
                     syncLinks(storeFor, meta, rel, j, parentId, children.map { target.idOf(it)!! })
-                    saved = rel.set(saved, if (rel.kind == RelationKind.MANY_TO_ONE) children.firstOrNull() else children)
+                    saved = rel.set(saved, if (rel.single) children.firstOrNull() else children)
                 }
-                rel.kind == RelationKind.ONE_TO_MANY -> {
+                rel.inverse -> {
                     val children = values.map { c -> save(targetStore, target, target.with(c, rel.key, parentId), storeFor) }
                     if (rel.orphanRemoval) {
                         val keep = children.map { target.idOf(it)!! }
                         targetStore.delete(target, Query(And(listOf(Cmp(rel.key, Op.EQ, 0), Cmp(target.idColumn.property, Op.NOT_IN, 1)))), arrayOf(parentId, keep))
                     }
-                    saved = rel.set(saved, children)
+                    saved = rel.set(saved, if (rel.single) children.firstOrNull() else children)
                 }
                 else -> {}
             }
@@ -82,7 +82,7 @@ internal object Cascades {
                 linkStore.delete(lm, Query(Cmp("parent", Op.EQ, 0)), arrayOf(id))      // the links of a deleted entity always go
                 continue
             }
-            if (Cascade.REMOVE !in rel.cascade || rel.kind != RelationKind.ONE_TO_MANY) continue
+            if (Cascade.REMOVE !in rel.cascade || !rel.inverse) continue
             val targetStore = storeFor(rel.connection).also { it.register(target) }
             val byParent = Query(Cmp(rel.key, Op.EQ, 0))
             if (target.relations.values.none { Cascade.REMOVE in it.cascade || it.junction != null }) targetStore.delete(target, byParent, arrayOf(id))     // leaf: one statement
@@ -104,7 +104,10 @@ internal object Cascades {
         val have = existing.map { it.child.toString() }.toSet()
         val gone = existing.filter { it.child.toString() !in want }
         if (gone.isNotEmpty()) linkStore.delete(lm, Query(And(listOf(Cmp("parent", Op.EQ, 0), Cmp("child", Op.IN, 1)))), arrayOf(parentId, gone.map { it.child }))
-        childIds.filter { it.toString() !in have }.distinctBy { it.toString() }.forEach { linkStore.insert(lm, JunctionRow(null, parentId, it)) }
+        val incoming = childIds.filter { it.toString() !in have }.distinctBy { it.toString() }
+        // one to one: a target linked to another owner moves to this one (its unique child column needs the room)
+        if (j.unique == LinkLimit.BOTH && incoming.isNotEmpty()) linkStore.delete(lm, Query(Cmp("child", Op.IN, 0)), arrayOf(incoming))
+        incoming.forEach { linkStore.insert(lm, JunctionRow(null, parentId, it)) }
     }
 
     @Suppress("UNCHECKED_CAST")
@@ -113,10 +116,24 @@ internal object Cascades {
         val target = rel.target as EntityMeta<Any>
         val lm = j.meta(meta, target) as EntityMeta<Any>
         val linkStore = storeFor(j.connection).also { it.register(lm) }
+        val ids = childIds.distinctBy { it.toString() }
+        if (j.unique == LinkLimit.BOTH && ids.size > 1) throw OrmException("'${rel.name}' is one to one: link one id, not ${ids.size}")
         linkStore.transaction {
-            val have = (linkStore.find(lm, Query(Cmp("parent", Op.EQ, 0)), arrayOf(parentId)) as List<JunctionRow>).map { it.child.toString() }.toSet()
-            if (j.unique == LinkLimit.PARENT) linkStore.delete(lm, Query(Cmp("parent", Op.EQ, 0)), arrayOf(parentId))      // many-to-one: linking replaces the one link
-            childIds.distinctBy { it.toString() }.filter { j.unique == LinkLimit.PARENT || it.toString() !in have }.forEach { linkStore.insert(lm, JunctionRow(null, parentId, it)) }
+            when (j.unique) {
+                LinkLimit.PARENT -> {                      // many to one: linking replaces the one link
+                    linkStore.delete(lm, Query(Cmp("parent", Op.EQ, 0)), arrayOf(parentId))
+                    ids.forEach { linkStore.insert(lm, JunctionRow(null, parentId, it)) }
+                }
+                LinkLimit.BOTH -> {                        // one to one: linking replaces the owner's link and takes the target from its other owner
+                    linkStore.delete(lm, Query(Cmp("parent", Op.EQ, 0)), arrayOf(parentId))
+                    if (ids.isNotEmpty()) linkStore.delete(lm, Query(Cmp("child", Op.IN, 0)), arrayOf(ids))
+                    ids.forEach { linkStore.insert(lm, JunctionRow(null, parentId, it)) }
+                }
+                else -> {
+                    val have = (linkStore.find(lm, Query(Cmp("parent", Op.EQ, 0)), arrayOf(parentId)) as List<JunctionRow>).map { it.child.toString() }.toSet()
+                    ids.filter { it.toString() !in have }.forEach { linkStore.insert(lm, JunctionRow(null, parentId, it)) }
+                }
+            }
         }
     }
 

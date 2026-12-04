@@ -82,10 +82,6 @@ val (rows, total) = users.findAndCount(mapOf("active" to true), "name", limit = 
 
 Also `@Id`, `@Generated(strategy)` (identity, UUID, ObjectId), `@Unique`, `@Version` (optimistic locking), `@Index(columns..., unique, name)` (repeatable). Supported types: `String`, `Int`, `Long`, `Short`, `Boolean`, `Double`, `Float`, `BigDecimal`, `UUID`, `Instant`, `LocalDate`, `LocalDateTime`, `ByteArray` and enums. On MongoDB `name`, `unique` and `index` apply; the SQL-specific options are ignored.
 
-<Callout type="gap" title="Not built">
-TypeORM's `insert`/`update`/`select: false` flags, column transformers, `simple-array`/`simple-json`, spatial types, and table inheritance. Put a JSON string in a `String` column with `@Column(type = "jsonb")`.
-</Callout>
-
 ## Created, updated and deleted dates
 
 ```kotlin
@@ -105,7 +101,7 @@ notes.hardDelete(id)                    // really deletes, with the cascades of 
 notes.findByIdIncludingDeleted(id); notes.findAllIncludingDeleted()
 ```
 
-Raw SQL (`@NativeQuery`, `Repository.query`) and `findWhere` with a hand-built `Query` through a **generated or injected repository** are filtered too; raw `Datastore` calls are not. Tested on PostgreSQL, MySQL and MongoDB.
+Derived methods and `findWhere` with a hand-built `Query` through a **generated or injected repository** are filtered, on PostgreSQL, MySQL and MongoDB. **Raw SQL is not** (`@SqlQuery`, `@NativeQuery`, `Repository.query`): the statement is sent as written, so add the condition yourself. Raw `Datastore` calls are not filtered either.
 
 ## Connections
 
@@ -126,7 +122,126 @@ An entity is **bound** to its datasource with `@Entity(connection = "main")`. A 
 
 Derived names are translated **at build time**: `findBy`, `readBy`, `getBy`, `queryBy`, `countBy`, `existsBy`, `deleteBy`, with `And`, `Or`, `OrderBy...Asc/Desc`, `First`/`Top3`, and the operators `GreaterThan(Equal)`, `LessThan(Equal)`, `Between`, `In`, `NotIn`, `Like`, `StartingWith`, `EndingWith`, `Containing`, `IsNull`, `IsNotNull`, `True`, `False`, `Not`. An unknown property is a compile error. Conditions on a related entity use the relation name: `findByPlayersName`, and several hops `findByOrderCustomerName` (see [Relations](/docs/data/relations)).
 
-`@NativeQuery("select * from items where name ilike :p")` passes SQL through (SQL only), `findWhere(Query...)` is the escape hatch for dynamic queries.
+For SQL that the names cannot say, write it with `@SqlQuery`, see [Raw SQL with @SqlQuery](#raw-sql-with-sqlquery). `findWhere(Query...)` is the escape hatch for dynamic queries built in code.
+
+### Raw SQL with @SqlQuery
+
+`@SqlQuery` runs the statement straight through JDBC, with no translation, so the database's own syntax and planner apply. Use it for the queries that must be fast, or that derived names cannot express. (JPA's `@Query` takes JPQL by default. Here the value is always SQL: the same as JPA's `nativeQuery = true`.)
+
+```kotlin
+@Repository("main")
+interface Items : CrudRepository<Item, Long> {
+    @SqlQuery("select * from items where category = :category order by name")
+    fun byCategory(category: String): List<Item>
+
+    @SqlQuery("select * from items where price >= ?1", countQuery = "select count(*) from items where price >= ?1")
+    fun atLeast(min: Long, pageable: Pageable): Page<Item>
+
+    @SqlQuery("select * from items where category in (:categories)")       // a list expands to one placeholder per element
+    fun inCategories(categories: List<String>): List<Item>
+
+    @SqlQuery("select count(*) from items where category = :category")
+    fun countIn(category: String): Long
+
+    @SqlQuery("select name, price from items order by price")              // each row as a map
+    fun priceList(): List<Map<String, Any?>>
+
+    @Modifying @SqlQuery("update items set price = price + :amount where category = :category")
+    fun raise(category: String, @Param("amount") by: Long): Int         // the rows changed
+}
+```
+
+- **Placeholders:** `:name` binds a parameter by its Kotlin name, or by the name in `@Param("...")`. `?1`, `?2` bind parameters by position, counting from 1. One statement can use both. A bare `?` is refused when the code is generated.
+- **Collections:** a `List` or `Set` in `in (:ids)` gets one placeholder per element. An empty collection becomes `NULL`, so it matches nothing, and `not in` with an empty collection matches nothing either.
+- **Return types:** `List<Entity>`; `Entity` (throws when no row matches) or `Entity?`; `Optional<Entity>`; `Page<Entity>` and `Slice<Entity>` (both take a `Pageable`); `List<Map<String, Any?>>` for any shape of row; a scalar `Long`, `Int`, `Double`, `String` or `Boolean`, nullable or not, from the first column of the first row. A `@Modifying` method returns `Int`, `Long` or `Unit`, the number of changed rows.
+- **Entities:** the columns of the statement are matched to the entity's columns by name, so select them under the property's column names. Use a map for any other shape.
+- **Paging and sorting:** a `Pageable` or `Sort` parameter wraps the statement as a sub-select and adds the `ORDER BY`, `LIMIT` and `OFFSET` outside it. For an entity result a sort names entity properties, and an unknown one is refused. For a map result it names output columns: letters, digits and underscores only.
+- **Counts:** a `Page` is counted with `countQuery` when you give one, and otherwise with `SELECT COUNT(*) FROM (statement)`.
+- **Not filtered:** raw SQL is not scoped by soft delete (see above), and `@QueryCache` is refused on a `@SqlQuery` method.
+- **SQL only:** a MongoDB repository throws `OrmException` when the method runs. Use a derived method or the query builder there.
+- **`@NativeQuery("...")`** is the older form: the statement alone, with the same placeholders and entity results. It still works; new code uses `@SqlQuery`.
+
+## Query builder and query runner
+
+The typed query builder is `query { }` on any repository. Its names follow TypeORM's select query builder: `where` replaces the condition and `andWhere` or `orWhere` adds to it; `orderBy` replaces the ordering and `addOrderBy` adds to it; `take` and `skip` page (`limit` and `offset` are the same).
+
+```kotlin
+val open = orders.query {
+    where(Order::status eq "open")
+    andWhere(Order::total gt 100L)                // or orWhere(...)
+    addOrderBy(Order::createdAt.desc())
+    take(20); skip(40)
+}
+val one = orders.queryOneOrFail { where(Order::id eq id) }                     // throws EntityNotFoundException
+val (rows, total) = orders.queryManyAndCount { where(Order::status eq "open"); take(20) }   // total ignores the paging
+val withAccounts = owners.queryWith("accounts") { orderBy(Owner::name.asc()) }   // the relation, loaded in one batch per level
+```
+
+Joins work on the relations of the entity, named by their property. `innerJoin` keeps the rows that have a related row matching a condition, and `leftJoinAndSelect` loads the relation with the rows:
+
+```kotlin
+// owners with at least one account over 400; each owner comes with all of its accounts
+val rich = owners.query {
+    innerJoin(Owner::accounts, Account::balance gt 400L)
+    leftJoinAndSelect(Owner::accounts)
+}
+
+// one related row must satisfy every condition: an account that is both over 50 and held by "cy"
+val cy = owners.query { innerJoin(Owner::accounts, (Account::balance gt 50L) and (Account::holder eq "cy")) }
+```
+
+- The condition of `innerJoin` is one `EXISTS` over the related rows, so one row must satisfy all of it. Two separate `innerJoin` calls on the same relation each need their own matching row.
+- `innerJoin` does not load anything. `leftJoinAndSelect` loads the relation as well, and works with `queryOne`, `queryManyAndCount` and `queryPage`. With one relation on a SQL connection it is a single `LEFT JOIN`; otherwise it is one batch per relation.
+- On MongoDB and across databases the condition is answered by a lookup of the related rows first, one query per relation.
+
+Grouped queries are `queryRaw { }`. It returns the rows as maps from output name to value, like TypeORM's `getRawMany` on a grouped select. The `having` clause filters the groups by an aggregate:
+
+```kotlin
+val totals = accounts.queryRaw {
+    where(Account::balance gt 10L)                       // rows are filtered before they are grouped
+    groupBy(Account::holder)                             // each holder comes back under "holder"
+    select("n", countAll())                              // COUNT(*)
+    select("total", Account::balance.sum())              // SUM(balance)
+    having(countAll() gt 1L)                             // keep the holders with more than one row
+    orderBy("total", desc = true)                        // output names: a grouped property or an alias
+    take(10)
+}
+val holder = totals.first()["holder"] as String
+```
+
+- The aggregates are `countAll()` (`COUNT(*)`), and `count()`, `sum()`, `avg()`, `min()` and `max()` on a property. `having` compares one with `gt`, `ge`, `lt`, `le`, `eq` or `ne`.
+- Values come back as the database's types, so a `SUM` is a `BigDecimal` on PostgreSQL and MySQL. Cast with `(row["total"] as Number).toLong()`.
+- Grouped queries run on SQL connections. MongoDB throws `OrmException` for them; use `query { }` and group in code there.
+
+A query runner holds one connection across several calls, like TypeORM's `QueryRunner`. Use it for raw SQL and for a transaction you control step by step:
+
+```kotlin
+val a = accounts.query { where(Account::holder eq "ann") }.first()
+val runner = orm.queryRunner("main")
+try {
+    runner.startTransaction(Isolation.SERIALIZABLE)
+    runner.onConnection { accounts.save(a.copy(balance = a.balance - 10)) }     // repositories join the transaction
+    runner.execute("update doc_accounts set balance = balance + ? where holder = ?", listOf(10L, "cy"))
+    runner.commitTransaction()
+} catch (e: Exception) {
+    if (runner.isTransactionActive) runner.rollbackTransaction()
+    throw e
+} finally {
+    runner.release()
+}
+
+// a released runner refuses calls, so the read takes its own: each row maps column label to value
+val rows = orm.queryRunner("main").use { it.query("select holder, balance from doc_accounts where balance >= ?", listOf(50L)) }
+```
+
+- `query` and `execute` take positional `?` parameters. `execute` returns the number of changed rows.
+- Inside `onConnection` with no transaction open, each repository call still runs in its own transaction, on the held connection.
+- `release()` returns the connection to the pool and rolls back a transaction that is still open. A released runner refuses calls.
+- A runner belongs to one thread at a time. MongoDB does not offer one: use `transaction { }` there.
+
+<Callout type="note" title="Not in the query builder yet">
+Subqueries, row locks, ordering by a joined property, grouped queries on MongoDB, and update and delete builders are still to come. Use `@SqlQuery`, `@NativeQuery` or a query runner for them in the meantime.
+</Callout>
 
 ## Query caching
 
@@ -181,7 +296,7 @@ cache.clear()                          // every result of the connection
 
 What is cached and what is not:
 
-- The derived finds, counts and exists methods, and the paged and cursor finders built on them. Not `@NativeQuery`, not `delete`, and not the joined loads (`findAllJoined`), which read the database every time.
+- The derived finds, counts and exists methods, and the paged and cursor finders built on them. Not `@SqlQuery` or `@NativeQuery`, not `delete`, and not the joined loads (`findAllJoined`), which read the database every time.
 - Reads inside a transaction are never cached: they may see rows that are not committed yet.
 - A write through a repository drops the results of its connection, including the cascaded writes to related entities. That is coarse but always correct: a write to one table drops the results of the others on that connection too. Keep `duration` short for data that changes often.
 - A write through the raw `Datastore`, or through `Repository.execute`, does not drop them. Call `clear()` after such a write.
@@ -223,9 +338,9 @@ class Lowercase : ColumnTransformer<String, String> { override fun to(value: Str
 
 - `select = false` needs a nullable property (it reads as `null`). Saving an entity whose value is `null` leaves the stored value alone, so a loaded-then-saved entity does not wipe it; set it by passing a value.
 - A transformer's `to` runs when writing, `from` when reading. Stored types: String, Int, Long, Short, Boolean, Double, Float, BigDecimal, UUID, Instant, LocalDate, LocalDateTime, ByteArray. Null skips it.
-- Queries by derived finder methods on a converted column compare the stored form.
+- Queries are not converted. A derived finder on a converted column compares the value you pass as it is, so pass the stored form. For a transformer that stores a prefix, `findByCode("abc")` does not find a row stored as `"x-abc"`; `findByCode("x-abc")` does. (MySQL's default collation also ignores case in `=`, which is a database setting, not the transformer.)
 - **Spatial:** `Point(x, y)` and `Geometry(wkt)` map to `POINT` / `GEOMETRY` columns and are converted with `ST_GeomFromText` / `ST_AsText`. Tested on MySQL; PostgreSQL needs PostGIS (`@Column(type = "geometry")`) and is untested. There is no native `point` type support and no MongoDB mapping.
-- These flags, transformers and the JSON types apply to SQL datastores. MongoDB stores converted values but ignores `select`, `insert` and `update`.
+- The `select`, `insert` and `update` flags are SQL only: MongoDB ignores them. Transformers do apply on MongoDB (converted when written and read), but a query compares the value as passed there too.
 
 ## Table inheritance
 
@@ -343,3 +458,16 @@ Send `nextCursor` to the client and take it back as `?after=...`. The sort prope
 ### Typed queries with paging
 
 `orders.queryPage(PageRequest.of(1, 20)) { where(Order::status eq "open") }` and `querySlice(...)` combine the [typed query DSL](/docs/data/drizzle) with paging.
+
+
+### With Ktorm
+
+Ktorm pages with `limit(offset, count)`, and the total is counted over every row, not the page. Pagination needs a SQL dialect, which Ktorm detects from the `ktorm-support-*` artifact on the classpath (`ktorm-support-postgresql` or `ktorm-support-mysql`):
+
+```kotlin
+val query = db.from(Catalog).select().orderBy(Catalog.id.asc()).limit(2, 2)   // page 2 of 2 items
+query.map { it[Catalog.title] }                // the two items on the page
+query.totalRecordsInAllPages                   // every row, not just the page
+```
+
+Standard SQL cannot paginate, so the call throws without a dialect. See [Ktorm](/docs/data/ktorm#pagination), where the PostgreSQL example runs as a test.

@@ -1,0 +1,29 @@
+---
+title: "Changelog"
+description: "How Kest records new features, fixes and patches, and where to add an entry."
+---
+
+Kest records every change in one of three sections. Put the change in the section that matches what it does, and keep the entry short: what changed, who it affects, and how to use it.
+
+- [New features](/docs/reference/features): something you can use that was not there before, such as a module, an option or a new integration.
+- [Fixes](/docs/reference/fixes): a bug that is now corrected. Say what used to happen and what happens now.
+- [Patches](/docs/reference/patches): a small, compatible update that is not a feature or a fix: a refactor with no API change, a dependency bump, a docs correction, a build change.
+
+Entries stay under **Unreleased** until a version is cut. When a release is made, the Unreleased heading becomes the version and its date.
+
+## Entry format
+
+Each entry is a short paragraph with the module in bold, then what changed, then how to use it or what to check:
+
+```markdown
+- **ktorm**: `KtormMigrator` runs SQL migrations on a Ktorm database. Use `KtormMigrator(db).migrate(Migration.fromClasspath("db/ktorm"))`.
+```
+
+For a breaking change, start the entry with **Breaking**, and say what to change in your code. A breaking change belongs in a version note on the migration guide, as well as here.
+
+## Adding an entry
+
+1. Pick the section. If you are not sure, a change that adds something is a feature, one that corrects behaviour is a fix, and everything else is a patch.
+2. Add the entry under **Unreleased** in that page, newest first.
+3. If the change has a page of its own in the docs, link to it. If it has an example, make sure the example runs as a test, as the Ktorm examples do.
+4. Commit the docs with the code change, so the entry and the code arrive together.

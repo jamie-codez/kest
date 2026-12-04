@@ -181,6 +181,7 @@ private fun conditionShape(c: Condition?): String = when (c) {
     is And -> c.parts.joinToString(",", "and(", ")") { conditionShape(it) }
     is Or -> c.parts.joinToString(",", "or(", ")") { conditionShape(it) }
     is Not -> "not(${conditionShape(c.inner)})"
+    is Match -> "match(${c.relation},${conditionShape(c.inner)})"
 }
 
 /** Encodes and decodes cached values. Every value carries a type tag, so a round trip gives back the same type. */

@@ -1,11 +1,59 @@
 ---
 title: "Relations"
-description: "One-to-many, many-to-one and many-to-many, with foreign keys or junction tables, cascades, orphan removal, lazy loading, join fetching and filters."
+description: "One-to-one, one-to-many, many-to-one and many-to-many, each with a foreign key or a junction table, plus cascades, orphan removal, lazy loading, join fetching and filters."
 ---
 
 Relations are annotations on a property that is **not stored**, checked at build time, and loaded only when you ask. They work the same on PostgreSQL, MySQL and MongoDB, and across databases.
 
-## Foreign keys
+## The four kinds
+
+| Kind | Annotation | The property is | The link is stored in |
+|---|---|---|---|
+| One to one | `@OneToOne` | one entity | a unique foreign-key column, on one side (or a junction table) |
+| One to many | `@OneToMany` | a list | the child's foreign-key column (or a junction table) |
+| Many to one | `@ManyToOne` | one entity | this entity's foreign-key column (or a junction table) |
+| Many to many | `@ManyToMany` | a list | a join entity you write (or a junction table) |
+
+Each kind works in two forms. A **foreign key** keeps the link in a column of a table you already have. A **junction table** (`@JoinTable`) keeps the links in a table that Kest creates and manages, so there is no join entity to write.
+
+## One to one
+
+A user has one profile. The user holds the key, which must be `@Unique`, and the profile reads its user back:
+
+```kotlin
+@Entity("users") data class User(
+    @Id @Generated val id: String? = null, val name: String,
+    @Unique val profileId: String = "",
+    @OneToOne(Profile::class, joinColumn = "profileId", cascade = [Cascade.PERSIST]) val profile: Profile? = null,
+)
+@Entity("profiles") data class Profile(
+    @Id @Generated val id: String? = null, val bio: String,
+    @OneToOne(User::class, mappedBy = "profileId") val user: User? = null,
+)
+```
+
+`joinColumn` names the key on the side that holds it. `mappedBy` names the same property on the other side. The build fails if the key is not `@Unique`, or if both are set.
+
+With a junction table, each side has at most one link: a husband has one wife, and a wife one husband.
+
+```kotlin
+@Entity("husbands") data class Husband(
+    @Id @Generated val id: String? = null, val name: String,
+    @OneToOne(Wife::class, cascade = [Cascade.PERSIST])
+    @JoinTable(name = "marriages", joinColumn = "husband_id", inverseJoinColumn = "wife_id")
+    val wife: Wife? = null,
+)
+@Entity("wives") data class Wife(
+    @Id @Generated val id: String? = null, val name: String,
+    @OneToOne(Husband::class)                                    // the same table, seen from the other side
+    @JoinTable(name = "marriages", joinColumn = "wife_id", inverseJoinColumn = "husband_id")
+    val husband: Husband? = null,
+)
+```
+
+## One to many
+
+A team has many players. The player holds the foreign key, and the team lists them with `mappedBy`:
 
 ```kotlin
 @Entity("teams") data class Team(
@@ -14,16 +62,50 @@ Relations are annotations on a property that is **not stored**, checked at build
 )
 @Entity("players") data class Player(
     @Id @Generated val id: String? = null, val teamId: String, val name: String,
-    @ManyToOne(Team::class, "teamId") val team: Team? = null,
-    @ManyToMany(Skill::class, through = PlayerSkill::class, joinParent = "playerId", joinChild = "skillId") val skills: List<Skill> = emptyList(),
+    @ManyToOne(Team::class, "teamId") val team: Team? = null,     // the same column, read from the child side
 )
 ```
 
-`@OneToMany(target, mappedBy)`: the child's foreign-key property. `@ManyToOne(target, joinColumn)`: this entity's own foreign-key property. `@ManyToMany(target, through, joinParent, joinChild)`: a join entity you declare yourself.
+With a junction table, each player is linked to one team at most. The table is the same from both sides:
 
-## Junction tables
+```kotlin
+@Entity("authors") data class Author(
+    @Id @Generated val id: String? = null, val name: String,
+    @OneToMany(Book::class) @JoinTable(name = "author_books", joinColumn = "author_id", inverseJoinColumn = "book_id")
+    val books: List<Book>? = null,
+)
+@Entity("books") data class Book(
+    @Id @Generated val id: String? = null, val title: String,
+    @ManyToOne(Author::class) @JoinTable(name = "author_books", joinColumn = "book_id", inverseJoinColumn = "author_id")
+    val author: Author? = null,
+)
+```
 
-Skip the join entity and let Kest keep the links in a table of its own, like TypeORM's `@JoinTable()`. It works on all three relation kinds:
+## Many to one
+
+Many players belong to one team. The player holds the foreign key, and `joinColumn` names it. The `Player.team` declaration above is this kind, and it is the same link as the one-to-many side.
+
+With a junction table, each event has one venue, and the link lives in its own table:
+
+```kotlin
+@Entity("events") data class Event(
+    @Id @Generated val id: String? = null, val title: String,
+    @ManyToOne(Venue::class) @JoinTable(name = "event_venue") val venue: Venue? = null,
+)
+```
+
+Declare the same table on the venue as a one-to-many to list its events.
+
+## Many to many
+
+Many players have many skills. Either write the join entity yourself, with the two ids as properties. On the `Player` entity, that is one line:
+
+```kotlin
+@ManyToMany(Skill::class, through = PlayerSkill::class, joinParent = "playerId", joinChild = "skillId")
+val skills: List<Skill> = emptyList()
+```
+
+or let Kest keep the links in a junction table, with no join entity to write:
 
 ```kotlin
 @Entity("courses") data class Course(
@@ -38,13 +120,13 @@ Skip the join entity and let Kest keep the links in a table of its own, like Typ
     @JoinTable(name = "enrolments", joinColumn = "student_id", inverseJoinColumn = "course_id")
     val courses: List<Course>? = null,
 )
-@Entity("authors") data class Author(@Id @Generated val id: String? = null, val name: String,
-    @OneToMany(Book::class) @JoinTable(name = "author_books") val books: List<Book>? = null)   // each book has one author
-@Entity("books") data class Book(@Id @Generated val id: String? = null, val title: String,
-    @ManyToOne(Publisher::class) @JoinTable(name = "book_publisher") val publisher: Publisher? = null)  // each book has one publisher
 ```
 
-The table has its own key, the two id columns, and a unique constraint over the pair; one-to-many also makes the child column unique, and many-to-one the owner column. To see the same links from the other entity, declare a relation there with the same table name and the two columns swapped. `name` defaults to `<table>_<property>`, the columns to `<table>_id` and `<target table>_id`.
+## Junction tables
+
+A junction table has its own key, the two id columns, and a unique constraint over the pair. The constraints on the ends depend on the kind: one-to-one makes both ends unique, one-to-many the child column, and many-to-one the owner column. Many-to-many has no constraint on either end.
+
+`name` defaults to `<table>_<property>`, and the columns to `<table>_id` and `<target table>_id`. To see the same links from the other entity, declare a relation there with the same table name and the two columns swapped.
 
 Write links explicitly, or by saving:
 
@@ -78,7 +160,8 @@ val boxes: List<Box>? = null
 ```
 
 - `PERSIST` on a one-to-many: saving the parent saves the children with their foreign key set, in one transaction.
-- `PERSIST` on a many-to-one: saves the parent first and sets the foreign key.
+- `PERSIST` on the side that holds a foreign key (many-to-one, or a one-to-one with `joinColumn`): saves the other row first and sets the foreign key.
+- `PERSIST` on the other side of a one-to-one: saves that row with its foreign key set.
 - `PERSIST` on a junction relation: saves the children and syncs the links.
 - `REMOVE`: deleting the parent deletes the children, recursively (junction links always go).
 - `orphanRemoval = true` (needs `PERSIST`): saving the parent deletes stored children that are no longer in the loaded list.
@@ -108,8 +191,28 @@ interface LineFinders : CrudRepository<Line, String> {
 }
 ```
 
-On SQL one hop becomes an `EXISTS` semi-join (a parent appears once however many rows match, through junction tables too). Everything else (more hops, another database, MongoDB) is resolved by asking the related entity's own datastore for the matching ids first, then filtering on those: one extra query per hop.
+On SQL one hop becomes an `EXISTS` semi-join (a parent appears once however many rows match, through junction tables too). One-to-one relations filter the same way, from either side. Everything else (more hops, another database, MongoDB) is resolved by asking the related entity's own datastore for the matching ids first, then filtering on those: one extra query per hop.
 
 <Callout type="note" title="Java records">
 Relations are not supported on Java **records**, because a record cannot be copied with a loaded relation. Use a Java class with setters, or a Kotlin data class.
 </Callout>
+
+
+## With Ktorm
+
+On the Ktorm DSL a reference is a column declared with `references`. Ktorm loads the referenced row with an automatic left join, and an explicit join names both sides:
+
+```kotlin
+object Employees : Table<Employee>("docs_employee") {
+    val departmentId = int("department_id").references(Departments) { it.department }
+}
+
+val vince = db.sequenceOf(Employees).filter { it.name eq "vince" }.single()
+vince.department.name                      // loaded with the employee
+
+db.from(Employees)
+    .leftJoin(Departments, on = Employees.departmentId eq Departments.id)
+    .select(Employees.name, Departments.name)
+```
+
+Ktorm models many-to-one through the reference. For one department with many employees, query the child table by its foreign key. See [Ktorm](/docs/data/ktorm#relations) for the full example, which runs as a test.

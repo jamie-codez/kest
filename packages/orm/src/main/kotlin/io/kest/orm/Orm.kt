@@ -74,6 +74,9 @@ class Orm private constructor(
 
     fun <R> transaction(name: String = DEFAULT, options: TransactionOptions, block: () -> R): R = connection(name).transaction(options, block)
 
+    /** A [QueryRunner] holding one connection of [name] (default: the default connection). Release it when done. */
+    fun queryRunner(name: String = DEFAULT): QueryRunner = connection(name).createQueryRunner()
+
     /** The transaction managers of every connection. */
     val transactions: TransactionManagers by lazy { TransactionManagers(this) }
 

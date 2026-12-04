@@ -1,0 +1,30 @@
+---
+title: "New features"
+description: "What Kest added, module by module, in each release, and under Unreleased for the next one."
+---
+
+Entries are listed newest first. See [Changelog](/docs/reference/changelog) for the format.
+
+## Unreleased
+
+- **orm**: `QueryRunner` holds one connection for raw SQL (`query`, `execute`), a transaction you control step by step (`startTransaction`, `commitTransaction`, `rollbackTransaction`), and repositories on the same connection (`onConnection`). Use `orm.queryRunner("main")`. See [ORM: Query builder and query runner](/docs/data/orm#query-builder-and-query-runner).
+- **orm**: the typed query builder gains `andWhere`, `orWhere`, `addOrderBy`, `take` and `skip`, and the terminal functions `queryOneOrFail`, `queryManyAndCount` and `queryWith`. See [ORM: Query builder and query runner](/docs/data/orm#query-builder-and-query-runner).
+- **orm**: `@SqlQuery` on a repository method runs raw SQL straight through JDBC, like JPA's native query. Placeholders are `:name` (or `@Param`) and `?1`, `?2`; a list expands for `in (:ids)`. Returns can be entities, map rows, `Page` and `Slice` (with a `countQuery` or a wrapped count), scalars, or the changed-row count with `@Modifying`. A `Pageable` or `Sort` pages and orders the statement. See [ORM: Raw SQL with @SqlQuery](/docs/data/orm#raw-sql-with-sqlquery).
+- **orm**: `queryRaw { }` runs grouped queries on SQL connections: `groupBy`, the aggregates `countAll`, `count`, `sum`, `avg`, `min` and `max`, `having`, and `orderBy` on output names. It returns the rows as maps, like TypeORM's `getRawMany`. See [ORM: Query builder and query runner](/docs/data/orm#query-builder-and-query-runner).
+- **orm**: the query builder gains joins: `innerJoin(relation, condition)` keeps the rows with one related row that matches every part of the condition, and `leftJoinAndSelect(relation)` loads the relation with the rows (one SQL `LEFT JOIN` on a single relation). See [ORM: Query builder and query runner](/docs/data/orm#query-builder-and-query-runner).
+
+- **orm**: `@OneToOne` relates two entities on one row each, with the key in a unique column on one side (`joinColumn`, read back with `mappedBy`) or in a junction table (`@JoinTable`, where each side has at most one link). Use `@OneToOne(Profile::class, joinColumn = "profileId")` with `@Unique` on the key. See [Relations: One to one](/docs/data/relations#one-to-one).
+- **ktorm**: `KtormMigrator` runs SQL migrations on a Ktorm database, with the same history table, checksums, PostgreSQL and MySQL locks, and `revert` as the ORM migrator. Use `KtormMigrator(db).migrate(Migration.fromClasspath("db/ktorm"))`. See [Ktorm: Migrations](/docs/data/ktorm#migrations).
+- **ktorm**: pagination with `limit(offset, count)` works once the PostgreSQL or MySQL support artifact is on the classpath, because Ktorm detects the dialect. `KtormOptions.dialect` sets it explicitly when both are present. See [Ktorm: Pagination](/docs/data/ktorm#pagination).
+- **docs**: a Ktorm page covering setup, relations, transactions, pagination, migrations, and Java usage with its limits. Relations, Transactions, Migrations and Pagination each gained a Ktorm section. Drizzle now points to Ktorm as the DSL-typed implementation for Kotlin.
+- **orm-migrations**: the migration algorithm lives in `MigrationRunner`, over a `MigrationStore`. Ktorm uses it, and the ORM `Migrator` keeps its API. See [Migrations](/docs/data/migrations).
+
+## Template
+
+Copy this block for a new release entry, and remove the lines you do not need.
+
+```markdown
+## <version> (<date>)
+
+- **<module>**: <what it adds, in one sentence>. Use <the call or option>. See the page for it, linked as `/docs/<section>/<page>`.
+```

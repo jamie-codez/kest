@@ -48,11 +48,11 @@ class Reports(@InjectRepository(Order::class, "reports") val orders: Repository<
 | You want | Read |
 |---|---|
 | define entities, save, find, derived queries | [TypeORM (ORM basics)](/docs/data/orm) |
-| link entities (one-to-many, many-to-many) | [Relations](/docs/data/relations) |
+| link entities (one-to-one, one-to-many, many-to-one, many-to-many) | [Relations](/docs/data/relations) |
 | several changes that succeed or fail together | [Transactions](/docs/data/transactions) |
 | change the schema safely over time | [Migrations](/docs/data/migrations) |
 | lists in pages, cursors | [Pagination](/docs/data/pagination) |
-| a typed query builder | [Drizzle](/docs/data/drizzle) |
+| a typed query builder | [Ktorm](/docs/data/ktorm) for Kotlin (the DSL-typed implementation); [Drizzle](/docs/data/drizzle) for TypeScript |
 | collect changes and flush | [MikroORM](/docs/data/mikroorm) |
 | a document database | [MongoDB](/docs/data/mongodb) |
 | cache expensive reads | [Caching](/docs/platform/cache) |

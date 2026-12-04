@@ -14,6 +14,7 @@ internal object RelationFilters {
         is And -> c.parts.any(::containsPath)
         is Or -> c.parts.any(::containsPath)
         is Not -> containsPath(c.inner)
+        is Match -> true
     }
 
     /** The query and arguments to run on [store] for [query]: unchanged when nothing needs resolving. */
@@ -33,22 +34,29 @@ internal object RelationFilters {
             val (relName, rest) = c.property.split('.', limit = 2)
             val rel = meta.relations[relName] as? Relation<T> ?: throw OrmException("${meta.type.simpleName} has no relation '$relName'")
             val native = '.' !in rest && store.supportsRelationFilter(meta, rel)
-            if (native) c else {
-                val target = rel.target as EntityMeta<Any>
-                val targetStore = storeFor(rel.connection).also { it.register(target) }
-                // rows of the related entity that satisfy the rest of the path (which may itself cross another relation)
-                val (tq, targs) = resolve(target, targetStore, Query(Cmp(rest, c.op, c.arg)), args, storeFor)
-                val matches = targetStore.find(target, tq, targs)
-                val ids = ownerIds(meta, rel, matches, storeFor)
-                extra.add(ids)
-                Cmp(ownerProperty(meta, rel), Op.IN, extra.lastIndex)
-            }
+            if (native) c else relatedIds(meta, rel, Cmp(rest, c.op, c.arg), args, extra, storeFor)
         }
+        is Match -> {
+            val rel = meta.relations[c.relation] as? Relation<T> ?: throw OrmException("${meta.type.simpleName} has no relation '${c.relation}'")
+            if (store.supportsRelationFilter(meta, rel)) c else relatedIds(meta, rel, c.inner, args, extra, storeFor)
+        }
+    }
+
+    /** The owners that have a related row satisfying [inner], as an IN condition on this entity's own property. */
+    private fun <T : Any> relatedIds(meta: EntityMeta<T>, rel: Relation<T>, inner: Condition, args: Array<Any?>, extra: MutableList<Any?>, storeFor: (String) -> Datastore): Condition {
+        val target = rel.target as EntityMeta<Any>
+        val targetStore = storeFor(rel.connection).also { it.register(target) }
+        // rows of the related entity that satisfy the condition (which may itself cross another relation)
+        val (tq, targs) = resolve(target, targetStore, Query(inner), args, storeFor)
+        val matches = targetStore.find(target, tq, targs)
+        val ids = ownerIds(meta, rel, matches, storeFor)
+        extra.add(ids)
+        return Cmp(ownerProperty(meta, rel), Op.IN, extra.lastIndex)
     }
 
     /** Which property of the owner the ids found through the relation are compared with. */
     private fun ownerProperty(meta: EntityMeta<*>, rel: Relation<*>): String =
-        if (rel.kind == RelationKind.MANY_TO_ONE && rel.junction == null) rel.key else meta.idColumn.property
+        if (rel.ownsKey && rel.junction == null) rel.key else meta.idColumn.property
 
     @Suppress("UNCHECKED_CAST")
     private fun <T : Any> ownerIds(meta: EntityMeta<T>, rel: Relation<T>, matches: List<Any>, storeFor: (String) -> Datastore): List<Any> {
@@ -60,14 +68,14 @@ internal object RelationFilters {
             val ls = storeFor(j.connection).also { it.register(lm) }
             return (ls.find(lm, Query(Cmp("child", Op.IN, 0)), arrayOf(matchIds)) as List<JunctionRow>).map { it.parent }.distinct()
         }
-        return when (rel.kind) {
-            RelationKind.ONE_TO_MANY -> matches.mapNotNull { target.get(it, rel.key) }.distinct()
-            RelationKind.MANY_TO_ONE -> matchIds
-            RelationKind.MANY_TO_MANY -> {
+        return when {
+            rel.inverse -> matches.mapNotNull { target.get(it, rel.key) }.distinct()      // the target holds the key
+            rel.kind == RelationKind.MANY_TO_MANY -> {
                 val through = rel.through as EntityMeta<Any>
                 val ts = storeFor(rel.throughConnection).also { it.register(through) }
                 ts.find(through, Query(Cmp(rel.joinChild!!, Op.IN, 0)), arrayOf(matchIds)).mapNotNull { through.get(it, rel.joinParent!!) }.distinct()
             }
+            else -> matchIds                                                             // this entity holds the key
         }
     }
 }

@@ -24,7 +24,11 @@ class SqlDatastore(
     val dialectName: String get() = dialect.name
 
     /** The transaction open on the calling thread. */
-    private class TxState(val conn: Connection, val deadlineNanos: Long) { var rollbackOnly = false }
+    /**
+     * The state bound to the calling thread. A transaction sets it with [inTx] true. A [QueryRunner] binds its own connection here
+     * while it is in use, with [inTx] false until it starts a transaction, so repositories inside it run on that connection.
+     */
+    private class TxState(val conn: Connection, val deadlineNanos: Long, var inTx: Boolean = true) { var rollbackOnly = false }
     private val current = ThreadLocal<TxState?>()
     private val metas = LinkedHashMap<String, EntityMeta<*>>()
     private val statements = ConcurrentHashMap<EntityMeta<*>, Statements>()
@@ -33,19 +37,20 @@ class SqlDatastore(
 
     override fun <R> transaction(block: () -> R): R = transaction(TransactionOptions.DEFAULT, block)
 
-    override fun inTransaction(): Boolean = current.get() != null
-    override fun setRollbackOnly() { (current.get() ?: throw IllegalTransactionStateException("[$name] there is no open transaction")).rollbackOnly = true }
+    override fun inTransaction(): Boolean = current.get()?.inTx == true
+    override fun setRollbackOnly() { (current.get()?.takeIf { it.inTx } ?: throw IllegalTransactionStateException("[$name] there is no open transaction")).rollbackOnly = true }
 
     override fun <R> transaction(options: TransactionOptions, block: () -> R): R {
         val outer = current.get()
+        val open = outer?.takeIf { it.inTx }                  // a QueryRunner's idle connection is not a transaction yet
         return when (options.propagation) {
-            Propagation.REQUIRED -> if (outer != null) joined(outer, options, block) else begin(options, block)
-            Propagation.REQUIRES_NEW -> suspended { begin(options, block) }
+            Propagation.REQUIRED -> if (open != null) joined(open, options, block) else begin(options, block, outer)
+            Propagation.REQUIRES_NEW -> suspended { begin(options, block, null) }
             Propagation.SUPPORTS -> block()
-            Propagation.MANDATORY -> if (outer == null) throw TransactionRequiredException("[$name] this call needs a transaction and none is open") else joined(outer, options, block)
-            Propagation.NEVER -> if (outer != null) throw IllegalTransactionStateException("[$name] this call must not run inside a transaction") else block()
+            Propagation.MANDATORY -> if (open == null) throw TransactionRequiredException("[$name] this call needs a transaction and none is open") else joined(open, options, block)
+            Propagation.NEVER -> if (open != null) throw IllegalTransactionStateException("[$name] this call must not run inside a transaction") else block()
             Propagation.NOT_SUPPORTED -> suspended(block)
-            Propagation.NESTED -> if (outer == null) begin(options, block) else savepointed(outer, options, block)
+            Propagation.NESTED -> if (open == null) begin(options, block, outer) else savepointed(open, options, block)
         }
     }
 
@@ -69,15 +74,13 @@ class SqlDatastore(
         } finally { runCatching { outer.conn.releaseSavepoint(sp) } }
     }
 
-    private fun <R> begin(options: TransactionOptions, block: () -> R): R {
-        val conn = dataSource.connection
+    /** [pinned] is a QueryRunner's idle state: the transaction runs on its connection, which stays open afterwards. */
+    private fun <R> begin(options: TransactionOptions, block: () -> R, pinned: TxState?): R {
+        val conn = pinned?.conn ?: dataSource.connection
         val previousIsolation = runCatching { conn.transactionIsolation }.getOrDefault(Connection.TRANSACTION_NONE)
         try {
             conn.autoCommit = false
-            if (options.isolation != Isolation.DEFAULT) conn.transactionIsolation = when (options.isolation) {
-                Isolation.READ_UNCOMMITTED -> Connection.TRANSACTION_READ_UNCOMMITTED; Isolation.READ_COMMITTED -> Connection.TRANSACTION_READ_COMMITTED
-                Isolation.REPEATABLE_READ -> Connection.TRANSACTION_REPEATABLE_READ; else -> Connection.TRANSACTION_SERIALIZABLE
-            }
+            if (options.isolation != Isolation.DEFAULT) conn.transactionIsolation = levelOf(options.isolation)
             if (options.readOnly) conn.isReadOnly = true
             val state = TxState(conn, if (options.timeoutSeconds > 0) System.nanoTime() + options.timeoutSeconds * 1_000_000_000L else 0L)
             current.set(state)
@@ -93,12 +96,19 @@ class SqlDatastore(
         } catch (e: SQLException) {
             throw translate(e)
         } finally {
-            current.set(null)
+            current.set(pinned)
             runCatching { conn.autoCommit = true }
             if (options.readOnly) runCatching { conn.isReadOnly = false }
             if (options.isolation != Isolation.DEFAULT && previousIsolation != Connection.TRANSACTION_NONE) runCatching { conn.transactionIsolation = previousIsolation }
-            runCatching { conn.close() }
+            if (pinned == null) runCatching { conn.close() }
         }
+    }
+
+    private fun levelOf(isolation: Isolation): Int = when (isolation) {
+        Isolation.READ_UNCOMMITTED -> Connection.TRANSACTION_READ_UNCOMMITTED
+        Isolation.READ_COMMITTED -> Connection.TRANSACTION_READ_COMMITTED
+        Isolation.REPEATABLE_READ -> Connection.TRANSACTION_REPEATABLE_READ
+        else -> Connection.TRANSACTION_SERIALIZABLE
     }
 
     private inline fun <R> withConnection(block: (Connection) -> R): R {
@@ -111,6 +121,111 @@ class SqlDatastore(
     }
 
     private inline fun <R> guard(block: () -> R): R = try { block() } catch (e: SQLException) { throw translate(e) }
+
+    override fun createQueryRunner(): QueryRunner = Runner()
+
+    /** A connection held across calls: raw SQL, explicit transactions, and repositories on the same connection inside [onConnection]. */
+    private inner class Runner : QueryRunner {
+        private var state: TxState? = null
+        private var released = false
+        private var previousIsolation = Connection.TRANSACTION_NONE
+
+        override val connection: String get() = name
+        override val isConnected: Boolean get() = state != null
+        override val isTransactionActive: Boolean get() = state?.inTx == true
+
+        override fun connect() {
+            check(!released) { "[$name] this QueryRunner was released; take a new one from Orm.queryRunner()" }
+            if (state == null) state = TxState(guard { dataSource.connection }, 0L, inTx = false)
+        }
+
+        private fun ensure(): TxState { connect(); return state!! }
+
+        private fun requireTx(): TxState {
+            val s = state
+            if (s == null || !s.inTx) throw IllegalTransactionStateException("[$name] no transaction is open on this QueryRunner")
+            return s
+        }
+
+        override fun query(sql: String, params: List<Any?>): List<Map<String, Any?>> {
+            val s = ensure()
+            return guard { s.conn.prepareStatement(sql).use { ps -> bind(ps, params); ps.executeQuery().use { rows(it) } } }
+        }
+
+        override fun execute(sql: String, params: List<Any?>): Long {
+            val s = ensure()
+            return guard { s.conn.prepareStatement(sql).use { ps -> bind(ps, params); ps.executeUpdate().toLong() } }
+        }
+
+        private fun bind(ps: PreparedStatement, params: List<Any?>) {
+            params.forEachIndexed { i, v -> if (v == null) ps.setNull(i + 1, java.sql.Types.NULL) else ps.setObject(i + 1, v) }
+        }
+
+        private fun rows(rs: java.sql.ResultSet): List<Map<String, Any?>> {
+            val md = rs.metaData
+            val labels = (1..md.columnCount).map { md.getColumnLabel(it) }
+            val out = ArrayList<Map<String, Any?>>()
+            while (rs.next()) {
+                val row = LinkedHashMap<String, Any?>()
+                labels.forEachIndexed { i, label -> row[label] = rs.getObject(i + 1) }
+                out += row
+            }
+            return out
+        }
+
+        override fun startTransaction(isolation: Isolation) {
+            val s = ensure()
+            if (s.inTx) throw IllegalTransactionStateException("[$name] a transaction is already open on this QueryRunner")
+            guard {
+                previousIsolation = runCatching { s.conn.transactionIsolation }.getOrDefault(Connection.TRANSACTION_NONE)
+                s.conn.autoCommit = false
+                if (isolation != Isolation.DEFAULT) s.conn.transactionIsolation = levelOf(isolation)
+            }
+            s.rollbackOnly = false
+            s.inTx = true
+        }
+
+        override fun commitTransaction() {
+            val s = requireTx()
+            try {
+                if (s.rollbackOnly) {
+                    guard { s.conn.rollback() }
+                    throw UnexpectedRollbackException("[$name] the transaction was marked rollback-only, so it was rolled back instead of committed")
+                }
+                guard { s.conn.commit() }
+            } finally { endTransaction(s) }
+        }
+
+        override fun rollbackTransaction() {
+            val s = requireTx()
+            try { guard { s.conn.rollback() } } finally { endTransaction(s) }
+        }
+
+        private fun endTransaction(s: TxState) {
+            s.inTx = false
+            s.rollbackOnly = false
+            runCatching { s.conn.autoCommit = true }
+            if (previousIsolation != Connection.TRANSACTION_NONE) runCatching { s.conn.transactionIsolation = previousIsolation }
+        }
+
+        override fun <R> onConnection(block: () -> R): R {
+            val s = ensure()
+            val outer = current.get()
+            current.set(s)
+            try { return block() } finally { current.set(outer) }
+        }
+
+        override fun release() {
+            released = true
+            val s = state ?: return
+            state = null
+            if (s.inTx) runCatching { s.conn.rollback() }
+            s.inTx = false
+            runCatching { s.conn.autoCommit = true }
+            if (previousIsolation != Connection.TRANSACTION_NONE) runCatching { s.conn.transactionIsolation = previousIsolation }
+            runCatching { s.conn.close() }
+        }
+    }
 
     private fun translate(e: SQLException): OrmException =
         if (dialect.isDuplicateKey(e)) DuplicateKeyException("[$name] ${e.message}", e) else OrmException("[$name] ${e.message}", e)
@@ -314,14 +429,52 @@ class SqlDatastore(
         }
     }
 
+    override fun aggregate(meta: EntityMeta<*>, spec: AggregateSpec, args: Array<Any?>): List<Map<String, Any?>> = withConnection { c ->
+        val q = dialect::quote
+        val columns = spec.groupBy.map { "${q(meta.column(it).name)} AS ${q(it)}" } + spec.select.map { "${aggregateSql(it.expression, meta)} AS ${q(it.alias)}" }
+        val slots = ArrayList<Slot>()
+        val sb = StringBuilder("SELECT ${columns.joinToString(", ")} FROM ${q(meta.name)}")
+        spec.where?.let { sb.append(" WHERE "); where(it, meta, args, sb, slots) }
+        if (spec.groupBy.isNotEmpty()) sb.append(" GROUP BY ").append(spec.groupBy.joinToString(", ") { q(meta.column(it).name) })
+        spec.having.forEachIndexed { i, h ->
+            sb.append(if (i == 0) " HAVING " else " AND ").append(aggregateSql(h.expression, meta)).append(' ').append(comparisonSql(h.op)).append(" ?")
+            slots += Slot(h.arg, ColumnType.DECIMAL, Mode.PLAIN)       // every HAVING value is a number: BigDecimal binds any of them
+        }
+        if (spec.order.isNotEmpty()) sb.append(" ORDER BY ").append(spec.order.joinToString(", ") { "${q(it.property)} ${if (it.desc) "DESC" else "ASC"}" })
+        spec.limit?.let { sb.append(" LIMIT ").append(it) }
+        spec.offset?.let { sb.append(" OFFSET ").append(it) }
+        val built = Built(sb.toString(), slots)
+        c.prepareStatement(built.sql).use { ps ->
+            bindAll(ps, meta, built, args)
+            ps.executeQuery().use { rs ->
+                val labels = (1..rs.metaData.columnCount).map { rs.metaData.getColumnLabel(it) }
+                val out = ArrayList<Map<String, Any?>>()
+                while (rs.next()) out += labels.withIndex().associate { (i, label) -> label to rs.getObject(i + 1) }
+                out
+            }
+        }
+    }
+
+    private fun aggregateSql(a: Aggregate, meta: EntityMeta<*>): String {
+        val property = a.property ?: if (a.fn == AggregateFn.COUNT) return "COUNT(*)" else throw OrmException("${a.fn} needs a property to aggregate")
+        return "${a.fn.name}(${dialect.quote(meta.column(property).name)})"
+    }
+
+    private fun comparisonSql(op: Op): String = when (op) {
+        Op.GT -> ">"; Op.GE -> ">="; Op.LT -> "<"; Op.LE -> "<="; Op.EQ -> "="; Op.NE -> "<>"
+        else -> throw OrmException("A HAVING condition compares a total with >, >=, <, <=, = or <>, not $op")
+    }
+
     override fun delete(meta: EntityMeta<*>, query: Query, args: Array<Any?>): Long = withConnection { c ->
         val built = build(meta, Query(query.where), args, selectFrom = statements(meta).deleteAll)
         c.prepareStatement(built.sql).use { ps -> bindAll(ps, meta, built, args); ps.executeUpdate().toLong() }
     }
 
-    override fun <T : Any> nativeQuery(meta: EntityMeta<T>, sql: String, args: Array<Any?>): List<T> = withConnection { c ->
-        c.prepareStatement(sql).use { ps ->
-            args.forEachIndexed { i, a -> bindAny(ps, i + 1, a, dialect) }
+    override fun <T : Any> nativeQuery(meta: EntityMeta<T>, sql: String, args: Array<Any?>, window: NativeWindow): List<T> = withConnection { c ->
+        val (text, bound) = expandCollections(sql, args)
+        val windowed = windowed(text, window) { name -> dialect.quote(meta.column(name).name) }
+        c.prepareStatement(windowed).use { ps ->
+            bound.forEachIndexed { i, a -> bindAny(ps, i + 1, a, dialect) }
             ps.executeQuery().use { rs ->
                 val map = IntArray(meta.columns.size) { i -> rs.findColumn(meta.columns[i].name) }
                 val reader = JdbcReader(rs, dialect, map)
@@ -332,11 +485,73 @@ class SqlDatastore(
         }
     }
 
+    override fun nativeRows(sql: String, args: Array<Any?>, window: NativeWindow): List<Map<String, Any?>> = withConnection { c ->
+        val (text, bound) = expandCollections(sql, args)
+        val windowed = windowed(text, window) { name ->
+            if (!Regex("[A-Za-z_][A-Za-z0-9_]*").matches(name)) throw OrmException("Cannot sort by '$name': a column name is letters, digits and underscores")
+            dialect.quote(name)
+        }
+        c.prepareStatement(windowed).use { ps ->
+            bound.forEachIndexed { i, a -> bindAny(ps, i + 1, a, dialect) }
+            ps.executeQuery().use { rs ->
+                val labels = (1..rs.metaData.columnCount).map { rs.metaData.getColumnLabel(it) }
+                val out = ArrayList<Map<String, Any?>>()
+                while (rs.next()) out += labels.withIndex().associate { (i, label) -> label to rs.getObject(i + 1) }
+                out
+            }
+        }
+    }
+
+    override fun nativeValue(sql: String, args: Array<Any?>): Any? = withConnection { c ->
+        val (text, bound) = expandCollections(sql, args)
+        c.prepareStatement(text).use { ps ->
+            bound.forEachIndexed { i, a -> bindAny(ps, i + 1, a, dialect) }
+            ps.executeQuery().use { rs -> if (rs.next()) rs.getObject(1) else null }
+        }
+    }
+
     override fun nativeUpdate(sql: String, args: Array<Any?>): Long = withConnection { c ->
-        c.prepareStatement(sql).use { ps ->
-            args.forEachIndexed { i, a -> bindAny(ps, i + 1, a, dialect) }
+        val (text, bound) = expandCollections(sql, args)
+        c.prepareStatement(text).use { ps ->
+            bound.forEachIndexed { i, a -> bindAny(ps, i + 1, a, dialect) }
             if (ps.execute()) 0L else ps.updateCount.toLong()      // a SELECT (e.g. an advisory lock call) has no update count
         }
+    }
+
+    /** The statement as a sub-select with the window's order, limit and offset outside it. [column] quotes an order name. */
+    private fun windowed(sql: String, window: NativeWindow, column: (String) -> String): String {
+        if (window == NativeWindow.NONE) return sql
+        val sb = StringBuilder("SELECT * FROM (").append(sql).append(") kest_page")
+        if (window.order.isNotEmpty()) sb.append(" ORDER BY ").append(window.order.joinToString(", ") { "${column(it.property)} ${if (it.desc) "DESC" else "ASC"}" })
+        window.limit?.let { sb.append(" LIMIT ").append(it) }
+        window.offset?.let { sb.append(" OFFSET ").append(it) }
+        return sb.toString()
+    }
+
+    /**
+     * Each `?` takes one argument; a collection argument takes one `?` per element, so `in (?)` with a list works. An empty collection
+     * becomes `NULL`, which matches nothing. Quoted text is left alone.
+     */
+    private fun expandCollections(sql: String, args: Array<Any?>): Pair<String, Array<Any?>> {
+        if (args.none { it is Collection<*> }) return sql to args
+        val out = StringBuilder(); val values = ArrayList<Any?>()
+        var next = 0; var quote: Char? = null
+        for (ch in sql) {
+            if (quote != null) { out.append(ch); if (ch == quote) quote = null; continue }
+            when (ch) {
+                '\'', '"' -> { quote = ch; out.append(ch) }
+                '?' -> {
+                    if (next >= args.size) throw OrmException("The statement has more ? placeholders than the ${args.size} argument(s) given")
+                    val v = args[next++]
+                    if (v is Collection<*>) {
+                        if (v.isEmpty()) out.append("NULL") else { out.append(v.joinToString(", ") { "?" }); values.addAll(v) }
+                    } else { out.append('?'); values.add(v) }
+                }
+                else -> out.append(ch)
+            }
+        }
+        if (next != args.size) throw OrmException("The statement has ${next} ? placeholders but ${args.size} argument(s) were given")
+        return out.toString() to values.toTypedArray()
     }
 
     /** Runs any SELECT and returns each row as a map keyed by lower-case column label. Joins the open transaction. For libraries built on the datastore (outbox, workflows). */
@@ -394,6 +609,7 @@ class SqlDatastore(
         is And -> c.parts.any(::hasIn)
         is Or -> c.parts.any(::hasIn)
         is Not -> hasIn(c.inner)
+        is Match -> hasIn(c.inner)
     }
 
     private fun where(c: Condition, m: EntityMeta<*>, args: Array<Any?>?, sb: StringBuilder, slots: MutableList<Slot>, qualify: Boolean = false) {
@@ -401,6 +617,7 @@ class SqlDatastore(
             is And -> join(c.parts, " AND ", m, args, sb, slots, qualify)
             is Or -> join(c.parts, " OR ", m, args, sb, slots, qualify)
             is Not -> { sb.append("NOT ("); where(c.inner, m, args, sb, slots, qualify); sb.append(")") }
+            is Match -> match(c, m, args, sb, slots)
             is Cmp -> {
                 if ('.' in c.property) { relationFilter(c, m, args, sb, slots); return }
                 val col = m.column(c.property)
@@ -416,32 +633,58 @@ class SqlDatastore(
     private fun relationFilter(c: Cmp, m: EntityMeta<*>, args: Array<Any?>?, sb: StringBuilder, slots: MutableList<Slot>) {
         val (relName, rest) = c.property.split('.', limit = 2)
         if ('.' in rest) throw OrmException("Only one relation hop is supported in a query: '${c.property}'")
-        @Suppress("UNCHECKED_CAST") val rel = (m as EntityMeta<Any>).relations[relName] ?: throw OrmException("${m.type.simpleName} has no relation '$relName'")
+        val rel = relationOf(m, relName)
+        val col = rel.target.column(rest)
+        relatedExists(relName, m, rel, sb) { comparison(c, col, "r.${dialect.quote(col.name)}", args, sb, slots) }
+    }
+
+    /** A condition that one related row satisfies as a whole (TypeORM `innerJoin` with a condition): one `EXISTS`, so the same row must match all of it. */
+    private fun match(c: Match, m: EntityMeta<*>, args: Array<Any?>?, sb: StringBuilder, slots: MutableList<Slot>) {
+        val rel = relationOf(m, c.relation)
+        if (hasPath(c.inner)) throw OrmException("A condition on the related rows of '${c.relation}' cannot filter through another relation; use a separate join for that")
+        relatedExists(c.relation, m, rel, sb) { where(c.inner, rel.target, args, sb, slots) }
+    }
+
+    @Suppress("UNCHECKED_CAST")
+    private fun relationOf(m: EntityMeta<*>, relName: String): Relation<Any> {
+        val rel = (m as EntityMeta<Any>).relations[relName] ?: throw OrmException("${m.type.simpleName} has no relation '$relName'")
         if (rel.connection.isNotEmpty() && rel.connection != name) throw OrmException("The relation '$relName' lives on connection '${rel.connection}'; a query can only filter on a relation in the same database")
-        val target = rel.target
-        val col = target.column(rest)
+        return rel
+    }
+
+    private fun hasPath(c: Condition): Boolean = when (c) {
+        is Cmp -> '.' in c.property
+        is And -> c.parts.any(::hasPath)
+        is Or -> c.parts.any(::hasPath)
+        is Not -> hasPath(c.inner)
+        is Match -> true
+    }
+
+    /**
+     * `EXISTS` over the related rows of [rel], which are aliased `r`; [condition] writes what they must satisfy. A to-many link through a junction table
+     * is an `IN` over the junction, so the subquery has only the related table in scope and its unqualified columns mean the related table's.
+     */
+    private fun relatedExists(relName: String, m: EntityMeta<*>, rel: Relation<Any>, sb: StringBuilder, condition: () -> Unit) {
         val q = dialect::quote
-        val outer = q(m.name)
-        val cond = "r.${q(col.name)}"
-        val junction = rel.junction
-        if (junction != null) {
-            val lm = junction.meta(m, target)
-            register(lm)
-            sb.append("EXISTS (SELECT 1 FROM ${q(lm.name)} j JOIN ${q(target.name)} r ON r.${q(target.idColumn.name)} = j.${q(lm.column("child").name)} WHERE j.${q(lm.column("parent").name)} = $outer.${q(m.idColumn.name)} AND ")
-            comparison(c, col, cond, args, sb, slots)
-            sb.append(")")
-            return
-        }
-        when (rel.kind) {
-            RelationKind.ONE_TO_MANY -> sb.append("EXISTS (SELECT 1 FROM ${q(target.name)} r WHERE r.${q(target.column(rel.key).name)} = $outer.${q(m.idColumn.name)} AND ")
-            RelationKind.MANY_TO_ONE -> sb.append("EXISTS (SELECT 1 FROM ${q(target.name)} r WHERE r.${q(target.idColumn.name)} = $outer.${q(m.column(rel.key).name)} AND ")
-            RelationKind.MANY_TO_MANY -> {
+        val target = rel.target
+        val outer = "${q(m.name)}.${q(m.idColumn.name)}"
+        val link = when {
+            rel.junction != null -> {
+                val lm = rel.junction!!.meta(m, target)
+                register(lm)
+                "r.${q(target.idColumn.name)} IN (SELECT j.${q(lm.column("child").name)} FROM ${q(lm.name)} j WHERE j.${q(lm.column("parent").name)} = $outer)"
+            }
+            rel.inverse -> "r.${q(target.column(rel.key).name)} = $outer"           // the target holds the key: one to many, or one to one with mappedBy
+            rel.kind == RelationKind.MANY_TO_MANY -> {
                 val through = rel.through!!
                 if (rel.throughConnection.isNotEmpty() && rel.throughConnection != name) throw OrmException("The join table of '$relName' is on another connection")
-                sb.append("EXISTS (SELECT 1 FROM ${q(through.name)} j JOIN ${q(target.name)} r ON r.${q(target.idColumn.name)} = j.${q(through.column(rel.joinChild!!).name)} WHERE j.${q(through.column(rel.joinParent!!).name)} = $outer.${q(m.idColumn.name)} AND ")
+                register(through)
+                "r.${q(target.idColumn.name)} IN (SELECT j.${q(through.column(rel.joinChild!!).name)} FROM ${q(through.name)} j WHERE j.${q(through.column(rel.joinParent!!).name)} = $outer)"
             }
+            else -> "r.${q(target.idColumn.name)} = ${q(m.name)}.${q(m.column(rel.key).name)}" // this entity holds the key: many to one, or one to one with a joinColumn
         }
-        comparison(c, col, cond, args, sb, slots)
+        sb.append("EXISTS (SELECT 1 FROM ${q(target.name)} r WHERE $link AND ")
+        condition()
         sb.append(")")
     }
 
@@ -502,7 +745,7 @@ class SqlDatastore(
             val lt = q(link.first)
             "LEFT JOIN $lt ON $lt.${q(link.second)} = $pt.${q(meta.idColumn.name)} LEFT JOIN $ct ON $ct.${q(target.idColumn.name)} = $lt.${q(link.third)}"
         } else {
-            val on = if (relation.kind == RelationKind.ONE_TO_MANY) "$ct.${q(target.column(relation.key).name)} = $pt.${q(meta.idColumn.name)}"
+            val on = if (relation.inverse) "$ct.${q(target.column(relation.key).name)} = $pt.${q(meta.idColumn.name)}"
                      else "$ct.${q(target.idColumn.name)} = $pt.${q(meta.column(relation.key).name)}"
             "LEFT JOIN $ct ON $on"
         }
@@ -520,7 +763,7 @@ class SqlDatastore(
                         val entry = rows.getOrPut(meta.idOf(parent).toString()) { parent to ArrayList() }
                         if (rs.getObject(childId) != null) entry.second += target.read(cr)       // a LEFT JOIN row without a child has NULLs here
                     }
-                    rows.values.map { (p, kids) -> relation.set(p, if (relation.kind == RelationKind.MANY_TO_ONE) kids.firstOrNull() else kids) }
+                    rows.values.map { (p, kids) -> relation.set(p, if (relation.single) kids.firstOrNull() else kids) }
                 }
             }
         }
