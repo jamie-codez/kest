@@ -3,7 +3,7 @@ plugins {
     kotlin("jvm")
     id("com.google.devtools.ksp")
 }
-kotlin { jvmToolchain(21) }
+kotlin { jvmToolchain(11) }   // Java 11 bytecode like the rest of Kest, so the tests run on every JDK in the CI matrix
 dependencies {
     implementation(project(":core"))
     implementation(project(":http-server"))
