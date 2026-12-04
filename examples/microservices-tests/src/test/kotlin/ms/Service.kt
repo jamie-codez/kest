@@ -1,5 +1,7 @@
 package ms
 
+import io.kest.microservices.Handler
+
 import io.kest.core.Injectable
 import io.kest.core.Module
 import io.kest.http.NotFoundException
@@ -12,7 +14,7 @@ import java.util.Collections
 class UserCreated(val id: String = "", val name: String = "")
 class Profile(val id: Int = 0, val name: String = "")
 
-@Injectable
+@Handler
 class Calculator {
     companion object { val received: MutableList<String> = Collections.synchronizedList(ArrayList()) }
 

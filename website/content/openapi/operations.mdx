@@ -61,7 +61,19 @@ For the controller and handlers above, `/docs/openapi.json` holds:
 
 ## Responses
 
-The success response is taken from the return type. List the **other outcomes** a client should handle (404, 409, 422) with `@ApiResponse`, so people know what to expect. The response's `type` becomes the documented body, so give an error type a class such as `ErrorResponse`, as above.
+The success response is taken from the return type. List the **other outcomes** a client should handle (404, 409, 422) with `@ApiResponse`, so people know what to expect. You can repeat `@ApiResponse` on the handler, or list them in one place with `@ApiOperation(responses = [...])`; both end up in the same document:
+
+```kotlin
+@ApiOperation(
+    summary = "Create a user",
+    body = ApiBody("The user to create", type = NestUser::class),
+    responses = [ApiResponse(409, "Already registered", NestProblem::class)],
+)
+@ApiResponse(422, "Invalid email", NestProblem::class)
+@Post fun create(@Body body: Map<String, String>): NestUser = ...
+```
+
+The body of each response is the schema of its class, so a client can see the structure of the errors too. The response's `type` becomes the documented body, so give an error type a class such as `ErrorResponse`, as above.
 
 Secured endpoints get a security requirement from the [decorators](/docs/openapi/decorators), not from `@Authenticated`.
 

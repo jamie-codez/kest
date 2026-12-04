@@ -151,7 +151,7 @@ class SchedulerRegistry(private val container: Container) : OnApplicationBootstr
 
     private fun run(name: String, job: Job) {
         if (!job.overlap && !job.running.compareAndSet(false, true)) { log.warn("Skipping '$name': the previous run is still going"); return }
-        Thread.startVirtualThread {
+        Threads.start {
             try { runSuspend { job.body() } } catch (e: Throwable) { log.error("Job '$name' failed: ${e.message}", e); io.kest.core.ErrorHooks.report(e, "schedule", mapOf("job" to name)) } finally { job.running.set(false) }
         }
     }
@@ -161,6 +161,7 @@ class SchedulerRegistry(private val container: Container) : OnApplicationBootstr
 @Module(global = true)
 class ScheduleModule {
     companion object {
+        @JvmStatic fun register(): DynamicModule = forRoot()
         @JvmStatic fun forRoot(): DynamicModule =
             DynamicModule(ScheduleModule::class, listOf(ProviderDef(type = SchedulerRegistry::class, factory = { r -> SchedulerRegistry(r.get(Container::class)) })))
     }

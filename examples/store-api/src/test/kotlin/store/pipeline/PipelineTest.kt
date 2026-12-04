@@ -1,6 +1,7 @@
 package store.pipeline
 
 import io.kest.core.Kest
+import io.kest.core.Threads
 import io.kest.http.*
 import io.kest.http.jdk.JdkHttpAdapter
 import io.kest.http.netty.NettyHttpAdapter
@@ -138,8 +139,10 @@ class PipelineTest {
         assertEquals("nosniff", r.h("x-content-type-options")); assertTrue(r.h("strict-transport-security") != null)
     }
 
-    @Test fun `NonBlocking routes run on the I-O thread, the rest on virtual threads, and blocking middleware disables the shortcut`() {
+    @Test fun `NonBlocking routes run on the I-O thread, the rest on virtual threads when the JVM has them, and blocking middleware disables the shortcut`() {
         fun threadOf(port: Int, path: String) = client.send(HttpRequest.newBuilder(URI("http://localhost:$port$path")).build(), HttpResponse.BodyHandlers.ofString()).body()
+        // virtual threads exist from Java 21; on Java 11 to 20 the same work runs on a platform thread
+        val virtual = if (Threads.virtualThreadsAvailable) "true" else "false"
         fun app(configure: HttpConfig.() -> Unit): Pair<io.kest.core.Container, RunningServer> {
             val c = Kest.create<PipeModule> { provide<Greeting> { Greeting("x") } }
             return c to c.http(NettyHttpAdapter(0), null, configure)
@@ -147,9 +150,9 @@ class PipelineTest {
         val (c1, plain) = app { enableCors(); useCompression(); useSecurityHeaders() }          // built-in middleware promises to be non-blocking
         val (c2, withMiddleware) = app { useMiddleware(HeaderMiddleware::class) }                // a middleware that makes no promise
         try {
-            assertEquals("true", threadOf(plain.port, "/pipe/thread"), "default: a virtual thread")
+            assertEquals(virtual, threadOf(plain.port, "/pipe/thread"), "default: a virtual thread on Java 21 and later")
             assertEquals("false", threadOf(plain.port, "/pipe/thread-nb"), "@NonBlocking: the I/O thread itself")
-            assertEquals("true", threadOf(withMiddleware.port, "/pipe/thread-nb"), "middleware not declared non-blocking keeps even a @NonBlocking route on a virtual thread")
+            assertEquals(virtual, threadOf(withMiddleware.port, "/pipe/thread-nb"), "middleware not declared non-blocking keeps even a @NonBlocking route off the I/O thread")
         } finally { plain.stop(); withMiddleware.stop(); c1.close(); c2.close() }
     }
 

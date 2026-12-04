@@ -84,6 +84,9 @@ class ThrottlerGuard(private val o: ThrottlerOptions) : Guard {
 @Module(global = true)
 class ThrottlerModule {
     companion object {
+        @JvmStatic fun register(configure: ThrottlerOptions.() -> Unit): DynamicModule = forRoot(configure)
+        @JvmStatic fun register(configure: java.util.function.Consumer<ThrottlerOptions>): DynamicModule = forRoot(configure)
+        @JvmStatic fun registerAsync(configure: ThrottlerOptions.(io.kest.core.Resolver) -> Unit): DynamicModule = forRootAsync(configure)
         @JvmStatic fun forRoot(configure: ThrottlerOptions.() -> Unit = {}): DynamicModule {
             val o = ThrottlerOptions().apply(configure)
             val guard = ThrottlerGuard(o)

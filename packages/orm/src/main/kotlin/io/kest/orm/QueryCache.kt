@@ -172,7 +172,7 @@ internal class UncacheableValue(message: String) : RuntimeException(message)
 
 /** A query's identity that is the same on every instance: the entity, the conditions, the order and the paging. */
 internal fun shapeOf(meta: EntityMeta<*>, q: Query): String =
-    "${meta.name}|${conditionShape(q.where)}|" +
+    "${meta.type.qualifiedName}|${conditionShape(q.where)}|" +
         q.order.joinToString(",") { it.property + if (it.desc) " desc" else "" } + "|${q.limit}|${q.offset}"
 
 private fun conditionShape(c: Condition?): String = when (c) {
@@ -181,6 +181,7 @@ private fun conditionShape(c: Condition?): String = when (c) {
     is And -> c.parts.joinToString(",", "and(", ")") { conditionShape(it) }
     is Or -> c.parts.joinToString(",", "or(", ")") { conditionShape(it) }
     is Not -> "not(${conditionShape(c.inner)})"
+    is Match -> "match(${c.relation},${conditionShape(c.inner)})"
 }
 
 /** Encodes and decodes cached values. Every value carries a type tag, so a round trip gives back the same type. */

@@ -1,0 +1,20 @@
+---
+title: "Fixes"
+description: "Bugs that Kest corrected, with what used to happen and what happens now."
+---
+
+Entries are listed newest first. See [Changelog](/docs/reference/changelog) for the format.
+
+## Unreleased
+
+- **examples/tutorials**: the tutorials compiled to Java 21 bytecode, so their tests failed on the Java 11 and Java 17 test launchers with `UnsupportedClassVersionError`. They now compile to Java 11 like the rest of Kest, and the tests pass on 11 and 17.
+
+## Template
+
+Copy this block for a new fix, and remove the lines you do not need.
+
+```markdown
+## <version> (<date>)
+
+- **<module>**: <what used to happen>. Now <what happens>. <If it changes what you must do, say so here.>
+```

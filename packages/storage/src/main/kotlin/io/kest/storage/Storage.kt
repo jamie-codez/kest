@@ -84,7 +84,7 @@ class LocalStorage(root: Path) : StorageDriver {
         if (!Files.isDirectory(root)) return emptyList()
         Files.walk(root).use { s ->
             return s.filter { Files.isRegularFile(it) && !it.fileName.toString().endsWith(".kest-type") && !it.fileName.toString().startsWith(".kest-") }
-                .map { root.relativize(it).toString().replace('\\', '/') }.filter { it.startsWith(prefix) }.sorted().limit(limit.toLong()).map { head(it)!! }.toList()
+                .map { root.relativize(it).toString().replace('\\', '/') }.filter { it.startsWith(prefix) }.sorted().limit(limit.toLong()).map { head(it)!! }.collect(java.util.stream.Collectors.toList())
         }
     }
 }
@@ -184,6 +184,8 @@ class StorageOptions { var driver: StorageDriver = InMemoryStorage() }
 @Module(global = true)
 class StorageModule {
     companion object {
+        @JvmStatic fun register(configure: StorageOptions.() -> Unit): DynamicModule = forRoot(configure)
+        @JvmStatic fun registerAsync(configure: StorageOptions.(io.kest.core.Resolver) -> Unit): DynamicModule = forRootAsync(configure)
         /** `import(StorageModule.forRoot { driver = LocalStorage(Path.of("uploads")) })` */
         @JvmStatic fun forRoot(configure: StorageOptions.() -> Unit = {}): DynamicModule {
             val service = StorageService(StorageOptions().apply(configure).driver)
@@ -191,5 +193,9 @@ class StorageModule {
         }
         @JvmStatic fun forRootAsync(configure: StorageOptions.(Resolver) -> Unit): DynamicModule =
             DynamicModule.async(StorageModule::class, listOf(StorageService::class)) { r -> forRoot { configure(r) } }
+
+        /** NestJS `forRootAsync({ inject: [ConfigService], useFactory })`: the injected dependency is the lambda's parameter. */
+        @kotlin.jvm.JvmName("typedAsync")
+        inline fun <reified A : Any> forRootAsync(crossinline configure: StorageOptions.(A) -> Unit): DynamicModule = forRootAsync { r -> configure(r.get(A::class)) }
     }
 }

@@ -63,8 +63,8 @@ class PipeController(private val greeting: Greeting) {
     @Shout(bangs = 2) @Get("/shout") fun shout() = "hello"
     @Get("/greet") fun greet() = greeting.text
     @Get("/big") fun big() = Echo("x".repeat(5000))
-    @Get("/thread") fun thread() = Thread.currentThread().isVirtual.toString()
-    @NonBlocking @Get("/thread-nb") fun threadNb() = Thread.currentThread().isVirtual.toString()
+    @Get("/thread") fun thread() = Threads.isVirtual(Thread.currentThread()).toString()
+    @NonBlocking @Get("/thread-nb") fun threadNb() = Threads.isVirtual(Thread.currentThread()).toString()
 }
 
 @Controller("/items") @Version("1") class ItemsV1 { @Get fun list() = "v1" }

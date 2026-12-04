@@ -94,6 +94,9 @@ class HttpClientService(private val o: HttpClientOptions, private val codec: () 
 @Module(global = true)
 class HttpClientModule {
     companion object {
+        @JvmStatic fun forRootAsync(configure: HttpClientOptions.(io.kest.core.Resolver) -> Unit): DynamicModule = registerAsync(configure)
+        @JvmStatic fun registerAsync(configure: HttpClientOptions.(io.kest.core.Resolver) -> Unit): DynamicModule =
+            DynamicModule.async(HttpClientModule::class, listOf(HttpClientService::class)) { r -> register { configure(r) } }
         @JvmStatic fun register(configure: HttpClientOptions.() -> Unit): DynamicModule {
             val o = HttpClientOptions().apply(configure)
             return DynamicModule(HttpClientModule::class, listOf(ProviderDef(type = HttpClientService::class, factory = { r -> HttpClientService(o) { r.getOrNull(Codec::class) } })))

@@ -81,8 +81,8 @@ class RawController {
 
 @Controller("/nb")
 class WatchedController {
-    @NonBlocking @Get("/fast") fun fast() = if (Thread.currentThread().isVirtual) "virtual" else "inline"
-    @NonBlocking @Get("/slow") fun slow(): String { Thread.sleep(120); return if (Thread.currentThread().isVirtual) "virtual" else "inline" }
+    @NonBlocking @Get("/fast") fun fast() = where()
+    @NonBlocking @Get("/slow") fun slow(): String { Thread.sleep(120); return where() }
 }
 
 @Controller("/oauth")
@@ -108,7 +108,7 @@ open class Work {
     val flakyCalls = java.util.concurrent.atomic.AtomicInteger()
     val fired = java.util.concurrent.CountDownLatch(1)
     @Audited("sum") open fun sum(a: Int, b: Int): Int = a + b
-    @Async open fun slow(): CompletableFuture<String> { Thread.sleep(150); return CompletableFuture.completedFuture(if (Thread.currentThread().isVirtual) "virtual" else "platform") }
+    @Async open fun slow(): CompletableFuture<String> { Thread.sleep(150); return CompletableFuture.completedFuture(where()) }
     @Async open fun fire() { fired.countDown() }
     @Async open fun boom(): CompletableFuture<String> { throw IllegalStateException("async failure") }
     @Retry(attempts = 3, delayMillis = 5, multiplier = 1.0) open fun flaky(): String { if (flakyCalls.incrementAndGet() < 3) error("not yet") else return "ok after ${flakyCalls.get()}" }
@@ -471,3 +471,6 @@ class Wave1Test {
         } finally { idp.stop(0) }
     }
 }
+
+/** "inline" on a Netty I/O thread, "virtual" anywhere else (a virtual thread on Java 21+, a pool thread before). Netty creates its I/O threads as FastThreadLocalThread. */
+private fun where(): String = if (Thread.currentThread().javaClass.name == "io.netty.util.concurrent.FastThreadLocalThread") "inline" else "virtual"

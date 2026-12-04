@@ -101,7 +101,7 @@ class ReliabilityTest {
             r.calls.set(0); assertEquals("ok", r.flaky()); assertEquals(4, r.calls.get())
             r.calls.set(0); assertFailsWith<UnsupportedOperationException> { r.fatal() }; assertEquals(1, r.calls.get(), "stopOn is never retried")
 
-            val pool = Executors.newVirtualThreadPerTaskExecutor()
+            val pool = Threads.executor()
             val results = (1..6).map { pool.submit<String> { try { r.work() } catch (e: BulkheadFullException) { "full" } } }.map { it.get() }
             assertEquals(2, results.count { it == "ok" }, "two run, the rest are turned away"); assertEquals(4, results.count { it == "full" })
             assertTrue(r.peak.get() <= 2, "never more than maxConcurrent at once")
@@ -112,7 +112,7 @@ class ReliabilityTest {
     @Test fun `the lock service serialises work in one process and skips jobs another holder runs`() {
         Testing.createModule<JobsModule> { import(LocksModule.forRoot()) }.use { m ->
             val jobs = m.get<Jobs>()
-            val pool = Executors.newVirtualThreadPerTaskExecutor()
+            val pool = Threads.executor()
             (1..20).map { pool.submit { jobs.pay("42") } }.forEach { it.get() }
             assertEquals(1, jobs.peak.get(), "one at a time per key"); assertEquals(20, jobs.runs.get())
             jobs.runs.set(0); jobs.peak.set(0)
@@ -161,7 +161,7 @@ class ReliabilityTest {
             assertEquals(3, PayController.charges.get(), "no key: not made idempotent")
 
             // two requests with one key at the same time: one runs, the other is told to retry
-            val pool = Executors.newVirtualThreadPerTaskExecutor()
+            val pool = Threads.executor()
             val slow = mapOf("Idempotency-Key" to "k3")
             val a = pool.submit<TestResponse> { s.post("/pay", """{"delay":400}""", slow) }; Thread.sleep(100)
             val b = s.post("/pay", """{"delay":400}""", slow)

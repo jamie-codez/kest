@@ -76,7 +76,7 @@ private fun rawNetty(port: Int) {
 /** The same endpoints on the JDK's built-in server, written directly. */
 private fun rawJdk(port: Int) {
     val s = HttpServer.create(InetSocketAddress(port), 0)
-    s.executor = Executors.newVirtualThreadPerTaskExecutor()
+    s.executor = io.kest.core.Threads.executor()
     s.createContext("/") { ex ->
         val path = ex.requestURI.path
         val (type, body) = when {

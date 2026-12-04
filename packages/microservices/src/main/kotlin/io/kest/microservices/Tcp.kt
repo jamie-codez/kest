@@ -1,5 +1,7 @@
 package io.kest.microservices
 
+import io.kest.core.Threads
+
 import java.io.BufferedInputStream
 import java.io.IOException
 import java.io.OutputStream
@@ -48,7 +50,7 @@ class TcpServer @JvmOverloads constructor(
     /** The port actually bound (useful with port 0). */
     val boundPort: Int get() = server?.localPort ?: port
 
-    override fun listen(patterns: Set<String>, handler: (String, MessageMeta) -> String?) {
+    override fun listen(patterns: Set<String>, handler: (String, MessageMeta) -> Sequence<String>?) {
         val ss = withRetries("binding port $port", retryAttempts, retryDelay) { ServerSocket(port, 128, InetAddress.getByName(host)) }
         server = ss
         supervisor = io.kest.core.supervisedThread("tcp-accept-$port", maxRestarts = 20, withinSeconds = 60) {
@@ -59,20 +61,20 @@ class TcpServer @JvmOverloads constructor(
                     log.warn("accept failed: ${e.message}; still listening"); Thread.sleep(50); continue
                 }
                 sockets += s
-                Thread.ofVirtual().name("kest-tcp-conn").start { serve(s, handler) }
+                Threads.start("kest-tcp-conn") { serve(s, handler) }
             }
         }
     }
 
-    private fun serve(s: Socket, handler: (String, MessageMeta) -> String?) {
+    private fun serve(s: Socket, handler: (String, MessageMeta) -> Sequence<String>?) {
         try {
             val input = BufferedInputStream(s.getInputStream()); val out = s.getOutputStream()
             while (true) {
                 val msg = Frames.read(input) ?: break
-                Thread.ofVirtual().start {
+                Threads.start {
                     try {
                         val meta = MessageMeta(name)
-                        handler(msg, meta)?.let { Frames.write(out, it) }
+                        handler(msg, meta)?.forEach { answer -> synchronized(out) { Frames.write(out, answer) } }   // one frame at a time: streamed chunks of several messages share the socket
                     } catch (e: IOException) { /* client gone */ } catch (e: Throwable) { log.error("message failed: $e") }
                 }
             }
@@ -105,7 +107,7 @@ class TcpClient @JvmOverloads constructor(
     }
 
     private fun startReader(s: Socket) {
-        Thread.ofVirtual().name("kest-tcp-client").start {
+        Threads.start("kest-tcp-client") {
             try {
                 val input = BufferedInputStream(s.getInputStream())
                 while (true) { val msg = Frames.read(input) ?: break; Envelope.parse(msg).let { pending.complete(it.id, msg) } }
@@ -130,6 +132,15 @@ class TcpClient @JvmOverloads constructor(
             log.warn("request '$pattern' could not be sent: ${e.message}")
         }
         return try { pending.await(id, f, timeout) } catch (e: TimeoutException) { throw e } catch (e: java.util.concurrent.ExecutionException) { throw RpcException(e.cause?.message ?: "connection closed", 503) }
+    }
+
+    override fun requestStream(pattern: String, id: String, dataJson: String, timeout: Duration, headers: Map<String, String>): Sequence<String> {
+        val replies = pending.expectStream(id, timeout)
+        try { Frames.write(writer().getOutputStream(), Envelope.request(pattern, id, dataJson, null, headers)) } catch (e: IOException) {
+            pending.complete(id, Envelope.error(id, "connection failed: ${e.message}", 503))
+            log.warn("request '$pattern' could not be sent: ${e.message}")
+        }
+        return replies
     }
 
     override fun publish(pattern: String, dataJson: String, headers: Map<String, String>) = Frames.write(writer().getOutputStream(), Envelope.request(pattern, null, dataJson, null, headers))

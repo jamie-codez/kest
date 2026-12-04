@@ -112,6 +112,7 @@ class EventPublisher(private val bus: EventBus) {
 @Module(global = true)
 class CqrsModule {
     companion object {
+        @JvmStatic fun register(): DynamicModule = forRoot()
         @JvmStatic fun forRoot(): DynamicModule = DynamicModule(CqrsModule::class, listOf(
             ProviderDef(type = CommandBus::class, factory = { r -> CommandBus(r.get(Container::class)) }),
             ProviderDef(type = QueryBus::class, factory = { r -> QueryBus(r.get(Container::class)) }),

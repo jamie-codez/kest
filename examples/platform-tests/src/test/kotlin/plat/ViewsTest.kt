@@ -146,7 +146,7 @@ class LiveResolvers(private val topics: io.kest.graphql.Topics) {
     @io.kest.graphql.Subscription fun counter(upTo: Int): org.reactivestreams.Publisher<Int> = org.reactivestreams.Publisher { s ->
         var cancelled = false
         s.onSubscribe(object : org.reactivestreams.Subscription { override fun request(n: Long) {}; override fun cancel() { cancelled = true } })
-        Thread.ofVirtual().start { for (i in 1..upTo) { if (cancelled) return@start; s.onNext(i) }; s.onComplete() }
+        Threads.start { for (i in 1..upTo) { if (cancelled) return@start; s.onNext(i) }; s.onComplete() }
     }
 }
 @Module(imports = [JacksonJsonModule::class, io.kest.graphql.GraphQLModule::class], controllers = [LiveResolvers::class]) class LiveModule

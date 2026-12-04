@@ -159,7 +159,7 @@ class WorkflowEngine(private val options: WorkflowOptions) : OnApplicationBootst
     private val log = Logger("Workflow")
     private val running = AtomicBoolean(false)
     private val active = java.util.concurrent.Semaphore(options.concurrency)
-    private val exec = java.util.concurrent.Executors.newVirtualThreadPerTaskExecutor()
+    private val exec = Threads.executor()
     @Volatile private var thread: Thread? = null
     @Volatile private var scheduler: io.kest.core.Supervisor? = null
     private val store get() = options.store
@@ -232,6 +232,8 @@ class WorkflowEngine(private val options: WorkflowOptions) : OnApplicationBootst
 @Module(global = true)
 class WorkflowModule {
     companion object {
+        @JvmStatic fun register(configure: WorkflowOptions.() -> Unit): DynamicModule = forRoot(configure)
+        @JvmStatic fun registerAsync(configure: WorkflowOptions.(io.kest.core.Resolver) -> Unit): DynamicModule = forRootAsync(configure)
         @JvmStatic fun forRoot(configure: WorkflowOptions.() -> Unit): DynamicModule {
             val options = WorkflowOptions().apply(configure)
             return DynamicModule(WorkflowModule::class, listOf(ProviderDef(type = WorkflowEngine::class, factory = { WorkflowEngine(options) })))

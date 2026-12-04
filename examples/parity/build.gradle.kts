@@ -3,7 +3,7 @@ plugins {
     kotlin("jvm")
     id("com.google.devtools.ksp")
 }
-kotlin { jvmToolchain(21) }
+kotlin { jvmToolchain(11) }
 dependencies {
     implementation(project(":core"))
     implementation(project(":http-server"))
@@ -12,6 +12,7 @@ dependencies {
     implementation(project(":json-jackson"))
     implementation(project(":validation"))
     implementation(project(":config"))
+    implementation(project(":storage"))
     implementation(project(":security"))
     implementation(project(":throttler"))
     implementation(project(":cache"))
@@ -24,6 +25,8 @@ dependencies {
     implementation(project(":health"))
     implementation(project(":http-client"))
     implementation(project(":testing"))
+    implementation(project(":orm"))
+    implementation(project(":api-docs"))
     ksp(project(":processor"))
     kspTest(project(":processor"))
     testImplementation(kotlin("test"))

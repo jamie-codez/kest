@@ -1,0 +1,48 @@
+---
+title: "File uploads"
+description: "Upload a file with a size limit and a type allow-list, read its details, download the same bytes, and delete it."
+---
+{/* gen-pages */}
+
+## What you build
+
+An uploads API. A multipart upload is checked for size and type, then stored through a storage driver under a generated key. The original name is kept as metadata only; the path part is dropped.
+
+## The code
+
+Everything is in `examples/tutorials/src/main/kotlin/tutorials/uploads/`.
+
+- `Uploads.kt`: the upload service, the controller with `@FormFile`, and the module, which configures the storage driver.
+- `src/test/kotlin/tutorials/uploads/UploadsTest.kt`: uploads sent as multipart bodies.
+
+```kotlin
+@Post @HttpCode(201)
+fun upload(@FormFile("file", maxSize = 1024 * 1024) file: UploadedFile): FileInfo = uploads.save(file)
+
+@Get("/{id}/content")
+fun download(@Param("id") id: String): HttpResponse { ... }
+```
+
+The driver is `LocalStorage` here. Switching to `S3Storage` changes the module, not the service.
+
+## What the test proves
+
+- A text file uploads with 201; its name has no directories in it.
+- The download returns the same bytes with the stored content type.
+- An executable is refused with 415; a file over 1 MB is refused with 400.
+- After delete, the content is 404.
+
+## Run it
+
+```bash
+./gradlew :examples:tutorials:test --tests 'tutorials.uploads.*'
+```
+
+The test starts the application on a random port and talks to it over real HTTP. It needs no external service unless the tutorial says so.
+
+
+## Read more
+
+- [Tutorials overview](/docs/tutorials/overview)
+- [Validation](/docs/http/validation)
+- [Security](/docs/security/authentication)

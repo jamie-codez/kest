@@ -1,0 +1,50 @@
+---
+title: "Handlers and contexts"
+description: "@Handler classes, transport contexts like RmqContext in the NestJS style, and @Router for gRPC entry classes."
+---
+
+`@Handler` marks a class that answers messages. It is the recommended home for `@MessagePattern` and `@EventPattern` methods, and `@Controller` works the same way.
+
+```kotlin
+@Handler class OrderHandler(private val orders: OrderService) {
+    @MessagePattern("order.find") fun find(id: Int): Order? = orders.find(id)
+
+    @EventPattern("order.paid") fun onPaid(event: OrderPaid, @Ctx ctx: RmqContext) {
+        log.info("paid, delivered ${ctx.redelivered} times")
+    }
+}
+```
+
+## Where the annotations go
+
+`@MessagePattern`, `@EventPattern`, `@Ctx` and `@Context` are allowed only in a class annotated `@Handler` or `@Controller`. The processor reports an error at build time for a method or parameter anywhere else.
+
+## Transport contexts
+
+Ask for the context of the transport the message came in on, by type, or with `@Ctx`/`@Context`:
+
+| Transport | Context |
+|---|---|
+| RabbitMQ | `RmqContext` (queue, delivery tag, `redelivered`, message id) |
+| Kafka | `KafkaContext` (topic, partition, offset, key, headers) |
+| MQTT | `MqttContext` (topic, qos, retained) |
+| NATS | `NatsContext` (subject, queue group) |
+| Redis | `RedisContext` (channel, reply channel) |
+| gRPC | `GrpcContext` (service, method, metadata) |
+
+## Guards, interceptors and filters
+
+Guards, interceptors, exception filters, pipes and pre-request hooks work in handlers as they do in controllers. See [pipes](/microservices/pipes), [guards](/microservices/guards), [interceptors](/microservices/interceptors) and [exception filters](/microservices/exception-filters).
+
+## @Router for gRPC
+
+`@Router` is the entry class for a gRPC service. It is an `@Injectable`, and its `@GrpcMethod` methods are the service's RPCs. A method that takes a `GrpcContext` gets the service and method the call was made to.
+
+```kotlin
+@Router class GreetRouter {
+    @GrpcMethod("Greeter", "SayHello")
+    fun sayHello(req: HelloRequest, ctx: GrpcContext) = HelloReply("${req.name} via ${ctx.service}.${ctx.method}")
+}
+```
+
+A `@Router` class is a gRPC entry class, not a message handler, so `@Ctx` is not used there: the `GrpcContext` parameter is enough.

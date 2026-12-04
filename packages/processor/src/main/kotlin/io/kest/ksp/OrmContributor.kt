@@ -25,7 +25,11 @@ private const val ORM_JOIN_TABLE = "io.kest.orm.JoinTable"
 private const val ORM_ONE_TO_MANY = "io.kest.orm.OneToMany"
 private const val ORM_MANY_TO_ONE = "io.kest.orm.ManyToOne"
 private const val ORM_MANY_TO_MANY = "io.kest.orm.ManyToMany"
+private const val ORM_ONE_TO_ONE = "io.kest.orm.OneToOne"
 private const val ORM_NATIVE = "io.kest.orm.NativeQuery"
+private const val ORM_SQL_QUERY = "io.kest.orm.jdbc.SqlQuery"
+private const val ORM_MODIFYING = "io.kest.orm.jdbc.Modifying"
+internal const val ORM_PARAM = "io.kest.orm.jdbc.Param"
 private const val ORM_QUERY_CACHE = "io.kest.orm.QueryCache"
 private const val CRUD = "io.kest.orm.CrudRepository"
 
@@ -38,16 +42,25 @@ class OrmContributor : Contributor {
     private val done = HashSet<String>()
 
     override fun process(resolver: Resolver, env: Env) {
-        val entities = resolver.getSymbolsWithAnnotation(ORM_ENTITY).filterIsInstance<KSClassDeclaration>().filter { it.fqn !in done }.toList()
-        val repos = resolver.getSymbolsWithAnnotation(ORM_REPOSITORY).filterIsInstance<KSClassDeclaration>().filter { it.fqn !in done }.toList()
+        val entities = resolver.getSymbolsWithAnnotation(ORM_ENTITY).filterIsInstance<KSClassDeclaration>().filter { it.fqn !in done && it.annotation(ORM_INHERITANCE) == null }.toList()
+        val repos = resolver.getSymbolsWithAnnotation(ORM_REPOSITORY).filterIsInstance<KSClassDeclaration>().filter { it.fqn !in done && it.classKind == com.google.devtools.ksp.symbol.ClassKind.INTERFACE }.toList()
         for (e in entities) {
             done += e.fqn
             val model = EntityModel.of(e) { env.logger.error(it, e) } ?: continue
             write(env, e, "${e.simpleName.asString()}_Entity", model.generate())
         }
+        val children = resolver.getSymbolsWithAnnotation(ORM_CHILD).filterIsInstance<KSClassDeclaration>().toList()
+        for (c in children) if (c.directSupers().none { it.annotation(ORM_INHERITANCE) != null }) env.logger.error("@ChildEntity ${c.fqn} must extend a @TableInheritance class", c)
+        for (b in resolver.getSymbolsWithAnnotation(ORM_INHERITANCE).filterIsInstance<KSClassDeclaration>().filter { it.fqn !in done }.toList()) {
+            done += b.fqn
+            val kids = children.filter { c -> c.directSupers().any { it.fqn == b.fqn } }
+            val group = Inheritance.of(b, kids) { env.logger.error(it, b) } ?: continue
+            write(env, b, "${b.simpleName.asString()}_Entity", group.generateBase())
+            for (k in group.kids) { done += k.decl.fqn; write(env, k.decl, "${k.decl.simpleName.asString()}_Entity", group.generateChild(k)) }
+        }
         for (r in repos) {
             done += r.fqn
-            val code = generateRepository(r) { env.logger.error(it, r) } ?: continue
+            val code = generateRepository(r, children) { env.logger.error(it, r) } ?: continue
             write(env, r, "${r.simpleName.asString()}_Impl", code)
         }
     }
@@ -61,7 +74,7 @@ class OrmContributor : Contributor {
 
 // ---------------------------------------------------------------- entity
 
-private class Col(
+internal data class Col(
     val index: Int, val property: String, val column: String, val type: String, val nullable: Boolean,
     val kt: KSType, val id: Boolean, val version: Boolean, val enumFqn: String?, val unique: Boolean = false,
     /** Java classes: accessor method names (`getX`/`isX`, `setX`); null means the field is public. */
@@ -77,10 +90,10 @@ private class Col(
 )
 
 /** An `@Index` on the entity class. */
-private class OrmIndexDecl(val properties: List<String>, val unique: Boolean, val name: String)
+internal class OrmIndexDecl(val properties: List<String>, val unique: Boolean, val name: String)
 
 /** A relation declared on a non-stored property. */
-private class Rel(
+internal class Rel(
     val name: String, val kind: String, val targetMeta: String, val targetFqn: String, val connection: String, val key: String,
     val throughMeta: String?, val throughConnection: String, val joinParent: String?, val joinChild: String?,
     val collection: String,        // "List", "Set" or "one"
@@ -91,11 +104,13 @@ private class Rel(
     /** Kotlin expression building the [io.kest.orm.Junction], when the links live in a junction table. */
     val junction: String? = null,
     val orphanRemoval: Boolean = false,
+    /** A one-to-one whose own property holds the key (its joinColumn). */
+    val ownsKey: Boolean = false,
 )
 
-private fun metaFqn(d: KSClassDeclaration) = (d.packageName.asString().let { if (it.isEmpty()) "" else "$it." }) + d.simpleName.asString() + "_Entity"
+internal fun metaFqn(d: KSClassDeclaration) = (d.packageName.asString().let { if (it.isEmpty()) "" else "$it." }) + d.simpleName.asString() + "_Entity"
 
-private class EntityModel(val decl: KSClassDeclaration, val table: String, val cols: List<Col>, val strategy: String?, val shape: Shape, val rels: List<Rel> = emptyList(), val indexes: List<OrmIndexDecl> = emptyList()) {
+internal class EntityModel(val decl: KSClassDeclaration, val table: String, val cols: List<Col>, val strategy: String?, val shape: Shape, val rels: List<Rel> = emptyList(), val indexes: List<OrmIndexDecl> = emptyList()) {
     val idCol get() = cols.first { it.id }
     val versionCol get() = cols.firstOrNull { it.version }
 
@@ -119,28 +134,13 @@ private class EntityModel(val decl: KSClassDeclaration, val table: String, val c
         val pkg = decl.packageName.asString()
         val name = decl.simpleName.asString() + "_Entity"
         return buildString {
-            appendLine("// Generated by kest-processor. Do not edit.")
-            appendLine("@file:Suppress(\"ClassName\", \"UNCHECKED_CAST\")")
-            if (pkg.isNotEmpty()) appendLine("package $pkg")
-            appendLine()
-            appendLine("import io.kest.orm.ColumnMeta")
-            appendLine("import io.kest.orm.ColumnType")
-            appendLine("import io.kest.orm.EntityMeta")
-            appendLine("import io.kest.orm.IdStrategy")
-            appendLine("import io.kest.orm.RowReader")
-            appendLine("import io.kest.orm.RowWriter")
-            appendLine()
+            fileHeader(pkg)
             appendLine("object $name : EntityMeta<$fqn> {")
             appendLine("    override val type = $fqn::class")
             appendLine("    override val name = ${kstr(table)}")
             for (c in cols) c.helper?.let { appendLine("    $it") }
             appendLine("    override val columns: List<ColumnMeta> = listOf(")
-            for (c in cols) appendLine("        ColumnMeta(${kstr(c.column)}, ${kstr(c.property)}, ColumnType.${c.type}, nullable = ${c.nullable && !c.id}, id = ${c.id}, version = ${c.version}, unique = ${c.unique}" +
-                (if (c.sqlType.isNotEmpty()) ", sqlType = ${kstr(c.sqlType)}" else "") + (if (c.length != 0) ", length = ${c.length}" else "") +
-                (if (c.precision != 0) ", precision = ${c.precision}" else "") + (if (c.scale != 0) ", scale = ${c.scale}" else "") +
-                (if (c.default.isNotEmpty()) ", default = ${kstr(c.default)}" else "") + (if (c.comment.isNotEmpty()) ", comment = ${kstr(c.comment)}" else "") +
-                (if (c.indexed) ", index = true" else "") + (if (!c.select) ", select = false" else "") + (if (!c.insert) ", insert = false" else "") + (if (!c.update) ", update = false" else "") +
-                (if (c.sqlKind.isNotEmpty()) ", sqlKind = ${kstr(c.sqlKind)}" else "") + (if (c.createDate) ", createDate = true" else "") + (if (c.updateDate) ", updateDate = true" else "") + (if (c.deleteDate) ", deleteDate = true" else "") + "),")
+            for (c in cols) appendLine("        ${columnMeta(c)},")
             appendLine("    )")
             val all = indexes + cols.filter { it.indexed && !it.unique }.map { OrmIndexDecl(listOf(it.property), false, "") }
             if (all.isNotEmpty()) {
@@ -167,7 +167,7 @@ private class EntityModel(val decl: KSClassDeclaration, val table: String, val c
                     val ref = if (shape == Shape.JAVA_POJO && r.getter != null) "e.${r.getter}()" else "e.${r.name}"
                     val read = when { r.lazy -> "{ e -> $ref?.let { l -> if (l.isInitialized()) l.value else null } }"; r.getter != null -> "{ e -> e.${r.getter}() }"; else -> "{ e -> e.${r.name} }" }
                     val extras = (if (r.cascade.isEmpty()) "" else ", cascade = setOf(${r.cascade.joinToString { "io.kest.orm.Cascade.$it" }})") + ", get = $read" +
-                        (if (r.junction != null) ", junction = ${r.junction}" else "") + (if (r.orphanRemoval) ", orphanRemoval = true" else "") +
+                        (if (r.junction != null) ", junction = ${r.junction}" else "") + (if (r.orphanRemoval) ", orphanRemoval = true" else "") + (if (r.ownsKey) ", ownsKey = true" else "") +
                         (if (r.lazy) ", lazy = true, setLazy = { e, f -> ${assignTo("lazy { ${valueOf("f()")} }")} }" else "")
                     appendLine("        ${kstr(r.name)} to io.kest.orm.Relation<$fqn>(${kstr(r.name)}, io.kest.orm.RelationKind.${r.kind}, ${r.targetMeta}, ${kstr(r.connection)}, ${kstr(r.key)}, " +
                         "${r.throughMeta ?: "null"}, ${kstr(r.throughConnection)}, ${r.joinParent?.let { kstr(it) } ?: "null"}, ${r.joinChild?.let { kstr(it) } ?: "null"}$extras) { e, v -> $assign },")
@@ -209,10 +209,59 @@ private class EntityModel(val decl: KSClassDeclaration, val table: String, val c
             for (c in cols) appendLine("        ${writeStmt(c)}")
             appendLine("    }")
             appendLine()
-            appendLine("    override fun idOf(e: $fqn): Any? = ${get(idCol)}")
-            appendLine("    override fun withId(e: $fqn, id: Any): $fqn = ${replaced(idCol, "(id as ${idCol.kt.makeNotNullable().render()})")}")
-            appendLine("    override fun versionOf(e: $fqn): Long = ${versionCol?.let { get(it) + if (it.nullable) " ?: 0L" else "" } ?: "0L"}")
-            appendLine("    override fun withVersion(e: $fqn, v: Long): $fqn = ${versionCol?.let { replaced(it, "v") } ?: "e"}")
+            append(keyAccessors(fqn))
+            appendLine("}")
+        }
+    }
+
+    /** The key and version accessors every entity object has. */
+    private fun keyAccessors(fqn: String): String = buildString {
+        appendLine("    override fun idOf(e: $fqn): Any? = ${get(idCol)}")
+        appendLine("    override fun withId(e: $fqn, id: Any): $fqn = ${replaced(idCol, "(id as ${idCol.kt.makeNotNullable().render()})")}")
+        appendLine("    override fun versionOf(e: $fqn): Long = ${versionCol?.let { get(it) + if (it.nullable) " ?: 0L" else "" } ?: "0L"}")
+        appendLine("    override fun withVersion(e: $fqn, v: Long): $fqn = ${versionCol?.let { replaced(it, "v") } ?: "e"}")
+    }
+
+    /**
+     * A child of a table inheritance: it reads and writes its own properties at their positions in the shared [union] columns, and
+     * shares the base's metadata for everything else. Writing sets the kind column to [kind] and the other children's columns to NULL.
+     */
+    fun generateChild(baseMeta: String, union: List<Col>, kindIndex: Int, kind: String): String {
+        val fqn = decl.fqn
+        val name = decl.simpleName.asString() + "_Entity"
+        val own = cols.map { c -> c.copy(index = union.first { it.property == c.property }.index) }
+        val ownProps = own.map { it.property }.toSet()
+        return buildString {
+            fileHeader(decl.packageName.asString())
+            appendLine("object $name : EntityMeta<$fqn> {")
+            appendLine("    override val type = $fqn::class")
+            appendLine("    override val name = $baseMeta.name")
+            appendLine("    override val columns: List<ColumnMeta> = $baseMeta.columns")
+            appendLine("    override val idColumn: ColumnMeta = $baseMeta.idColumn")
+            appendLine("    override val idStrategy: IdStrategy? = $baseMeta.idStrategy")
+            appendLine("    override val versionColumn: ColumnMeta? = $baseMeta.versionColumn")
+            appendLine("    override val indexes: List<io.kest.orm.IndexMeta> = $baseMeta.indexes")
+            appendLine("    override val discriminator: io.kest.orm.Discriminator? = io.kest.orm.Discriminator($baseMeta.columns[$kindIndex], ${kstr(kind)})")
+            for (c in own) c.helper?.let { appendLine("    $it") }
+            appendLine("    override fun with(e: $fqn, property: String, value: Any?): $fqn = when (property) {")
+            for (c in own) { val t = c.kt.makeNotNullable().render() + if (c.nullable) "?" else ""; appendLine("        ${kstr(c.property)} -> ${replaced(c, "(value as $t)")}") }
+            // a column of another child: the soft-delete and date stamps touch every entity, so they are ignored here
+            for (u in union) if (u.property !in ownProps) appendLine("        ${kstr(u.property)} -> e")
+            appendLine("        else -> throw io.kest.orm.OrmException(\"$fqn has no stored property '\$property'\")")
+            appendLine("    }")
+            appendLine("    override fun get(e: $fqn, property: String): Any? = when (property) {")
+            for (c in own) appendLine("        ${kstr(c.property)} -> ${get(c)}")
+            for (u in union) if (u.property !in ownProps) appendLine("        ${kstr(u.property)} -> null")
+            appendLine("        else -> throw io.kest.orm.OrmException(\"$fqn has no stored property '\$property'\")")
+            appendLine("    }")
+            appendLine("    override fun read(r: RowReader): $fqn = $fqn(")
+            for (c in own) appendLine("        ${c.property} = ${readExpr(c)},")
+            appendLine("    )")
+            appendLine("    override fun write(e: $fqn, w: RowWriter) {")
+            for (u in union) appendLine("        " + (own.firstOrNull { it.property == u.property }?.let { writeStmt(it) } ?: "w.setNull(${u.index})"))
+            appendLine("        w.string($kindIndex, ${kstr(kind)})")
+            appendLine("    }")
+            append(keyAccessors(fqn))
             appendLine("}")
         }
     }
@@ -250,11 +299,11 @@ private class EntityModel(val decl: KSClassDeclaration, val table: String, val c
 
     companion object {
         fun of(decl: KSClassDeclaration, fail: (String) -> Unit): EntityModel? {
-            val ann = decl.annotation(ORM_ENTITY)!!
+            val ann = decl.entityAnn()!!
             val shape = decl.shape()
             if (shape == Shape.KOTLIN && Modifier.DATA !in decl.modifiers) { fail("@Entity ${decl.fqn} must be a data class (the generated mapper uses its constructor and copy()), or a Java record / class"); return null }
             val all = membersOf(decl)
-            val relNames = setOf(ORM_ONE_TO_MANY, ORM_MANY_TO_ONE, ORM_MANY_TO_MANY)
+            val relNames = setOf(ORM_ONE_TO_MANY, ORM_MANY_TO_ONE, ORM_ONE_TO_ONE, ORM_MANY_TO_MANY)
             val relMembers = all.filter { m -> relNames.any { m.annotation(it) != null } }
             val members = all - relMembers.toSet()
             if (members.isEmpty()) { fail("@Entity ${decl.fqn} has no persistent properties"); return null }
@@ -331,8 +380,10 @@ private class EntityModel(val decl: KSClassDeclaration, val table: String, val c
             val rels = ArrayList<Rel>()
             for (m in relMembers) {
                 fun entityOf(a: Ann, arg: String): KSClassDeclaration? =
-                    ((a.arg(arg) as? KSType)?.declaration as? KSClassDeclaration)?.takeIf { it.annotation(ORM_ENTITY) != null }
+                    ((a.arg(arg) as? KSType)?.declaration as? KSClassDeclaration)?.takeIf { it.entityAnn() != null }
                         ?: run { fail("@Entity ${decl.fqn}: relation '${m.name}' names a $arg that is not an @Entity"); ok = false; null }
+                fun isUnique(d: KSClassDeclaration, prop: String): Boolean =
+                    membersOf(d).firstOrNull { it.name == prop }?.let { p -> p.annotation(ORM_UNIQUE) != null || p.annotation(ORM_COLUMN)?.bool("unique") == true } == true
                 fun hasProp(d: KSClassDeclaration, prop: String, what: String): Boolean =
                     membersOf(d).any { it.name == prop }.also { if (!it) { fail("@Entity ${decl.fqn}: relation '${m.name}' uses $what '$prop', which is not a stored property of ${d.fqn}"); ok = false } }
                 if (shape == Shape.JAVA_RECORD) { fail("@Entity ${decl.fqn}: relations are not supported on Java records (a record cannot be copied with a loaded relation). Use a Java class with setters or a Kotlin data class"); ok = false; continue }
@@ -343,28 +394,30 @@ private class EntityModel(val decl: KSClassDeclaration, val table: String, val c
                 val cap = m.name.replaceFirstChar { it.uppercase() }
                 val setter = if (shape == Shape.JAVA_POJO) "set$cap".takeIf { it in methods2 } else null
                 val getter = "get$cap".takeIf { it in methods2 }
-                val one = m.annotation(ORM_MANY_TO_ONE); val many = m.annotation(ORM_ONE_TO_MANY); val mm = m.annotation(ORM_MANY_TO_MANY)
+                val one = m.annotation(ORM_MANY_TO_ONE); val many = m.annotation(ORM_ONE_TO_MANY); val oneOne = m.annotation(ORM_ONE_TO_ONE); val mm = m.annotation(ORM_MANY_TO_MANY)
                 val jt = m.annotation(ORM_JOIN_TABLE)
                 val isSet = typeName == "kotlin.collections.Set" || typeName == "kotlin.collections.MutableSet" || typeName == "java.util.Set"
-                val ownRel = many ?: one ?: mm ?: continue
+                val ownRel = many ?: one ?: oneOne ?: mm ?: continue
                 fun cascadeOf(a: Ann) = (a.arg("cascade") as? List<*>).orEmpty().map { when (it) { is KSType -> it.declaration.simpleName.asString(); is KSClassDeclaration -> it.simpleName.asString(); is SrcRef -> it.name.substringAfterLast('.'); else -> it.toString().substringAfterLast('.') } }
                 val cascade = cascadeOf(ownRel)
                 val orphan = many?.bool("orphanRemoval") == true
                 val target = entityOf(ownRel, "target") ?: continue
-                val targetTable = target.annotation(ORM_ENTITY)!!.string("value").ifBlank { snake(target.simpleName.asString()) }
+                val targetTable = target.entityAnn()!!.string("value").ifBlank { snake(target.simpleName.asString()) }
                 val ownerTable = ann.string("value").ifBlank { snake(decl.simpleName.asString()) }
                 // a relation uses the connection its target entity is bound to, unless it names another
-                val targetConn = target.annotation(ORM_ENTITY)!!.string("connection")
+                val targetConn = target.entityAnn()!!.string("connection")
                 fun conn(a: Ann) = a.string("connection").ifBlank { targetConn }
                 // a junction table: the links live in a table Kest manages
                 val junction = jt?.let { j ->
                     val self = ownerTable == targetTable
                     val parentCol = j.string("joinColumn").ifBlank { if (self) "owner_id" else "${ownerTable}_id" }
                     val childCol = j.string("inverseJoinColumn").ifBlank { if (self) "target_id" else "${targetTable}_id" }
-                    val limit = when { many != null -> "CHILD"; one != null -> "PARENT"; else -> "NONE" }
+                    val limit = when { many != null -> "CHILD"; one != null -> "PARENT"; oneOne != null -> "BOTH"; else -> "NONE" }
                     "io.kest.orm.Junction(${kstr(j.string("name").ifBlank { "${ownerTable}_${snake(m.name)}" })}, ${kstr(parentCol)}, ${kstr(childCol)}, io.kest.orm.LinkLimit.$limit, ${kstr(j.string("connection"))})"
                 }
-                if (cascade.isNotEmpty() && one != null && cascade.any { it != "PERSIST" }) { fail("@Entity ${decl.fqn}: relation '${m.name}': a many-to-one relation can cascade PERSIST only"); ok = false; continue }
+                // the side that holds a foreign key saves its parent first (PERSIST); removing the parent is the other side's job
+                val holdsKey = one != null || (oneOne != null && oneOne.string("joinColumn").isNotEmpty())
+                if (cascade.isNotEmpty() && holdsKey && cascade.any { it != "PERSIST" }) { fail("@Entity ${decl.fqn}: relation '${m.name}': a relation that holds the foreign key can cascade PERSIST only"); ok = false; continue }
                 if ((junction != null || orphan) && cascade.contains("PERSIST") && !m.nullable && !isLazy) {
                     fail("@Entity ${decl.fqn}: relation '${m.name}' cascades PERSIST ${if (orphan) "with orphanRemoval" else "into a junction table"}, so the property must be nullable (`List<X>? = null`): null means \"not loaded, leave the stored links alone\" and an empty list means \"remove them all\""); ok = false; continue
                 }
@@ -382,6 +435,22 @@ private class EntityModel(val decl: KSClassDeclaration, val table: String, val c
                         else if (one.string("joinColumn").isEmpty()) { fail("@Entity ${decl.fqn}: relation '${m.name}' needs joinColumn (this entity's foreign-key property), or @JoinTable to keep the link in a junction table"); ok = false }
                         else if (one.string("joinColumn") !in storedNames) { fail("@Entity ${decl.fqn}: relation '${m.name}' uses joinColumn '${one.string("joinColumn")}', which is not a stored property of ${decl.fqn}"); ok = false }
                         else rels += Rel(m.name, "MANY_TO_ONE", metaFqn(target), target.fqn, conn(one), one.string("joinColumn"), null, "", null, null, "one", setter, cascade, lazyFlag, getter)
+                    }
+                    oneOne != null -> {
+                        val fk = oneOne.string("joinColumn"); val back = oneOne.string("mappedBy")
+                        when {
+                            junction != null -> rels += Rel(m.name, "ONE_TO_ONE", metaFqn(target), target.fqn, conn(oneOne), "", null, "", null, null, "one", setter, cascade, lazyFlag, getter, junction)
+                            fk.isNotEmpty() && back.isNotEmpty() -> { fail("@Entity ${decl.fqn}: relation '${m.name}' sets both joinColumn and mappedBy: the side that holds the key sets joinColumn, the other side sets mappedBy"); ok = false }
+                            fk.isNotEmpty() -> when {
+                                fk !in storedNames -> { fail("@Entity ${decl.fqn}: relation '${m.name}' uses joinColumn '$fk', which is not a stored property of ${decl.fqn}"); ok = false }
+                                !isUnique(decl, fk) -> { fail("@Entity ${decl.fqn}: relation '${m.name}' is one to one, so its joinColumn '$fk' must be @Unique"); ok = false }
+                                else -> rels += Rel(m.name, "ONE_TO_ONE", metaFqn(target), target.fqn, conn(oneOne), fk, null, "", null, null, "one", setter, cascade, lazyFlag, getter, ownsKey = true)
+                            }
+                            back.isEmpty() -> { fail("@Entity ${decl.fqn}: relation '${m.name}' needs joinColumn (this entity's foreign-key property, which is @Unique) or mappedBy (the target's foreign-key property), or @JoinTable"); ok = false }
+                            !hasProp(target, back, "mappedBy") -> ok = false
+                            !isUnique(target, back) -> { fail("@Entity ${decl.fqn}: relation '${m.name}' is one to one, so the mappedBy property '$back' of ${target.fqn} must be @Unique"); ok = false }
+                            else -> rels += Rel(m.name, "ONE_TO_ONE", metaFqn(target), target.fqn, conn(oneOne), back, null, "", null, null, "one", setter, cascade, lazyFlag, getter)
+                        }
                     }
                     mm != null -> {
                         if (junction != null) rels += Rel(m.name, "MANY_TO_MANY", metaFqn(target), target.fqn, conn(mm), "", null, "", null, null, if (isSet) "Set" else "List", setter, cascade, lazyFlag, getter, junction)
@@ -422,7 +491,7 @@ private class EntityModel(val decl: KSClassDeclaration, val table: String, val c
 
 private typealias Modifier = com.google.devtools.ksp.symbol.Modifier
 
-private fun snake(s: String) = s.replace(Regex("([a-z0-9])([A-Z])"), "$1_$2").lowercase()
+internal fun snake(s: String) = s.replace(Regex("([a-z0-9])([A-Z])"), "$1_$2").lowercase()
 
 // ---------------------------------------------------------------- repository
 
@@ -430,17 +499,19 @@ private class RelNode(val props: List<String>, val rels: Map<String, RelNode>)
 
 private class Derived(val verb: String, val query: String, val argCount: Int)
 
-private fun generateRepository(decl: KSClassDeclaration, fail: (String) -> Unit): String? {
+private fun generateRepository(decl: KSClassDeclaration, children: List<KSClassDeclaration>, fail: (String) -> Unit): String? {
     if (decl.classKind != ClassKind.INTERFACE) { fail("@Repository ${decl.fqn} must be an interface"); return null }
     val crud = decl.getAllSuperTypes().map { it }.firstOrNull { it.declaration.qualifiedName?.asString() == CRUD }
     if (crud == null) { fail("@Repository ${decl.fqn} must extend io.kest.orm.CrudRepository<Entity, Id>"); return null }
     val entity = crud.arguments[0].type?.resolve()?.declaration as? KSClassDeclaration
     val idType = crud.arguments[1].type?.resolve()
     if (entity == null || idType == null) { fail("${decl.fqn}: cannot resolve the entity and id types of CrudRepository"); return null }
-    if (entity.annotation(ORM_ENTITY) == null) { fail("${decl.fqn}: ${entity.fqn} is not annotated with @Entity"); return null }
-    val connection = decl.annotation(ORM_REPOSITORY)!!.string("value").ifBlank { entity.annotation(ORM_ENTITY)!!.string("connection") }.ifBlank { "default" }
-    val relAnns = listOf(ORM_ONE_TO_MANY, ORM_MANY_TO_ONE, ORM_MANY_TO_MANY)
-    val entityMembers = membersOf(entity)
+    if (entity.entityAnn() == null) { fail("${decl.fqn}: ${entity.fqn} is not annotated with @Entity"); return null }
+    val connection = decl.annotation(ORM_REPOSITORY)!!.string("value").ifBlank { entity.entityAnn()!!.string("connection") }.ifBlank { "default" }
+    val relAnns = listOf(ORM_ONE_TO_MANY, ORM_MANY_TO_ONE, ORM_ONE_TO_ONE, ORM_MANY_TO_MANY)
+    // a table-inheritance base has no properties of its own: its derived methods see the properties of all its children
+    val entityMembers = if (entity.annotation(ORM_INHERITANCE) != null) children.filter { c -> c.directSupers().any { it.fqn == entity.fqn } }.flatMap { membersOf(it) }.distinctBy { it.name }
+        else membersOf(entity)
     val props = entityMembers.filter { m -> relAnns.none { m.annotation(it) != null } }.map { it.name }
     // relation name -> the related entity's stored properties and its own relations, so findByPlayersName and findByOrderCustomerName can become filters on players.name / order.customer.name
     fun node(d: KSClassDeclaration, depth: Int): RelNode {
@@ -515,23 +586,12 @@ private fun method(fn: KSFunctionDeclaration, entity: KSClassDeclaration, props:
     val cacheSpec = fn.annotation(ORM_QUERY_CACHE)?.let { a ->
         "io.kest.orm.QueryCacheSpec(${(a.arg("seconds") as? Long) ?: -1L}L, ${kstr((a.arg("id") as? String) ?: "")})"
     }
-    val nativeSql = fn.annotation(ORM_NATIVE)?.string("value")
-    if (nativeSql != null) {
-        if (cacheSpec != null) throw IllegalArgumentException("@QueryCache is not supported on a @NativeQuery method: use a derived query or a @Query method")
-        val (sql, order) = rewriteNamed(nativeSql, params.map { it.first })
-        val args = "arrayOf<Any?>(${order.joinToString(", ")})"
-        val q = ksq(sql)
-        return when {
-            retQ.startsWith("kotlin.collections.") && retQ.endsWith("List") -> "$head = nativeList($q, $args)$toRet"
-            retQ == "java.util.Optional" -> "$head = java.util.Optional.ofNullable(nativeOne($q, $args))"
-            retQ == entity.fqn -> if (ret!!.isMarkedNullable || javaFn) "$head = nativeOne($q, $args)"
-                else "$head = nativeOne($q, $args) ?: throw io.kest.orm.EntityNotFoundException(\"${entity.simpleName.asString()} not found\")"
-            retQ == "kotlin.Unit" -> "$head { nativeUpdate($q, $args) }"
-            retQ == "kotlin.Long" -> "$head = nativeUpdate($q, $args)"
-            retQ == "kotlin.Int" -> "$head = nativeUpdate($q, $args).toInt()"
-            retQ == "kotlin.Boolean" -> "$head = nativeUpdate($q, $args) > 0"
-            else -> throw IllegalArgumentException("a @NativeQuery method must return List<${entity.simpleName.asString()}>, ${entity.simpleName.asString()}?, or Int/Long/Boolean/Unit for a statement")
-        }
+    // @SqlQuery (io.kest.orm.jdbc) and @NativeQuery both run raw SQL; @NativeQuery is the older form with only the statement
+    val spec = fn.annotation(ORM_SQL_QUERY) ?: fn.annotation(ORM_NATIVE)
+    if (spec != null) {
+        if (cacheSpec != null) throw IllegalArgumentException("@QueryCache is not supported on a raw SQL (@SqlQuery) method: use a derived query")
+        val modifying = fn.annotation(ORM_MODIFYING) != null
+        return rawMethod(fn, head, ret, retQ, toRet, entity, qparams.map { it.first }, pageParam?.first, sortParam?.first, spec, modifying, javaFn)
     }
 
     val d = parseName(name, props)
@@ -561,31 +621,6 @@ private fun method(fn: KSFunctionDeclaration, entity: KSClassDeclaration, props:
         }
     }
 }
-
-/** `:name` -> `?`, returning the argument names in order of appearance. Skips string literals and `::` casts. */
-private fun rewriteNamed(sql: String, known: List<String>): Pair<String, List<String>> {
-    val out = StringBuilder(); val order = ArrayList<String>()
-    var i = 0; var quote: Char? = null
-    while (i < sql.length) {
-        val ch = sql[i]
-        when {
-            quote != null -> { out.append(ch); if (ch == quote) quote = null; i++ }
-            ch == '\'' || ch == '"' -> { quote = ch; out.append(ch); i++ }
-            ch == ':' && i + 1 < sql.length && sql[i + 1] == ':' -> { out.append("::"); i += 2 }
-            ch == ':' && i + 1 < sql.length && (sql[i + 1].isLetter() || sql[i + 1] == '_') -> {
-                var j = i + 1
-                while (j < sql.length && (sql[j].isLetterOrDigit() || sql[j] == '_')) j++
-                val n = sql.substring(i + 1, j)
-                if (n !in known) throw IllegalArgumentException("@NativeQuery uses :$n but the method has no parameter named '$n'")
-                order += n; out.append('?'); i = j
-            }
-            else -> { out.append(ch); i++ }
-        }
-    }
-    return out.toString() to order
-}
-
-private fun ksq(s: String) = kstr(s)
 
 private val VERBS = listOf("find", "read", "get", "query", "count", "exists", "delete", "remove")
 
@@ -654,4 +689,27 @@ private fun buildQuery(d: Derived, props: List<String>, relationProps: Map<Strin
         .ifEmpty { listOf(orderText to false) }
     val order = if (orders.isEmpty()) "emptyList()" else orders.joinToString(", ", "listOf(", ")") { (p, desc) -> "io.kest.orm.Order(${kstr(property(p))}, $desc)" }
     return Built(cond, order, limit ?: "null", next)
+}
+
+/** The `ColumnMeta(...)` expression of a stored column, as the generated objects spell it. */
+internal fun columnMeta(c: Col): String = "ColumnMeta(${kstr(c.column)}, ${kstr(c.property)}, ColumnType.${c.type}, nullable = ${c.nullable && !c.id}, id = ${c.id}, version = ${c.version}, unique = ${c.unique}" +
+    (if (c.sqlType.isNotEmpty()) ", sqlType = ${kstr(c.sqlType)}" else "") + (if (c.length != 0) ", length = ${c.length}" else "") +
+    (if (c.precision != 0) ", precision = ${c.precision}" else "") + (if (c.scale != 0) ", scale = ${c.scale}" else "") +
+    (if (c.default.isNotEmpty()) ", default = ${kstr(c.default)}" else "") + (if (c.comment.isNotEmpty()) ", comment = ${kstr(c.comment)}" else "") +
+    (if (c.indexed) ", index = true" else "") + (if (!c.select) ", select = false" else "") + (if (!c.insert) ", insert = false" else "") + (if (!c.update) ", update = false" else "") +
+    (if (c.sqlKind.isNotEmpty()) ", sqlKind = ${kstr(c.sqlKind)}" else "") + (if (c.createDate) ", createDate = true" else "") + (if (c.updateDate) ", updateDate = true" else "") + (if (c.deleteDate) ", deleteDate = true" else "") + ")"
+
+/** The header every generated object file starts with. */
+internal fun StringBuilder.fileHeader(pkg: String) {
+    appendLine("// Generated by kest-processor. Do not edit.")
+    appendLine("@file:Suppress(\"ClassName\", \"UNCHECKED_CAST\", \"USELESS_ELSE_IN_WHEN\")")
+    if (pkg.isNotEmpty()) appendLine("package $pkg")
+    appendLine()
+    appendLine("import io.kest.orm.ColumnMeta")
+    appendLine("import io.kest.orm.ColumnType")
+    appendLine("import io.kest.orm.EntityMeta")
+    appendLine("import io.kest.orm.IdStrategy")
+    appendLine("import io.kest.orm.RowReader")
+    appendLine("import io.kest.orm.RowWriter")
+    appendLine()
 }

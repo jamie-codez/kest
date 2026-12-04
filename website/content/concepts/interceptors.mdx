@@ -84,6 +84,18 @@ The first one listed is the **outermost**: it runs first on the way in and last 
 
 To make your own annotation apply an interceptor (`@Cached(ttl = 60)`), use `@Intercepted`: see [Custom decorators](/docs/core/decorators).
 
+## App-wide interceptors
+
+An interceptor marked `@AppInterceptor` wraps every route, as NestJS's `APP_INTERCEPTOR` does. It must be listed in a module's `providers`:
+
+```kotlin
+@AppInterceptor @Injectable class WrapInterceptor : Interceptor {
+    override suspend fun intercept(ctx: ExecutionContext, next: CallHandler): Any? = "wrapped(${next.handle()})"
+}
+```
+
+A route returns what it returns, then the interceptor sees it. The same happens to every route in the application, so put app-wide behaviour (timing, logging, response mapping) here and route-specific behaviour on the route.
+
 ## Interceptor, middleware or guard?
 
 An interceptor knows the **route and its annotations** and sees **the handler's result** (an object, before it becomes JSON), which middleware does not. It runs **after** guards, so it only sees allowed requests. Use a guard to refuse, an interceptor to measure or reshape.

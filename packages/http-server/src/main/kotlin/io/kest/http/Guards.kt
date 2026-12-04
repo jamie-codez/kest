@@ -178,3 +178,46 @@ class AuthenticationModule {
             authenticators.map { a -> io.kest.core.ProviderDef(type = a::class, factory = { a }) })
     }
 }
+
+/**
+ * NestJS `{ provide: APP_GUARD, useClass: RolesGuard }`: a guard class that runs on every route of the application, before the route's own guards,
+ * in the order the providers are listed. Put it in a module's `providers` with this annotation; it may be `@Injectable` with dependencies.
+ * ```
+ * @AppGuard @Injectable class ApiKeyGuard : Guard { override suspend fun canActivate(ctx: ExecutionContext) = ctx.request.header("x-api-key") != null }
+ * ```
+ */
+@io.kest.core.Injectable
+@io.kest.core.Discoverable
+@Target(AnnotationTarget.CLASS) @Retention(AnnotationRetention.RUNTIME)
+annotation class AppGuard
+
+/**
+ * NestJS `Reflector`: reads the decorators of the route a guard or interceptor is protecting. Kest decorators are annotations, so
+ * `Reflector.createDecorator()` is an annotation class marked [Metadata] (or [Guarded]), and `getAllAndOverride` / `getAllAndMerge` are the lookups
+ * of [ExecutionContext.annotation] and [ExecutionContext.annotations]: the handler's decorator wins, else the controller's; merge takes both.
+ * ```
+ * @Metadata annotation class Roles2(vararg val value: String)
+ * class RolesCheck : Guard {
+ *     override suspend fun canActivate(ctx: ExecutionContext): Boolean {
+ *         val roles = Reflector.getAllAndOverride<Roles2>(ctx)?.value ?: return true
+ *         ...
+ *     }
+ * }
+ * ```
+ */
+object Reflector {
+    /** The handler's decorator of type [A] if present, else the controller's. */
+    inline fun <reified A : Annotation> getAllAndOverride(ctx: ExecutionContext): A? = ctx.annotation<A>()
+
+    /** Every decorator of type [A] on the handler and the controller, handler first. */
+    inline fun <reified A : Annotation> getAllAndMerge(ctx: ExecutionContext): List<A> = ctx.annotations<A>()
+
+    /** Only the handler's decorator of type [A] (NestJS `reflector.get(Key, context.getHandler())`). */
+    inline fun <reified A : Annotation> getFromHandler(ctx: ExecutionContext): A? = ctx.handlerMetadata.firstNotNullOfOrNull { it as? A }
+
+    /** Java: the handler's decorator, else the controller's. */
+    @JvmStatic fun <A : Annotation> getAllAndOverride(type: Class<A>, ctx: ExecutionContext): A? = ctx.annotation(type)
+
+    /** Java: every decorator of the type, handler first. */
+    @JvmStatic fun <A : Annotation> getAllAndMerge(type: Class<A>, ctx: ExecutionContext): List<A> = ctx.annotations(type)
+}

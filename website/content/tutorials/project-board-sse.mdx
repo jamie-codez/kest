@@ -1,0 +1,54 @@
+---
+title: "Project board with live updates"
+description: "A project board that streams every change over server-sent events, and replays what a reconnecting client missed."
+---
+{/* gen-pages */}
+
+## What you build
+
+A project and its tasks. Creating or moving a task pushes an event to everyone watching the board. A browser that reconnects sends `Last-Event-ID` and gets the events it missed before the live ones.
+
+## The code
+
+Everything is in `examples/tutorials/src/main/kotlin/tutorials/pm/`.
+
+- `ProjectBoard.kt`: the store with its event log and listeners, the controller with the SSE endpoint, and the module.
+- `src/test/kotlin/tutorials/pm/ProjectBoardTest.kt`: a client that reads the event stream.
+
+```kotlin
+@Get("/{id}/events")
+fun events(@Param("id") id: String, @Header("last-event-id", defaultValue = "0") lastId: Long): ResponseStream {
+    board.project(id)   // refuse an unknown project here, before the stream has started
+    return SseStream { out ->
+        val (missed, queue) = board.subscribe(id, lastId)
+        try {
+            missed.forEach { out.send(ServerSentEvent(encode(it), it.type, it.seq.toString())) }
+            while (true) { ... queue.poll(15, TimeUnit.SECONDS) ... out.comment("keep-alive") }
+        } finally { board.unsubscribe(id, queue) }
+    }
+}
+```
+
+The check for the project happens before the stream opens, because once the status line is sent the handler can no longer answer 404.
+
+## What the test proves
+
+- Creating a task and moving it each arrive as an event, with `event:` and `id:` lines.
+- A client that reconnects with `Last-Event-ID` first receives the two changes it missed, in order.
+- An unknown project is 404 before any event is sent.
+- A status other than todo, doing or done is refused.
+
+## Run it
+
+```bash
+./gradlew :examples:tutorials:test --tests 'tutorials.pm.*'
+```
+
+The test starts the application on a random port and talks to it over real HTTP. It needs no external service unless the tutorial says so.
+
+
+## Read more
+
+- [Tutorials overview](/docs/tutorials/overview)
+- [Validation](/docs/http/validation)
+- [Security](/docs/security/authentication)

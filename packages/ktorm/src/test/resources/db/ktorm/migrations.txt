@@ -1,0 +1,4 @@
+V1__create_departments.sql
+U1__create_departments.sql
+V2__add_location.sql
+U2__add_location.sql

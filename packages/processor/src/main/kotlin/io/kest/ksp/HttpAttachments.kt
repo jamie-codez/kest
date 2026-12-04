@@ -41,6 +41,8 @@ class HttpAttachmentGenerator : AttachmentGenerator {
             (if (d.pipes.isEmpty()) "" else ", pipes = listOf(${d.pipes.joinToString(", ")})") +
             (if (d.versions.isEmpty()) "" else ", versions = listOf(${d.versions.joinToString(", ") { kstr(it) }})")
 
+    private fun pipeList(p: ParamInfo): String = p.pipes.joinToString(", ", "listOf(", ")") { "$it::class" }
+
     /** One handler parameter: how to pull it out of the request. */
     private fun arg(p: ParamInfo): String {
         val nonNull = p.type.makeNotNullable().render()
@@ -50,15 +52,22 @@ class HttpAttachmentGenerator : AttachmentGenerator {
         val elem = if (isList) p.type.arguments.firstOrNull()?.type?.resolve()?.makeNotNullable()?.render() ?: "kotlin.String" else nonNull
         val dflt = p.default?.let { kstr(it) }
         return when (p.kind) {
-            "CUSTOM" -> "(ctx.resolveParam(${p.name}::class, ${p.default ?: "null"}) as ${p.type.render()})"
-            "PARAM" -> if (p.objectBinding) "ctx.paramObject<$nonNull>()" else "ctx.param<$nonNull>(${kstr(p.name)})"
+            // a custom decorator's value goes through the global pipes too, as NestJS runs pipes on custom decorators
+            "CUSTOM" -> "(ctx.piped(ctx.resolveParam(${p.name}::class, ${p.default ?: "null"}), io.kest.http.ParamKind.CUSTOM, \"\", kotlin.reflect.typeOf<${p.type.render()}>()) as ${p.type.render()})"
+            "PARAM" -> when {
+                p.objectBinding -> "ctx.paramObject<$nonNull>()"
+                p.pipes.isNotEmpty() -> "ctx.paramPiped<$nonNull>(${kstr(p.name)}, ${pipeList(p)})"
+                else -> "ctx.param<$nonNull>(${kstr(p.name)})"
+            }
             "QUERY" -> if (p.objectBinding) "ctx.queryObject<$nonNull>()" else when {
+                p.pipes.isNotEmpty() -> "(ctx.queryPiped<$nonNull>(${kstr(p.name)}, ${pipeList(p)}, $nullable, ${dflt ?: "null"})" + (if (nullable) ")" else " ?: throw io.kest.http.BadRequestException(\"Missing query parameter '${p.name}'\"))")
                 isList -> "ctx.queryList<$elem>(${kstr(p.name)}${dflt?.let { ", $it" } ?: ""})"
                 dflt != null -> "ctx.queryDefault<$nonNull>(${kstr(p.name)}, $dflt)"
                 nullable -> "ctx.queryOrNull<$nonNull>(${kstr(p.name)})"
                 else -> "ctx.query<$nonNull>(${kstr(p.name)})"
             }
             "HEADER" -> when {
+                p.pipes.isNotEmpty() -> "(ctx.headerPiped<$nonNull>(${kstr(p.name)}, ${pipeList(p)}, $nullable, ${dflt ?: "null"})" + (if (nullable) ")" else " ?: throw io.kest.http.BadRequestException(\"Missing header '${p.name}'\"))")
                 dflt != null -> "ctx.headerDefault<$nonNull>(${kstr(p.name)}, $dflt)"
                 nullable -> "ctx.headerOrNull<$nonNull>(${kstr(p.name)})"
                 else -> "ctx.header<$nonNull>(${kstr(p.name)})"

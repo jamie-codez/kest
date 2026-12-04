@@ -1,5 +1,7 @@
 package io.kest.microservices.grpc
 
+import io.kest.core.Threads
+
 import com.squareup.wire.schema.ProtoType
 import com.squareup.wire.schema.Rpc
 import io.grpc.CallOptions
@@ -48,11 +50,15 @@ import io.kest.http.ParamKind
 import io.kest.http.PipelineConfig
 import io.kest.microservices.RpcException
 import java.io.InputStream
+import java.lang.reflect.Proxy
 import java.time.Duration
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.TimeUnit
+import kotlin.reflect.KClass
+import kotlin.reflect.KFunction
 import kotlin.reflect.KType
+import kotlin.reflect.full.memberFunctions
 import kotlin.reflect.typeOf
 
 /**
@@ -73,6 +79,20 @@ class GrpcMetadata(val headers: Map<String, String>, val deadline: Deadline? = n
     /** The time left before the caller gives up, or null when it set no deadline. */
     fun remaining(): java.time.Duration? = deadline?.let { java.time.Duration.ofNanos(it.timeRemaining(TimeUnit.NANOSECONDS)) }
 }
+
+/**
+ * The transport context of a gRPC call, for a `@Ctx` / `@Context` parameter (or a parameter of this type): the service and method
+ * called, and the [metadata] of the call.
+ */
+class GrpcContext(val service: String, val method: String, val metadata: GrpcMetadata)
+
+/**
+ * A class that serves gRPC methods: the entry point of a gRPC service, as a controller is for HTTP. Its `@GrpcMethod` handlers are
+ * served like any others; it is a stereotype of `@Injectable`, so it is listed in a module's `providers`.
+ */
+@io.kest.core.Injectable
+@Target(AnnotationTarget.CLASS) @Retention(AnnotationRetention.RUNTIME)
+annotation class Router
 
 /** A running gRPC server. [health] answers the standard health checks: every served service starts SERVING. */
 class RunningGrpc internal constructor(private val server: Server, val health: HealthStatusManager) : AutoCloseable {
@@ -142,7 +162,7 @@ fun Container.grpc(port: Int, schema: ProtoSchema, tls: GrpcTls? = null, reflect
     fun inbound(): Inbound = Inbound(headersOf(), Context.current())
 
     /** Runs a handler on a virtual thread that carries the call's gRPC context, so its deadline reaches the calls the handler makes. */
-    fun inVirtual(caller: Inbound, block: () -> Unit) { Thread.startVirtualThread { caller.context.run { block() } } }
+    fun inVirtual(caller: Inbound, block: () -> Unit) { Threads.start { caller.context.run { block() } } }
 
     /** Blocks the handler's thread until the next message of a request stream arrives. */
     class Inbox { val queue = LinkedBlockingQueue<Any>(); val observer = object : StreamObserver<Map<String, Any?>> {
@@ -169,6 +189,10 @@ fun Container.grpc(port: Int, schema: ProtoSchema, tls: GrpcTls? = null, reflect
             b.method.params.forEachIndexed { i, p ->
                 args[i] = when {
                     p.type.classifier == GrpcMetadata::class -> GrpcMetadata(caller.headers, caller.deadline)
+                    p.type.classifier == GrpcContext::class || p.annotations.any { it is io.kest.microservices.Ctx || it is io.kest.microservices.Context } -> {
+                        val (service, method) = path.trim('/').split('/', limit = 2).let { it[0] to it.getOrElse(1) { "" } }
+                        GrpcContext(service, method, GrpcMetadata(caller.headers, caller.deadline))
+                    }
                     used -> null
                     else -> { used = true
                         if (inbox == null) fromMap(unaryRequest ?: emptyMap(), p.type).let { ctx.piped(it, ParamKind.BODY, p.name, p.type) ?: it }
@@ -388,4 +412,41 @@ class GrpcClient(private val channel: ManagedChannel, private val schema: ProtoS
             return GrpcClient(channel, schema, codec)
         }
     }
+}
+
+/**
+ * A typed stub for a service: [S] is a Kotlin interface whose methods are the service's RPCs, found by name (`sayHello` calls `SayHello`).
+ * A method returning a `Sequence` is a server stream, one taking an `Iterable` is a client stream, and any other is a unary call. The
+ * types come from the interface, so the calls are checked by the compiler and need no generated code.
+ *
+ * ```
+ * interface Greeter { fun sayHello(request: HelloRequest): HelloReply; fun count(request: CountRequest): Sequence<Num> }
+ * val greeter = client.stub<Greeter>("Greeter")
+ * greeter.sayHello(HelloRequest("Ann", 1, emptyList(), Level.LOW)).message
+ * ```
+ */
+inline fun <reified S : Any> GrpcClient.stub(service: String): S = stub(S::class, service)
+
+fun <S : Any> GrpcClient.stub(type: KClass<S>, service: String): S {
+    val functions = type.memberFunctions.associateBy { it.name }
+    return Proxy.newProxyInstance(type.java.classLoader, arrayOf(type.java)) { proxy, method, args ->
+        when (method.name) {
+            "toString" -> return@newProxyInstance "gRPC stub for $service"
+            "hashCode" -> return@newProxyInstance System.identityHashCode(proxy)
+            "equals" -> return@newProxyInstance (proxy === args?.get(0))
+        }
+        val fn: KFunction<*> = functions[method.name] ?: error("${type.simpleName}.${method.name} is not a method of the stub")
+        val rpc = method.name.replaceFirstChar { it.uppercase() }
+        val request = args?.getOrNull(0)
+        val returns = fn.returnType
+        val takesList = fn.parameters.getOrNull(1)?.type?.classifier.let { it == Iterable::class || it == List::class }
+        when {
+            returns.classifier == Sequence::class -> {
+                val element = returns.arguments.single().type ?: error("${type.simpleName}.${method.name} needs a typed element")
+                serverStream<Any?>(service, rpc, request, element).asSequence()
+            }
+            takesList -> clientStream<Any?>(service, rpc, (request as Iterable<Any?>), returns)
+            else -> unary<Any?>(service, rpc, request, returns)
+        }
+    } as S
 }

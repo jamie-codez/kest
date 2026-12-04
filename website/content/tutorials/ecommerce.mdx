@@ -1,0 +1,54 @@
+---
+title: "E-commerce backend"
+description: "A catalogue and a checkout that takes stock and writes the order in one transaction, so a short line leaves nothing behind."
+---
+{/* gen-pages */}
+
+## What you build
+
+A shop backend. Products are listed and added, and a checkout turns a basket into an order: it totals the lines, takes the stock and writes the order. If any line cannot be filled, nothing is written and no stock moves.
+
+## The code
+
+Everything is in `examples/tutorials/src/main/kotlin/tutorials/ecommerce/`.
+
+- `Shop.kt`: the tables, the `ShopService` with the transactional checkout, the controller and the module.
+- `src/test/kotlin/tutorials/ecommerce/ShopTest.kt`: the checkout test over HTTP.
+
+```kotlin
+fun checkout(items: List<LineDto>): OrderView = db.useTransaction {
+    val lines = items.map { item ->
+        val taken = db.update(Products) {
+            set(it.stock, it.stock - item.quantity)
+            where { (it.id eq item.productId) and (it.stock greaterEq item.quantity) }
+        }
+        if (taken == 0) throw ConflictException("Not enough stock for product ${item.productId}")
+        ...
+    }
+    ...
+}
+```
+
+The stock update is conditional, so two checkouts cannot take the same last item. The `useTransaction` block rolls back when an exception leaves it.
+
+## What the test proves
+
+- A checkout of 2 kettles and 1 mug is 201 with the right total, and the stock falls by the amounts bought.
+- A checkout with one line short is 409, and the stock of the line that could be filled is unchanged.
+- An unknown product is 404; a zero quantity and an empty basket are 400.
+- Stock never goes negative.
+
+## Run it
+
+```bash
+./gradlew :examples:tutorials:test --tests 'tutorials.ecommerce.*'
+```
+
+The test starts the application on a random port and talks to it over real HTTP. It needs no external service unless the tutorial says so.
+
+
+## Read more
+
+- [Tutorials overview](/docs/tutorials/overview)
+- [Validation](/docs/http/validation)
+- [Security](/docs/security/authentication)

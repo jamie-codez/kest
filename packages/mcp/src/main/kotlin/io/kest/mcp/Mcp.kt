@@ -196,6 +196,10 @@ class McpServer(private val container: Container?, private val options: McpOptio
 @Module(global = true)
 class McpModule {
     companion object {
+        @JvmStatic fun register(configure: McpOptions.() -> Unit = {}): DynamicModule = forRoot(configure)
+        @JvmStatic fun forRootAsync(configure: McpOptions.(io.kest.core.Resolver) -> Unit): DynamicModule =
+            DynamicModule.async(McpModule::class, listOf(McpServer::class)) { r -> forRoot { configure(r) } }
+        @JvmStatic fun registerAsync(configure: McpOptions.(io.kest.core.Resolver) -> Unit): DynamicModule = forRootAsync(configure)
         @JvmStatic fun forRoot(configure: McpOptions.() -> Unit = {}): DynamicModule {
             val options = McpOptions().apply(configure)
             return DynamicModule(McpModule::class, listOf(ProviderDef(type = McpServer::class, factory = { r -> McpServer(r.get(Container::class), options) })))

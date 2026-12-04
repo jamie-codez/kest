@@ -4,7 +4,7 @@ description: "Install the kest command line tool, update it and remove it."
 ---
 {/* gen-pages */}
 
-The `kest` tool is a small JVM program. It needs **Java 21 or newer** (`java -version` should say 21 or higher) and nothing else.
+The `kest` tool is a small JVM program. It needs **Java 11 or newer** (`java -version` should say 11 or higher) and nothing else.
 
 ## Option 1: the install script (macOS and Linux)
 
@@ -26,7 +26,7 @@ curl -fsSL https://raw.githubusercontent.com/jamie-codez/kest/main/install.sh | 
 curl -fsSL https://raw.githubusercontent.com/jamie-codez/kest/main/install.sh | KEST_HOME=$HOME/tools/kest bash
 ```
 
-The script checks that Java 21+, `curl` and `unzip` exist and tells you what is missing. Read it first if you like: it is [`install.sh`](https://github.com/jamie-codez/kest/blob/main/install.sh) in the repository.
+The script checks that Java 11+, `curl` and `unzip` exist and tells you what is missing. Read it first if you like: it is [`install.sh`](https://github.com/jamie-codez/kest/blob/main/install.sh) in the repository.
 
 {/*
 <Callout type="note" title="Private repository">
@@ -77,7 +77,7 @@ kest new demo --package com.acme.demo && cd demo && gradle wrapper && ./gradlew 
 
 | Message | Fix |
 |---|---|
-| `Java 21 or newer is required` | install a JDK 21 (for example from Adoptium) and make sure `java -version` shows it; `JAVA_HOME` must point to it |
+| `Java 11 or newer is required` | install a JDK 11 or newer (for example from Adoptium) and make sure `java -version` shows it; `JAVA_HOME` must point to it |
 | `kest: command not found` | the `~/.kest/bin` folder is not on your `PATH`; open a new terminal after editing your shell profile |
 | `could not read .../releases/latest` | no release exists yet, or the repository is private (see the note above) |
 

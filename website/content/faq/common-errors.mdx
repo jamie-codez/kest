@@ -54,6 +54,12 @@ See [Dynamic modules](/docs/fundamentals/dynamic-modules).
 
 Two modules provide the same type. Remove one, or give one a different token.
 
+The usual case is `ConfigModule.forRoot` imported twice: once by the application and once by a module of yours. Each call creates its own `ConfigService`. Import `forRoot` in one place, and let other modules use `@Module(imports = [ConfigModule::class])`. See [Configuring other modules](/docs/core/configuration#a-module-of-your-own-that-injects-configservice).
+
+## `X exports Y, but does not provide it and does not import a module that does.`
+
+A dynamic module (a `DynamicModule` built with `DynamicModule.create`) lists in `exports` a type that it does not provide, and that no module it imports provides. Start-up stops with this message. Either provide `Y` in the module, import the module that provides it and re-export `Y`, or remove `Y` from `exports`. The processor makes the same check for `@Module` classes, at build time.
+
 ## `CircularDependencyException: A -> B -> A`
 
 ```kotlin

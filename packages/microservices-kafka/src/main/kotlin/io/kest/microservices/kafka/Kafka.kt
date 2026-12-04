@@ -1,5 +1,7 @@
 package io.kest.microservices.kafka
 
+import io.kest.core.Threads
+
 import io.kest.microservices.*
 import org.apache.kafka.clients.consumer.ConsumerRebalanceListener
 import org.apache.kafka.clients.consumer.KafkaConsumer
@@ -60,7 +62,7 @@ class KafkaServer @JvmOverloads constructor(
     @Volatile private var producer: KafkaProducer<String, String>? = null
     @Volatile private var supervisor: io.kest.core.Supervisor? = null
 
-    override fun listen(patterns: Set<String>, handler: (String, MessageMeta) -> String?) {
+    override fun listen(patterns: Set<String>, handler: (String, MessageMeta) -> Sequence<String>?) {
         val p = producer(bootstrap); producer = p
         val assigned = CountDownLatch(1)
         supervisor = io.kest.core.supervisedThread("kafka-consumer-$group", maxRestarts = 20, withinSeconds = 60) {
@@ -82,7 +84,7 @@ class KafkaServer @JvmOverloads constructor(
                         val resp = try { handler(r.value(), meta) } catch (e: Throwable) { log.error("handler failed: $e"); null }
                         // the answer goes out before the offset is committed: a crash in between means the request is handled again, never lost
                         val replyTo = if (resp != null) Envelope.parse(r.value()).replyTo else null
-                        if (resp != null && replyTo != null) runCatching { p.send(ProducerRecord(replyTo, r.key(), resp)).get(10, TimeUnit.SECONDS) }
+                        if (resp != null && replyTo != null) resp.forEach { answer -> runCatching { p.send(ProducerRecord(replyTo, r.key(), answer)).get(10, TimeUnit.SECONDS) } }
                         if (!meta.succeeded) runCatching { p.send(ProducerRecord(r.topic() + deadLetterSuffix, r.key(), r.value())).get(10, TimeUnit.SECONDS) }
                         c.commitSync(mapOf(TopicPartition(r.topic(), r.partition()) to OffsetAndMetadata(r.offset() + 1)))
                     }
@@ -111,7 +113,7 @@ class KafkaClient @JvmOverloads constructor(private val bootstrap: String = "loc
             override fun onPartitionsRevoked(partitions: Collection<TopicPartition>) {}
             override fun onPartitionsAssigned(partitions: Collection<TopicPartition>) { if (partitions.isNotEmpty()) assigned.countDown() }
         })
-        Thread.ofVirtual().name("kest-kafka-replies").start {
+        Threads.start("kest-kafka-replies") {
             try { while (running.get()) for (r in c.poll(Duration.ofMillis(200))) pending.complete(r.key(), r.value()) } finally { runCatching { c.close() } }
         }
         check(assigned.await(60, TimeUnit.SECONDS)) { "Kafka reply consumer did not get partitions assigned" }
@@ -121,6 +123,12 @@ class KafkaClient @JvmOverloads constructor(private val bootstrap: String = "loc
         val f = pending.expect(id)
         producer!!.send(ProducerRecord(pattern, id, Envelope.request(pattern, id, dataJson, replyTopic, headers))).get(10, TimeUnit.SECONDS)
         return pending.await(id, f, timeout)
+    }
+
+    override fun requestStream(pattern: String, id: String, dataJson: String, timeout: Duration, headers: Map<String, String>): Sequence<String> {
+        val replies = pending.expectStream(id, timeout)
+        producer!!.send(ProducerRecord(pattern, id, Envelope.request(pattern, id, dataJson, replyTopic, headers))).get(10, TimeUnit.SECONDS)
+        return replies
     }
 
     override fun publish(pattern: String, dataJson: String, headers: Map<String, String>) { producer!!.send(ProducerRecord(pattern, null, Envelope.request(pattern, null, dataJson, null, headers))).get(10, TimeUnit.SECONDS) }

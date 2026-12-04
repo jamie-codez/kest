@@ -1,0 +1,292 @@
+---
+title: "Ktorm"
+description: "Ktorm, the typed SQL DSL for Kotlin, in Kest: tables and queries, relations, transactions, pagination, migrations, and Java usage."
+---
+
+[Ktorm](https://www.ktorm.org) is Kest's typed SQL DSL for Kotlin. Tables are Kotlin objects, and a query is checked by the compiler: a wrong column or a wrong type does not build. The ktorm module gives you the connection pool and an injectable `Database` over it.
+
+<Callout type="note" title="Ktorm is the DSL-typed implementation">
+[Drizzle](/docs/data/drizzle) is the typed query builder for TypeScript. Ktorm is the same idea for Kotlin: SQL you can read, checked at build time, with values always sent as parameters. Drizzle stays in these docs for TypeScript projects. For Kotlin, the page you want is this one.
+</Callout>
+
+## Set it up
+
+```kotlin
+dependencies {
+    implementation("io.kest.framework:ktorm")
+}
+```
+
+```kotlin
+@Module(imports = [KtormModule::class])
+class NotesModule
+
+val app = Kest.create<NotesModule> {
+    import(KtormModule.register { url = "jdbc:postgresql://localhost/app"; user = "app"; password = "secret"; poolSize = 10 })
+}
+```
+
+`KtormService` owns the Hikari pool and the Ktorm `Database` built on it, and is closed when the application shuts down. Inject `KtormService` when you need the pool, and `Database` for queries.
+
+## Tables and queries
+
+```kotlin
+object Notes : Table<Nothing>("notes") {
+    val id = int("id").primaryKey()
+    val text = varchar("text")
+}
+
+@Injectable class NoteRepository(private val db: Database) {
+    fun add(id: Int, text: String) = db.insert(Notes) { set(it.id, id); set(it.text, text) }
+    fun all(): List<String> = db.from(Notes).select(Notes.text).map { it[Notes.text]!! }
+}
+```
+
+## Relations
+
+Ktorm has no relation annotations: a relation is a column that references another table, or a table of its own that links two tables. Each of the four kinds below has a **foreign key** form (a column in a table you already have) and a **junction table** form (a table of its own, with a column for each side). The examples run as the `relationships` test on the Ktorm module.
+
+Ktorm 4.2.1 has no helper for unique constraints, so the uniqueness that makes a relation one to one lives in the database. Put it in your migration, as the SQL below does.
+
+The examples use these tables from the section above:
+
+```kotlin
+interface Department : Entity<Department> {
+    val id: Int
+    var name: String
+}
+
+object Departments : Table<Department>("docs_department") {
+    val id = int("id").primaryKey().bindTo { it.id }
+    val name = varchar("dept_name").bindTo { it.name }
+}
+
+interface Employee : Entity<Employee> {
+    val id: Int
+    var name: String
+    var department: Department
+}
+
+object Employees : Table<Employee>("docs_employee") {
+    val id = int("id").primaryKey().bindTo { it.id }
+    val name = varchar("emp_name").bindTo { it.name }
+    val departmentId = int("department_id").references(Departments) { it.department }
+}
+
+val vince = db.sequenceOf(Employees).filter { it.name eq "vince" }.single()   // employee 1, in department 10
+```
+
+### One to one
+
+**Foreign key.** An employee has one parking space. The parking row holds the employee's id, in a column that is unique:
+
+```sql
+create table docs_parking (id int primary key, park_label varchar(100) not null, employee_id int not null unique references docs_employee(id))
+```
+
+```kotlin
+interface Parking : Entity<Parking> {
+    val id: Int
+    var label: String
+    var employee: Employee
+}
+
+object Parkings : Table<Parking>("docs_parking") {
+    val id = int("id").primaryKey().bindTo { it.id }
+    val label = varchar("park_label").bindTo { it.label }
+    val employeeId = int("employee_id").references(Employees) { it.employee }
+}
+
+db.sequenceOf(Parkings).filter { it.label eq "P1" }.single().employee.name    // "vince", loaded through the reference
+db.sequenceOf(Parkings).find { it.employeeId eq vince.id }                     // the other side: the row that holds the id
+```
+
+**Junction table.** A desk has one employee, and an employee has one desk. The junction table has a unique column for each side:
+
+```sql
+create table docs_desk (id int primary key, desk_label varchar(100) not null)
+create table docs_desk_assignment (desk_id int not null unique references docs_desk(id), employee_id int not null unique references docs_employee(id))
+```
+
+```kotlin
+interface Desk : Entity<Desk> {
+    val id: Int
+    var label: String
+}
+
+object Desks : Table<Desk>("docs_desk") {
+    val id = int("id").primaryKey().bindTo { it.id }
+    val label = varchar("desk_label").bindTo { it.label }
+}
+
+object DeskAssignments : Table<Nothing>("docs_desk_assignment") {
+    val deskId = int("desk_id")
+    val employeeId = int("employee_id")
+}
+
+db.from(Desks)
+    .innerJoin(DeskAssignments, on = Desks.id eq DeskAssignments.deskId)
+    .innerJoin(Employees, on = DeskAssignments.employeeId eq Employees.id)
+    .select(Desks.label, Employees.name)
+```
+
+### One to many
+
+**Foreign key.** A department has many employees, and each employee's `department_id` is the link. The employees of a department are the rows that hold its id:
+
+```kotlin
+db.sequenceOf(Employees).filter { it.departmentId eq 10 }.toList()    // the employees of department 10
+```
+
+**Junction table.** Each employee is posted to one department, and a department has many postings. The unique `employee_id` is what limits an employee to one department:
+
+```sql
+create table docs_posting (employee_id int not null unique references docs_employee(id), department_id int not null references docs_department(id))
+```
+
+```kotlin
+object Postings : Table<Nothing>("docs_posting") {
+    val employeeId = int("employee_id")
+    val departmentId = int("department_id")
+}
+
+db.from(Postings)
+    .innerJoin(Employees, on = Postings.employeeId eq Employees.id)
+    .select(Employees.name)
+    .where { Postings.departmentId eq 10 }                             // the employees of department 10
+```
+
+### Many to one
+
+**Foreign key.** An employee has one department. That is the `department` reference on `Employees` shown above, so `vince.department.name` loads the department with the employee.
+
+**Junction table.** The same `docs_posting` table, read from the employee's side. The employee's one department comes from the junction:
+
+```kotlin
+db.from(Postings)
+    .innerJoin(Departments, on = Postings.departmentId eq Departments.id)
+    .select(Departments.name)
+    .where { Postings.employeeId eq 1 }                                // vince's department
+```
+
+### Many to many
+
+Ktorm has one form for many to many: a join table with a column for each side. Nothing else is needed, since the join table is the link:
+
+```sql
+create table docs_course (id int primary key, course_title varchar(100) not null)
+create table docs_enrolment (course_id int not null references docs_course(id), employee_id int not null references docs_employee(id), primary key (course_id, employee_id))
+```
+
+```kotlin
+interface Course : Entity<Course> {
+    val id: Int
+    var title: String
+}
+
+object Courses : Table<Course>("docs_course") {
+    val id = int("id").primaryKey().bindTo { it.id }
+    val title = varchar("course_title").bindTo { it.title }
+}
+
+object Enrolments : Table<Nothing>("docs_enrolment") {
+    val courseId = int("course_id")
+    val employeeId = int("employee_id")
+}
+
+db.from(Enrolments)
+    .innerJoin(Courses, on = Enrolments.courseId eq Courses.id)
+    .select(Courses.title)
+    .where { Enrolments.employeeId eq 1 }                              // the courses vince takes
+```
+
+<Callout type="note" title="Junction tables are plain columns">
+A junction table has no entity, so its columns are plain `int`s. Its foreign keys and unique constraints are in the SQL, which is where your migration puts them. Kest's ORM can declare the same links on an entity: see [Relations](/docs/data/relations) for the ORM's four kinds.
+</Callout>
+
+
+## Transactions
+
+```kotlin
+db.useTransaction {
+    db.insert(Departments) { set(it.id, 20); set(it.name, "Sales") }
+    db.useTransaction { db.insert(Departments) { set(it.id, 21); set(it.name, "Support") } }
+    error("roll back")          // both inserts above are rolled back
+}
+```
+
+`useTransaction` rolls back when the block throws, checked or not. A nested `useTransaction` joins the outer one: the inner block does not open its own transaction. The [Transactions](/docs/data/transactions) page covers Kest's `@Transactional` and how the two relate.
+
+## Pagination
+
+Ktorm paginates with `limit(offset, count)`, and the total ignores the page. Pagination needs a SQL dialect. Add the support artifact for your database and Ktorm detects it from the classpath:
+
+```kotlin
+dependencies {
+    implementation("org.ktorm:ktorm-support-postgresql:4.2.1")   // or ktorm-support-mysql
+}
+```
+
+```kotlin
+val query = db.from(Catalog).select().orderBy(Catalog.id.asc()).limit(2, 2)   // page 2 of 2 items
+query.map { it[Catalog.title] }                // the two items on the page
+query.totalRecordsInAllPages                   // every row, not just the page
+```
+
+If both support artifacts are on the classpath, detection stops with an error. Set the dialect yourself with `KtormModule.register { dialect = PostgreSqlDialect() }`. The [Pagination](/docs/data/pagination) page covers the ORM's paging, and the same rules for choosing a page size.
+
+## Migrations
+
+Ktorm's documentation does not cover schema migrations, so Kest's migrator runs your SQL files on the Ktorm database. It is the same migrator the ORM uses: a history table, checksums, a lock on PostgreSQL and MySQL, and `revert` with down scripts.
+
+```kotlin
+val migrations = Migration.fromClasspath("db/ktorm")    // reads db/ktorm/migrations.txt
+val result = KtormMigrator(db).migrate(migrations)      // applies the pending ones, once each
+KtormMigrator(db).revert(migrations, steps = 1)         // undoes the newest one with its U script
+```
+
+`db/ktorm/migrations.txt` lists the files, one per line: `V1__create_departments.sql`, `U1__create_departments.sql` and so on. Ktorm tables are not Kest entities, so `MigrationGenerator` cannot compare them with the database. Write Ktorm migrations as SQL. The [Migrations](/docs/data/migrations) page covers the file layout and the generator for the ORM.
+
+## Using Ktorm from Java
+
+<Callout type="warning" title="Usable from Java, not advised in a pure Java project">
+Ktorm works from Java, and the example below is a test that runs. But Ktorm is written for Kotlin. Its DSL depends on inline and reified functions and receiver lambdas. From Java, every call goes through a Kotlin-generated class (`DmlKt`, `QueryKt`) and a lambda that returns `Unit.INSTANCE`. Its entities are Kotlin interfaces, not Java types. A pure Java project should use the Kest repositories or plain JDBC instead.
+
+What makes sense is a mixed project: keep the Ktorm queries in a Kotlin module, and let the Java code call the services in that module. Java and Kotlin share the same classpath and the same Kest container.
+</Callout>
+
+```java
+Container app = Kest.create(NotesModule.class, o -> o.importModules(KtormModule.register(options -> {
+    options.setUrl("jdbc:h2:mem:java-ktorm;DB_CLOSE_DELAY=-1");
+    options.setUser("sa");
+    options.setPassword("");
+})));
+Database db = app.get(Database.class);
+
+DmlKt.insert(db, Notes.INSTANCE, (AssignmentsBuilder b, Notes t) -> {
+    b.set(t.getId(), 1);
+    b.set(t.getText(), "from java");
+    return Unit.INSTANCE;
+});
+
+Query query = QueryKt.select(QuerySourceKt.from(db, Notes.INSTANCE), Notes.INSTANCE.getText());
+List<String> texts = QueryKt.map(query, row -> row.get(Notes.INSTANCE.getText()));   // ["from java"]
+```
+
+## Async configuration
+
+```kotlin
+KtormModule.registerAsync { _ -> url = System.getenv("DATABASE_URL") ?: "jdbc:h2:mem:dev" }
+```
+
+<Callout type="note" title="What is tested">
+The relations, transactions and migrations examples run as tests against H2. The pagination and migrator examples run against PostgreSQL in the container from `tools/test-infra.sh`, and skip themselves when it is not running. The Java example is a test. The explicit `dialect` setting and the Gradle dependency lines are not run by a test; they are the configuration the tests use.
+</Callout>
+
+## Read more
+
+- [Relations](/docs/data/relations)
+- [Transactions](/docs/data/transactions)
+- [Pagination](/docs/data/pagination)
+- [Migrations](/docs/data/migrations)
+- [Drizzle](/docs/data/drizzle), the TypeScript typed query builder

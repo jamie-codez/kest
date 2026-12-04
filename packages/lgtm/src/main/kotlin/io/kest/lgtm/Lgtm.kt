@@ -51,6 +51,10 @@ class LgtmService internal constructor(val options: LgtmOptions, val loki: LokiL
 @Module(global = true)
 class LgtmModule {
     companion object {
+        @JvmStatic fun register(configure: LgtmOptions.() -> Unit = {}): DynamicModule = forRoot(configure)
+        @JvmStatic fun forRootAsync(configure: LgtmOptions.(io.kest.core.Resolver) -> Unit): DynamicModule =
+            DynamicModule.async(LgtmModule::class, listOf(LgtmService::class)) { r -> forRoot { configure(r) } }
+        @JvmStatic fun registerAsync(configure: LgtmOptions.(io.kest.core.Resolver) -> Unit): DynamicModule = forRootAsync(configure)
         @JvmStatic fun forRoot(configure: LgtmOptions.() -> Unit = {}): DynamicModule {
             val o = LgtmOptions().apply(configure)
             val tracing = Tracing.create { serviceName = o.serviceName; serviceVersion = o.version ?: ""; otlpEndpoint = o.tempoEndpoint; sampleRatio = o.sampleRatio }

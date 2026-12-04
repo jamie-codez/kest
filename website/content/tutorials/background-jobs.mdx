@@ -1,0 +1,54 @@
+---
+title: "Background jobs"
+description: "A request returns at once while a worker builds the report: retries on failure, and a scheduled task that only enqueues work."
+---
+{/* gen-pages */}
+
+## What you build
+
+A reports API. A request is accepted with 202 and queued. A worker builds the report in the background, retrying a failed attempt. A scheduled task runs every 50 ms on its own clock.
+
+## The code
+
+Everything is in `examples/tutorials/src/main/kotlin/tutorials/jobs/`.
+
+- `Jobs.kt`: the store, the `@Processor` worker, the service that enqueues, the `@Interval` task, the controller, and the module.
+- `src/test/kotlin/tutorials/jobs/JobsTest.kt`: the queued work and the schedule.
+
+```kotlin
+@Processor("reports", concurrency = 2)
+class ReportWorker(private val store: ReportStore) {
+    @Process("build")
+    fun build(job: ReportJob) { ... }
+}
+
+@Injectable
+class Housekeeping(...) {
+    @Interval(50, name = "housekeeping")
+    fun sweep() { ticks.incrementAndGet() }
+}
+```
+
+The application imports `QueueModule.register { }` and `ScheduleModule.register()`. Without them, `QueueService` and the scheduler are not provided.
+
+## What the test proves
+
+- A request is accepted with 202 and the report becomes ready once the worker has run it.
+- The first attempt of a report owned by `flaky` fails, and its retry succeeds.
+- The interval task has run at least three times.
+- A blank owner is refused before anything is queued; an unknown report is 404.
+
+## Run it
+
+```bash
+./gradlew :examples:tutorials:test --tests 'tutorials.jobs.*'
+```
+
+The test starts the application on a random port and talks to it over real HTTP. It needs no external service unless the tutorial says so.
+
+
+## Read more
+
+- [Tutorials overview](/docs/tutorials/overview)
+- [Validation](/docs/http/validation)
+- [Security](/docs/security/authentication)

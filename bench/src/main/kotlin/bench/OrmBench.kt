@@ -44,7 +44,7 @@ private class HandWritten(val ds: HikariDataSource) {
 private fun measure(threads: Int, warmupMs: Long, measureMs: Long, op: (Int, Long) -> Unit): Double {
     fun phase(ms: Long): Long {
         val count = AtomicLong(); val end = System.nanoTime() + ms * 1_000_000
-        val ts = (0 until threads).map { id -> Thread.ofPlatform().start { var i = 0L; var n = 0L; while (System.nanoTime() < end) { op(id, i++); n++ }; count.addAndGet(n) } }
+        val ts = (0 until threads).map { id -> platformThread { var i = 0L; var n = 0L; while (System.nanoTime() < end) { op(id, i++); n++ }; count.addAndGet(n) } }
         ts.forEach { it.join() }; return count.get()
     }
     phase(warmupMs); val t0 = System.nanoTime(); val n = phase(measureMs)

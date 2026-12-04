@@ -46,9 +46,38 @@ if (request.path.startsWith("/admin") && request.remoteAddress !in allowed) retu
 
 ## Choosing the routes
 
-- `forRoutes` and `exclude` take paths with `*` (exactly one segment) and `**` (any depth): `"/api/**"` is everything under `/api`, `"/users/*"` is one level.
+- `forRoutes` and `exclude` take paths with `*` (exactly one segment), `**` (any depth), `*name` (one or more segments, such as `*splat`) and `:name` (one segment). A plain path matches only itself.
+- `{...}` makes a part optional: `files{/*splat}` is the `files` route and everything below it. `"/api/**"` is everything under `/api`, `"/users/*"` is one level.
+- Paths are written without the global prefix, as in NestJS, and so are `exclude` paths.
 - `methods = listOf(HttpMethod.POST)` limits by HTTP method.
 - Order matters: middleware runs **in the order you register it**, the first one outermost.
+
+## Bind it in a module (NestJS `configure`)
+
+A module that implements `NestModule` sets up its middleware in `configure`. The container calls it once at start-up. Binding there lets you name controllers and methods, which `useMiddleware` cannot:
+
+```kotlin
+@Module(
+    providers = [TagMiddleware::class],
+    controllers = [CatsController::class, DogsController::class],
+)
+class AppModule : NestModule {
+    override fun configure(consumer: MiddlewareConsumer) {
+        // every route of a controller class, except one path
+        consumer.apply(TagMiddleware::class).exclude("cats/secret").forRoutes(CatsController::class)
+        // one method of a path
+        consumer.apply(TagMiddleware::class).forRoutes(RouteInfo("dogs", HttpMethod.POST))
+        // a function is middleware too
+        consumer.apply(Middleware { request, next -> next(request).withHeader("x-fn", "yes") }).forRoutes("files{/*splat}")
+    }
+}
+```
+
+- `apply(SomeMiddleware::class)` is created by the container, so it can have dependencies. An instance or a function is used as it is.
+- `forRoutes` takes paths, `RouteInfo(path, method)`, or controller classes (every route of that controller, at any depth below its path).
+- `exclude` takes the same forms. It leaves those routes out of the middleware that declares it.
+
+The checks are in `NestDocsParityTest` (`examples/parity`): they call each binding on real routes.
 
 ## Built in
 

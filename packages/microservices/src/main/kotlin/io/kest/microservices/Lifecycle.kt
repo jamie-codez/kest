@@ -57,7 +57,7 @@ class KestMicroservice internal constructor(val container: Container) : AutoClos
         synchronized(queued) {
             if (!listening.compareAndSet(false, true)) return@apply
             if (queued.isEmpty()) log.warn("no transport connected: nothing to listen on")
-            queued.forEach { (options, configure) -> running += container.microservice(options.createServer(), options.handlerRetry, configure) }
+            queued.forEach { (options, configure) -> running += container.microservice(options.createServer(), options.handlerRetry, configure = configure) }
             queued.clear()
         }
         Runtime.getRuntime().addShutdownHook(Thread { close() })

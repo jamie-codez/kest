@@ -1,0 +1,29 @@
+---
+title: "Typed gRPC stubs"
+description: "Call a gRPC service through a Kotlin interface: unary, server-stream and client-stream methods, checked by the compiler, with no generated code."
+---
+
+A gRPC client can be typed by an interface. Each method of the interface is an RPC, found by name, and its parameter and return types say what it sends and receives.
+
+```kotlin
+interface GreeterStub {
+    fun sayHello(req: HelloRequest): HelloReply     // unary
+    fun count(req: CountRequest): Sequence<Num>     // server stream
+    fun sum(numbers: Iterable<Num>): Num            // client stream
+}
+
+val greeter = client.stub<GreeterStub>("Greeter")
+greeter.sayHello(HelloRequest("Ann", 2, emptyList(), Level.LOW)).message
+greeter.count(CountRequest(3)).map { it.value }.toList()   // [1, 2, 3]
+greeter.sum(listOf(Num(1), Num(2), Num(3))).value           // 6
+```
+
+## The rules
+
+- **Method name → RPC name** by capitalising the first letter: `sayHello` calls `SayHello`.
+- **A `Sequence` return** is a server stream; the items are read as they arrive.
+- **An `Iterable` parameter** is a client stream, sent when the call is made.
+- **Any other method** is unary.
+- Bidirectional streams are still called with `client.bidi<T>(service, method)`.
+
+The stub is a dynamic proxy over the interface, so there is nothing to generate and nothing to keep in step with the `.proto` file beyond the names. The stub test calls all three shapes against a real gRPC server.

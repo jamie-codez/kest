@@ -138,7 +138,7 @@ fun HttpConfig.useGraphQL(configure: GraphQLOptions.() -> Unit) {
         return out
     }
 
-    val loaderThreads = java.util.concurrent.Executors.newVirtualThreadPerTaskExecutor()
+    val loaderThreads = Threads.executor()
     /** Fresh loaders for one request: their caches and batches live and die with it. */
     fun loaderRegistry() = org.dataloader.DataLoaderRegistry().also { reg ->
         for (b in loaders) reg.register(b.annotation.value, org.dataloader.DataLoaderFactory.newDataLoader<Any, Any?> { keys ->

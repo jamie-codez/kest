@@ -67,6 +67,9 @@ class FirebaseConfig {
 @Module
 class FirebaseModule {
     companion object {
+        @JvmStatic fun register(configure: FirebaseConfig.() -> Unit): DynamicModule = forRoot(configure)
+        @JvmStatic fun register(configure: java.util.function.Consumer<FirebaseConfig>): DynamicModule = forRoot(configure)
+        @JvmStatic fun registerAsync(configure: FirebaseConfig.(io.kest.core.Resolver) -> Unit): DynamicModule = forRootAsync(configure)
         /** The types a [forRoot] module registers. [forRootAsync] must list them, so the container knows what it will provide. */
         @JvmStatic val PROVIDES: List<KClass<*>> = listOf(
             FirebaseApp::class, FirebaseAuthService::class, FirebaseFirestoreService::class, FirebaseStorageService::class,

@@ -1,0 +1,58 @@
+---
+title: "Realtime chat"
+description: "A WebSocket chat: people join with their name, rooms receive messages, and the sender is not echoed."
+---
+{/* gen-pages */}
+
+## What you build
+
+A chat over WebSockets. A connection names itself in the query string and is placed in the lobby. Messages go to a room, to everyone in it except the sender. Other people hear when someone joins or leaves.
+
+## The code
+
+Everything is in `examples/tutorials/src/main/kotlin/tutorials/chat/`.
+
+- `Chat.kt`: the gateway with its connection hooks, the `message` and `join` handlers, and the module.
+- `src/test/kotlin/tutorials/chat/ChatTest.kt`: two clients over a real WebSocket.
+
+```kotlin
+@WebSocketGateway("/chat")
+class ChatGateway(private val server: WsServer) : OnGatewayConnection, OnGatewayDisconnect {
+    override fun handleConnection(client: WsClient) {
+        val name = client.request.query["name"]?.firstOrNull()
+        if (name.isNullOrBlank()) { client.close(4401, "name required"); return }
+        ...
+    }
+
+    @SubscribeMessage("message")
+    fun message(client: WsClient, msg: ChatMessage) {
+        server.to(msg.room).emit("message", mapOf(...), except = client)
+    }
+}
+```
+
+The gateway needs `WebSocketModule.register()` in the application and `useWebSockets()` in the HTTP setup.
+
+## What the test proves
+
+- The second person's arrival is announced to the first.
+- A message to the lobby reaches the other person with the sender's name, and is not sent back to the sender.
+- After joining another room, a message there does not reach someone who is still in the lobby.
+- A connection without a name is closed with code 4401.
+
+> The test waits until each client is in the lobby before connecting the next one. The handshake returns before the server has run `handleConnection`, so without the wait the order of the two arrivals is not fixed.
+
+## Run it
+
+```bash
+./gradlew :examples:tutorials:test --tests 'tutorials.chat.*'
+```
+
+The test starts the application on a random port and talks to it over real HTTP. It needs no external service unless the tutorial says so.
+
+
+## Read more
+
+- [Tutorials overview](/docs/tutorials/overview)
+- [Validation](/docs/http/validation)
+- [Security](/docs/security/authentication)

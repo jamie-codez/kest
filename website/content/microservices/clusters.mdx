@@ -1,0 +1,26 @@
+---
+title: "Clusters and failover"
+description: "Several servers for one service: a client moves to the next server when one cannot be reached, and stays there."
+---
+
+Run the same service on several servers and give the client all of them. `FailoverClientTransport` sends each call to the server that answered last. When that server cannot be connected to, the next one is tried, round the cluster in order.
+
+```kotlin
+val orders = FailoverClientTransport(listOf(
+    TcpClient("orders-1", 3001),
+    TcpClient("orders-2", 3001),
+))
+ClientsModule.register { client("ORDERS", orders) }
+```
+
+## What counts as down
+
+Failover is decided **before** a request is sent: the transport opens the connection first. That covers a server that is stopped, restarting, or unreachable. A request already in flight when its server dies is answered with that server's failure, and a timeout is not retried, since the server may still have acted on the request. Retrying those is the caller's choice.
+
+When no server can be connected to, the call throws the last connection error.
+
+## Tested
+
+The cluster test runs two TCP servers that answer with their own names. With the first stopped, calls go to the second and keep going there. With both stopped, the call fails with the connection error.
+
+The test uses TCP servers. The failover logic is the same for every transport, because it only uses the client connection, but the broker transports are not tested through a cluster yet.

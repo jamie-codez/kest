@@ -1,0 +1,17 @@
+{
+  "name": "kest-nestjs-interop",
+  "private": true,
+  "type": "module",
+  "description": "A real NestJS peer for the TCP wire-format test: a NestJS TCP server and client, run by NestJsInteropTest.",
+  "scripts": {
+    "serve": "node server.mjs",
+    "call": "node client.mjs"
+  },
+  "dependencies": {
+    "@nestjs/common": "^11.2.12",
+    "@nestjs/core": "^11.2.12",
+    "@nestjs/microservices": "^11.2.12",
+    "reflect-metadata": "^0.2.2",
+    "rxjs": "^7.8.2"
+  }
+}

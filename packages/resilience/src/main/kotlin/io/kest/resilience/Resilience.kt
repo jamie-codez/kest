@@ -1,5 +1,7 @@
 package io.kest.resilience
 
+import io.kest.core.Threads
+
 import io.kest.core.AspectWrapper
 import io.kest.core.Logger
 import io.kest.core.MethodAspect
@@ -138,11 +140,11 @@ class TimeLimitAspect : AspectWrapper {
         val f = EXEC.submit(Callable { call.proceed() })
         return try {
             val r = f.get(ms, TimeUnit.MILLISECONDS)
-            if (r is CompletableFuture<*>) r.orTimeout(ms, TimeUnit.MILLISECONDS).exceptionallyCompose { e -> CompletableFuture.failedFuture(if (e is TimeoutException) OperationTimeoutException(call.toString(), ms) else e) } else r
+            if (r is CompletableFuture<*>) (r as CompletableFuture<Any?>).orTimeout(ms, TimeUnit.MILLISECONDS).handle<CompletableFuture<Any?>> { v, e -> if (e == null) CompletableFuture.completedFuture(v) else CompletableFuture.failedFuture(if (e is TimeoutException) OperationTimeoutException(call.toString(), ms) else e) }.thenCompose { it } else r
         } catch (e: TimeoutException) { f.cancel(true); throw OperationTimeoutException(call.toString(), ms) }
         catch (e: ExecutionException) { throw e.cause ?: e }
     }
-    private companion object { val EXEC: ExecutorService = Executors.newVirtualThreadPerTaskExecutor() }
+    private companion object { val EXEC: ExecutorService = Threads.executor() }
 }
 
 // ------------------------------------------------------------------ fallback

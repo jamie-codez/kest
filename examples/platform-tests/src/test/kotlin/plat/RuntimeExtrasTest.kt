@@ -18,7 +18,7 @@ import kotlin.test.*
 @Injectable class Audit { fun who(): String = "${RequestContext["tenant"]}/${RequestContext["requestId"]}" }
 @Controller("/ctx")
 class CtxController(private val audit: Audit) {
-    @Get("/who") fun who(): Map<String, String> = mapOf("who" to audit.who(), "viaThread" to Executors.newVirtualThreadPerTaskExecutor().submit<String> { audit.who() }.get())
+    @Get("/who") fun who(): Map<String, String> = mapOf("who" to audit.who(), "viaThread" to Threads.executor().submit<String> { audit.who() }.get())
 }
 // ================================================================ router module
 @Controller("/items") class AdminItems { @Get fun all() = "admin items" }

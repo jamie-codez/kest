@@ -93,7 +93,7 @@ class ApiTest {
         val buyer = login(email)
         val product = Regex("\"id\":\"([^\"]+)\"").find(call("POST", "/products", admin, """{"name":"Last","price":3,"stock":1}""").body)!!.groupValues[1]
         val codes = java.util.Collections.synchronizedList(ArrayList<Int>())
-        (1..10).map { Thread.ofPlatform().start { codes += call("POST", "/orders", buyer, """{"productId":"$product","quantity":1}""").status } }.forEach { it.join() }
+        (1..10).map { platformThread { codes += call("POST", "/orders", buyer, """{"productId":"$product","quantity":1}""").status } }.forEach { it.join() }
         assertEquals(1, codes.count { it == 201 }, "exactly one buyer gets the last unit: $codes")
         assertEquals(9, codes.count { it == 409 })
         assertTrue("\"stock\":0" in call("GET", "/products/$product").body)
@@ -133,3 +133,6 @@ class ApiTest {
         assertTrue("\"name\":\"id\",\"in\":\"path\"" in openapi && "\"example\":\"1\"" in openapi, "id path param is documented with its example")
     }
 }
+
+/** A platform thread, started at once. Java 11 has no Thread.ofPlatform(). */
+private fun platformThread(block: () -> Unit): Thread = Thread(Runnable { block() }).apply { start() }
