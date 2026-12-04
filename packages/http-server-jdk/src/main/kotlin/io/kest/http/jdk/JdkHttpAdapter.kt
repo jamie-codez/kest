@@ -76,6 +76,8 @@ class JdkHttpAdapter @JvmOverloads constructor(
             val length = r.headers["x-kest-content-length"]?.toLongOrNull()
             ex.sendResponseHeaders(r.status, length ?: 0)          // 0 = chunked
             val out = ex.responseBody
+            // Send the headers now: a client waiting for them must not wait for the first event (a stream can be quiet for a long time).
+            out.flush()
             try {
                 stream.writeTo(object : io.kest.http.StreamSink {
                     override fun write(bytes: ByteArray) { out.write(bytes) }
