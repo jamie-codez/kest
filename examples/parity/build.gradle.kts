@@ -24,6 +24,7 @@ dependencies {
     implementation(project(":health"))
     implementation(project(":http-client"))
     implementation(project(":testing"))
+    implementation(project(":api-docs"))
     ksp(project(":processor"))
     kspTest(project(":processor"))
     testImplementation(kotlin("test"))

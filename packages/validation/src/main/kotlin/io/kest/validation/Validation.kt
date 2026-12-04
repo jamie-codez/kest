@@ -57,11 +57,16 @@ class ValidationException(val violations: List<Violation>) :
  * Enable it with `container.http(adapter) { usePipes(ValidationPipe::class) }`.
  */
 @Injectable
-open class ValidationPipe(private val stopAtFirstError: Boolean = false, private val groups: List<Class<*>> = emptyList()) : Pipe {
+/**
+ * Validates bodies, whole-object `@Query` / `@Param` bindings and, with [validateCustomDecorators], values from custom parameter decorators (NestJS `validateCustomDecorators`, off by default).
+ * Use the instance form to turn that on: `usePipes(ValidationPipe(validateCustomDecorators = true))`.
+ */
+open class ValidationPipe @JvmOverloads constructor(private val stopAtFirstError: Boolean = false, private val groups: List<Class<*>> = emptyList(), val validateCustomDecorators: Boolean = false) : Pipe {
     override fun transform(value: Any?, meta: ArgumentMetadata): Any? {
         if (value == null) return value
-        // bodies, and whole-object @Query / @Param bindings; single scalars have nothing to validate
-        if (meta.kind != ParamKind.BODY && !(meta.kind in setOf(ParamKind.QUERY, ParamKind.PARAM) && (meta.name == "query" || meta.name == "param") && value !is CharSequence && value !is Number && value !is Boolean)) return value
+        if (meta.kind == ParamKind.CUSTOM && !validateCustomDecorators) return value
+        // bodies, custom decorators, and whole-object @Query / @Param bindings; single scalars have nothing to validate
+        if (meta.kind != ParamKind.BODY && meta.kind != ParamKind.CUSTOM && !(meta.kind in setOf(ParamKind.QUERY, ParamKind.PARAM) && (meta.name == "query" || meta.name == "param") && value !is CharSequence && value !is Number && value !is Boolean)) return value
         val active = (meta.groups.ifEmpty { groups }).let { if (it.isEmpty()) Validation.DEFAULT_ONLY else it.toSet() }
         val violations = ArrayList<Violation>()
         if (value is Iterable<*>) value.forEachIndexed { i, e -> if (e != null) Validation.validateInto(e, "[$i].", violations, active) }

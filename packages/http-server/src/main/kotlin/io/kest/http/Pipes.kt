@@ -2,7 +2,8 @@ package io.kest.http
 
 import kotlin.reflect.KType
 
-enum class ParamKind { PARAM, QUERY, HEADER, BODY, COOKIE, FILE }
+/** Where a bound value came from. [CUSTOM] is a value from a `@ParamDecorator`: the global pipes see it too (NestJS runs pipes on custom decorators). */
+enum class ParamKind { PARAM, QUERY, HEADER, BODY, COOKIE, FILE, CUSTOM }
 
 /** Describes the handler argument a [Pipe] is looking at. */
 class ArgumentMetadata(
@@ -19,3 +20,12 @@ class ArgumentMetadata(
 fun interface Pipe {
     fun transform(value: Any?, meta: ArgumentMetadata): Any?
 }
+
+/**
+ * NestJS `{ provide: APP_PIPE, useClass: ValidationPipe }`: a pipe that runs on every bound argument of the application. List it in a module's
+ * `providers` with this annotation; it is resolved from the container.
+ */
+@io.kest.core.Injectable
+@io.kest.core.Discoverable
+@Target(AnnotationTarget.CLASS) @Retention(AnnotationRetention.RUNTIME)
+annotation class AppPipe
