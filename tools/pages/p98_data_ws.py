@@ -48,7 +48,7 @@ class Reports(@InjectRepository(Order::class, "reports") val orders: Repository<
 | You want | Read |
 |---|---|
 | define entities, save, find, derived queries | [TypeORM (ORM basics)](/docs/data/orm) |
-| link entities (one-to-many, many-to-many) | [Relations](/docs/data/relations) |
+| link entities (one-to-one, one-to-many, many-to-one, many-to-many) | [Relations](/docs/data/relations) |
 | several changes that succeed or fail together | [Transactions](/docs/data/transactions) |
 | change the schema safely over time | [Migrations](/docs/data/migrations) |
 | lists in pages, cursors | [Pagination](/docs/data/pagination) |
