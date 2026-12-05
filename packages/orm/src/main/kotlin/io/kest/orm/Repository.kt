@@ -70,6 +70,14 @@ interface CrudRepository<T : Any, ID : Any> {
 
     /** Escape hatch for dynamic queries: [Query] built by hand, values passed by position. */
     fun findWhere(query: Query, vararg args: Any?): List<T>
+
+    /**
+     * Bulk `UPDATE ... SET ... WHERE` on the rows matching [query], with [set] assignments (see `updateWhere { }`). Soft-deleted rows are left alone.
+     * A `@Version` is neither checked nor bumped, and entities are not loaded, so use it for set-based changes, not to save an entity.
+     */
+    fun updateRows(query: Query, set: List<Assignment>, vararg args: Any?): Long = throw OrmException("This repository does not support bulk updates")
+    /** Bulk delete of the rows matching [query] (a soft delete when the entity has a `@DeleteDate`). Returns how many were removed. */
+    fun deleteRows(query: Query, vararg args: Any?): Long = throw OrmException("This repository does not support bulk deletes")
 }
 
 /** Base of every generated `<Repository>_Impl`. Derived-query methods call the protected helpers. */
@@ -170,7 +178,7 @@ abstract class BaseRepository<T : Any, ID : Any>(
     private fun windowed(q: Query, p: io.kest.core.Pageable, extra: Int = 0): Query {
         val off = p.offset
         if (off > Int.MAX_VALUE) throw io.kest.core.InvalidPagingException("page ${p.page} is too far into the result")
-        return Query(q.where, orderFor(q.order, p.sort), p.size + extra, off.toInt(), q.cache)
+        return Query(q.where, orderFor(q.order, p.sort), p.size + extra, off.toInt(), q.cache, q.lock)
     }
     override fun findAll(sort: io.kest.core.Sort): List<T> = findWhere(Query(null, orderFor(emptyList(), sort)))
     override fun findAll(pageable: io.kest.core.Pageable): io.kest.core.Page<T> = findPage(Query.ALL, pageable)
@@ -192,7 +200,7 @@ abstract class BaseRepository<T : Any, ID : Any>(
             where = if (where == null) keyset else And(listOf(where, keyset))
         }
         val order = listOf(Order(sort, descending)) + if (sort == idCol.property) emptyList() else listOf(Order(idCol.property, descending))
-        val rows = queryList(Query(where, order, size + 1, cache = query.cache), a.toTypedArray())
+        val rows = queryList(Query(where, order, size + 1, cache = query.cache, lock = query.lock), a.toTypedArray())
         val items = rows.take(size)
         val next = if (rows.size > size) items.last().let { last -> meta.get(last, sort)?.let { Cursors.encode(it, meta.idOf(last)!!) } ?: throw io.kest.core.InvalidPagingException("'$sort' is null on a row: cursor paging needs a column that is never null") } else null
         return io.kest.core.CursorPage(items, size, next)
@@ -209,7 +217,7 @@ abstract class BaseRepository<T : Any, ID : Any>(
         return io.kest.core.Slice(rows.take(p.size), p.page, p.size, rows.size > p.size, p.sort)
     }
     protected fun pagedList(q: Query, args: Array<Any?>, p: io.kest.core.Pageable): List<T> = queryList(windowed(q, p), args)
-    protected fun sortedList(q: Query, args: Array<Any?>, sort: io.kest.core.Sort): List<T> = queryList(Query(q.where, orderFor(q.order, sort), q.limit, q.offset), args)
+    protected fun sortedList(q: Query, args: Array<Any?>, sort: io.kest.core.Sort): List<T> = queryList(Query(q.where, orderFor(q.order, sort), q.limit, q.offset, lock = q.lock), args)
     override fun findByIdIncludingDeleted(id: ID): T? = loadById(id, live = false)?.let { attach(it) }
     override fun findAllIncludingDeleted(): List<T> = attach(Soft.scoped(meta, Query.ALL, NO_ARGS, live = false).let { (q, a) -> store.find(meta, q, a) })
     override fun restore(id: ID): Boolean { val e = loadById(id, live = false) ?: return false; store.update(meta, Soft.stamp(meta, Soft.deleted(meta, e, restore = true), false)); return true }
@@ -237,8 +245,10 @@ abstract class BaseRepository<T : Any, ID : Any>(
     }
 
     /** The rows of [query]: from the query cache when the query is marked for it, otherwise from the store. */
+    // A locked read is never served from the result cache: the lock is the point of reading it.
     private fun findRows(query: Query, args: Array<Any?>): List<T> =
-        cachedRows(query.cache, { shapeOf(meta, query) }, args) { prepared(query, args).let { (q, a) -> store.find(meta, q, a) } }
+        if (query.lock != null) prepared(query, args).let { (q, a) -> store.find(meta, q, a) }
+        else cachedRows(query.cache, { shapeOf(meta, query) }, args) { prepared(query, args).let { (q, a) -> store.find(meta, q, a) } }
 
     // The shape is built only when a cache takes part (the lambda): an uncached query pays nothing for it.
     private fun <R : Any> cachedRead(spec: QueryCacheSpec?, shape: () -> String, args: Array<Any?>, encode: (R) -> ByteArray, decode: (ByteArray) -> R, load: () -> R): R =
@@ -261,12 +271,18 @@ abstract class BaseRepository<T : Any, ID : Any>(
 
     // ---- helpers called by generated derived-query methods ----
     protected fun queryList(q: Query, args: Array<Any?>): List<T> = attach(findRows(q, args))
-    protected fun queryOne(q: Query, args: Array<Any?>): T? = cachedRows(q.cache, { shapeOf(meta, q) + "|one" }, args) {
-        prepared(q, args).let { (pq, pa) -> listOfNotNull(store.find(meta, if (pq.limit == null) Query(pq.where, pq.order, 1, pq.offset) else pq, pa).firstOrNull()) }
-    }.firstOrNull()?.let { attach(it) }
+    protected fun queryOne(q: Query, args: Array<Any?>): T? {
+        val load = { prepared(q, args).let { (pq, pa) -> listOfNotNull(store.find(meta, if (pq.limit == null) Query(pq.where, pq.order, 1, pq.offset, lock = pq.lock) else pq, pa).firstOrNull()) } }
+        val rows = if (q.lock != null) load() else cachedRows(q.cache, { shapeOf(meta, q) + "|one" }, args, load)
+        return rows.firstOrNull()?.let { attach(it) }
+    }
     protected fun queryCount(q: Query, args: Array<Any?>): Long = cachedCount(q.cache, { shapeOf(meta, q) + "|count" }, args) { prepared(q, args).let { (pq, pa) -> store.count(meta, pq, pa) } }
     protected fun queryExists(q: Query, args: Array<Any?>): Boolean =
         cachedCount(q.cache, { shapeOf(meta, q) + "|exists" }, args) { prepared(q, args).let { (pq, pa) -> store.count(meta, Query(pq.where, emptyList(), 1), pa) } } > 0
+    override fun updateRows(query: Query, set: List<Assignment>, vararg args: Any?): Long =
+        prepared(query, arrayOf(*args)).let { (q, a) -> store.updateWhere(meta, q, a, set) }
+    override fun deleteRows(query: Query, vararg args: Any?): Long = queryDelete(query, arrayOf(*args))
+
     protected fun queryDelete(q: Query, args: Array<Any?>): Long = prepared(q, args).let { (pq, pa) ->
         if (soft) store.find(meta, pq, pa).onEach { store.update(meta, Soft.stamp(meta, Soft.deleted(meta, it, restore = false), false)) }.size.toLong() else store.delete(meta, pq, pa) }
     protected fun nativeList(sql: String, args: Array<Any?>): List<T> = attach(store.nativeQuery(meta, sql, args))

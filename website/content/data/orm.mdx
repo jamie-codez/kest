@@ -213,6 +213,26 @@ val holder = totals.first()["holder"] as String
 - Values come back as the database's types, so a `SUM` is a `BigDecimal` on PostgreSQL and MySQL. Cast with `(row["total"] as Number).toLong()`.
 - Grouped queries run on SQL connections. MongoDB throws `OrmException` for them; use `query { }` and group in code there.
 
+Bulk writes change or remove many rows in one statement, with the same conditions as `query { }`:
+
+```kotlin
+// one UPDATE: returns the rows changed; the values are parameters
+val renamed = accounts.updateWhere { set(Account::holder, "anna"); where(Account::holder eq "ann") }
+
+// one DELETE (a soft delete when the entity has @DeleteDate): returns the rows removed
+val removed = accounts.deleteWhere { where(Account::balance lt 10L) }
+
+// a row lock lasts until the transaction ends: FOR UPDATE, or FOR SHARE with RowLock.SHARE
+val locked = orm.connection("main").transaction {
+    accounts.query { where(Account::holder eq "anna"); lock() }
+}
+```
+
+- `set` takes a value, not an expression: `set(Account::balance, 0L)` works, `balance = balance + 10` does not. Use `@Modifying` or a query runner for that.
+- Without a `where`, every row changes. A `@DeleteDate` entity is only changed on its live rows, and `deleteWhere` soft-deletes them.
+- A bulk write does not load the entities and does not check or bump a `@Version`. Use `save` for an entity you hold.
+- `lock()` needs a transaction and throws `OrmException` outside one. A locked read is never served from the query cache. MongoDB has no row locks and refuses `lock()`. `NOWAIT` and `SKIP LOCKED` are not offered yet.
+
 A query runner holds one connection across several calls, like TypeORM's `QueryRunner`. Use it for raw SQL and for a transaction you control step by step:
 
 ```kotlin
@@ -240,7 +260,7 @@ val rows = orm.queryRunner("main").use { it.query("select holder, balance from d
 - A runner belongs to one thread at a time. MongoDB does not offer one: use `transaction { }` there.
 
 <Callout type="note" title="Not in the query builder yet">
-Subqueries, row locks, ordering by a joined property, grouped queries on MongoDB, and update and delete builders are still to come. Use `@SqlQuery`, `@NativeQuery` or a query runner for them in the meantime.
+Subqueries, ordering by a joined property, and grouped queries on MongoDB are still to come. Use `@SqlQuery`, `@NativeQuery` or a query runner for them in the meantime. There is no separate insert builder: `insert`, `insertAll` and `upsert` cover it.
 </Callout>
 
 ## Query caching

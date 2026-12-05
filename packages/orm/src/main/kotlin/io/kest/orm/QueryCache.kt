@@ -164,6 +164,7 @@ internal class CachingWrites(private val inner: Datastore, private val cache: Qu
     override fun <T : Any> upsert(meta: EntityMeta<T>, entity: T): T = inner.upsert(meta, entity).also { cache.invalidate() }
     override fun <T : Any> update(meta: EntityMeta<T>, entity: T): T = inner.update(meta, entity).also { cache.invalidate() }
     override fun delete(meta: EntityMeta<*>, query: Query, args: Array<Any?>): Long = inner.delete(meta, query, args).also { cache.invalidate() }
+    override fun updateWhere(meta: EntityMeta<*>, query: Query, args: Array<Any?>, set: List<Assignment>): Long = inner.updateWhere(meta, query, args, set).also { cache.invalidate() }
     override fun nativeUpdate(sql: String, args: Array<Any?>): Long = inner.nativeUpdate(sql, args).also { cache.invalidate() }
 }
 

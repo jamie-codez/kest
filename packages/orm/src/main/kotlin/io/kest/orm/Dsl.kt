@@ -57,6 +57,7 @@ fun KProperty1<*, *>.desc() = SortOrder(name, true)
 class QueryBuilder<T : Any> {
     private var where: Where? = null; private var orders: List<SortOrder> = emptyList(); private var max: Int? = null; private var skipCount: Int? = null
     private var loads: List<String> = emptyList()
+    private var rowLock: RowLock? = null
     fun where(w: Where) { where = w }
     /** Adds [w] to the condition with AND (the first call just sets it). */
     fun andWhere(w: Where) { where = where?.and(w) ?: w }
@@ -73,11 +74,36 @@ class QueryBuilder<T : Any> {
     fun innerJoin(relation: KProperty1<T, *>, child: Where) = andWhere(relation.matching(child))
     /** Loads [relations] with the rows, in one SQL `LEFT JOIN` when the store can join (one relation), otherwise in one batch per relation. */
     fun leftJoinAndSelect(vararg relations: KProperty1<T, *>) { loads = loads + relations.map { it.name } }
+
+    /** Locks the rows this read returns until the transaction ends (`FOR UPDATE`, or `FOR SHARE` with [RowLock.SHARE]). Needs a transaction; MongoDB refuses it. */
+    fun lock(mode: RowLock = RowLock.UPDATE) { rowLock = mode }
     internal fun compile(): Compiled {
         val args = ArrayList<Any?>(); val cond = where?.build?.invoke(args)
-        return Compiled(Query(cond, orders.map { Order(it.property, it.descending) }, max, skipCount), args.toTypedArray(), loads)
+        return Compiled(Query(cond, orders.map { Order(it.property, it.descending) }, max, skipCount, lock = rowLock), args.toTypedArray(), loads)
     }
 }
+
+/** Builds the `set` and `where` of a bulk update: `repo.updateWhere { set(Book::price, 9.0); where(Book::author eq "Martin") }`. */
+class UpdateBuilder<T : Any> {
+    internal val sets = ArrayList<Assignment>()
+    internal var where: Where? = null
+    /** Sets [property] to [value] on every matched row. The value is a parameter. */
+    fun <V> set(property: KProperty1<T, V>, value: V) { sets += Assignment(property.name, value) }
+    fun where(w: Where) { where = w }
+    fun andWhere(w: Where) { where = where?.and(w) ?: w }
+}
+
+/** Updates every row matching the `where` with the `set` values, in one statement. Returns the rows changed. */
+fun <T : Any> CrudRepository<T, *>.updateWhere(block: UpdateBuilder<T>.() -> Unit): Long {
+    val b = UpdateBuilder<T>().apply(block)
+    val args = ArrayList<Any?>()
+    val cond = b.where?.build?.invoke(args)
+    return updateRows(Query(cond), b.sets, *args.toTypedArray())
+}
+
+/** Deletes every row matching the query, in one statement (soft-deleted when the entity has a `@DeleteDate`). Returns how many were removed. */
+fun <T : Any> CrudRepository<T, *>.deleteWhere(block: QueryBuilder<T>.() -> Unit): Long =
+    QueryBuilder<T>().apply(block).compile().let { deleteRows(it.query, *it.args) }
 
 /** A built query: its shape, its arguments, and the relations to load with its rows. */
 internal class Compiled(val query: Query, val args: Array<Any?>, val loads: List<String>)

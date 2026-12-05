@@ -18,6 +18,12 @@ class Match(val relation: String, val inner: Condition) : Condition
 
 class Order(val property: String, val desc: Boolean = false)
 
+/** A row lock for a read inside a transaction: [UPDATE] is `FOR UPDATE`, [SHARE] is `FOR SHARE`. MongoDB has none. */
+enum class RowLock { UPDATE, SHARE }
+
+/** One `set` of a bulk update: [property] takes [value], which is passed as a parameter, never written into the SQL. */
+class Assignment(val property: String, val value: Any?)
+
 /**
  * A reusable query shape. The processor builds one per derived repository method (`findByEmailAndActive`) once, so a
  * datastore can translate it to SQL / BSON once and cache the result on the query itself.
@@ -29,6 +35,8 @@ class Query(
     val offset: Int? = null,
     /** Set by `@QueryCache` on a derived method: its results are kept in the connection's query cache. */
     val cache: QueryCacheSpec? = null,
+    /** Set by [QueryBuilder.lock]: the rows read are locked until the transaction ends. */
+    val lock: RowLock? = null,
 ) {
     private val compiled = ConcurrentHashMap<Any, Any>()
 
