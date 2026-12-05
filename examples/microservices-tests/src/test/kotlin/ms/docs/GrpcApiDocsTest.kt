@@ -60,7 +60,7 @@ data class Ack(val count: Int)
         HttpResponse(422, emptyMap(), "too many tags: at most 5".toByteArray())
 }
 
-@Router class NotesRouter(private val store: NoteStore) {
+@GrpcRouter class NotesRouter(private val store: NoteStore) {
     @GrpcMethod("Notes", "Get")
     fun get(req: NoteId): Note = store.find(req.id)
 

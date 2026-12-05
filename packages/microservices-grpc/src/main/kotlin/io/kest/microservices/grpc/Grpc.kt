@@ -89,10 +89,11 @@ class GrpcContext(val service: String, val method: String, val metadata: GrpcMet
 /**
  * A class that serves gRPC methods: the entry point of a gRPC service, as a controller is for HTTP. Its `@GrpcMethod` handlers are
  * served like any others; it is a stereotype of `@Injectable`, so it is listed in a module's `providers`.
+ * Named `GrpcRouter` so that `@Router` is free for the tRPC-style RPC layer (`io.kest.rpc.Router`).
  */
 @io.kest.core.Injectable
 @Target(AnnotationTarget.CLASS) @Retention(AnnotationRetention.RUNTIME)
-annotation class Router
+annotation class GrpcRouter
 
 /** A running gRPC server. [health] answers the standard health checks: every served service starts SERVING. */
 class RunningGrpc internal constructor(private val server: Server, val health: HealthStatusManager) : AutoCloseable {

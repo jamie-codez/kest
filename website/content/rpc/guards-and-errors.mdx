@@ -16,10 +16,10 @@ A guard is a class with `canActivate`. It returns `true` to let the call through
         ctx.request.header("authorization") != null
 }
 
-@RpcRouter("todos")
+@Router("todos")
 class TodoRouter(private val store: TodoStore) {
     @UseGuards(SignedInRpc::class)
-    @Procedure fun mine(): List<Todo> = store.all()
+    @Query fun mine(): List<Todo> = store.all()
 }
 ```
 
@@ -52,9 +52,9 @@ Whatever a procedure throws becomes an error reply:
 The last row is deliberate. The message of an unexpected exception is replaced, so internal detail does not reach the caller, and the exception is logged on the server with its stack trace.
 
 ```kotlin
-@RpcRouter("todos")
+@Router("todos")
 class TodoRouter(private val store: TodoStore) {
-    @Procedure fun missing(input: TodoId): Todo = throw NotFoundException("no todo ${input.id}")
+    @Query fun missing(input: TodoId): Todo = throw NotFoundException("no todo ${input.id}")
 }
 ```
 

@@ -3,8 +3,8 @@ from gen_pages_lib import *
 # gRPC as an API style. Every Kotlin example on these pages is in examples/microservices-tests/src/test/kotlin/ms/docs/GrpcApiDocsTest.kt,
 # which compiles and runs them, so the code here is the code that ships. The proto output is the one that test asserts.
 
-page("grpc/overview", "gRPC", "gRPC as an API style, beside REST and GraphQL: @Router and @GrpcMethod handlers, a .proto file generated or loaded, served to browsers over HTTP and to services and apps over the gRPC port.", r'''
-gRPC is a fourth way to expose the same application code. You write a handler once, as a `@GrpcMethod` on a `@Router` class, and Kest serves it in the ways your callers need:
+page("grpc/overview", "gRPC", "gRPC as an API style, beside REST and GraphQL: @GrpcRouter and @GrpcMethod handlers, a .proto file generated or loaded, served to browsers over HTTP and to services and apps over the gRPC port.", r'''
+gRPC is a fourth way to expose the same application code. You write a handler once, as a `@GrpcMethod` on a `@GrpcRouter` class, and Kest serves it in the ways your callers need:
 
 - **gRPC-Web over HTTP** (`useGrpc { }`): browsers and other gRPC-Web clients call it on the same port as your REST and GraphQL routes.
 - **Native gRPC** (`app.grpc(port, schema)`): gRPC clients in any language, over HTTP/2, on a port of their own. Services and mobile apps use this.
@@ -31,7 +31,7 @@ A service with both transports, in the shape the tested example uses.
 
 ```kotlin
 // 1. The handlers: a router whose methods are the rpcs of the Notes service.
-@Router class NotesRouter(private val store: NoteStore) {
+@GrpcRouter class NotesRouter(private val store: NoteStore) {
     @GrpcMethod("Notes", "Get")
     fun get(req: NoteId): Note = store.find(req.id)
 }
@@ -54,7 +54,7 @@ fun main() {
 
 Read on in order, or jump to the part you need:
 
-- [Routers and methods](/docs/grpc/routers): the `@Router` and `@GrpcMethod` conventions, naming, parameters and return values.
+- [Routers and methods](/docs/grpc/routers): the `@GrpcRouter` and `@GrpcMethod` conventions, naming, parameters and return values.
 - [Call types](/docs/grpc/call-types): unary, server stream, client stream and bidirectional, on both sides.
 - [Metadata and deadlines](/docs/grpc/metadata): headers, the call context, and how long the caller waits.
 - [The .proto file](/docs/grpc/proto): generating it from the handlers, loading one you wrote, and the type mapping.
@@ -70,11 +70,11 @@ Read on in order, or jump to the part you need:
 TLS and mutual TLS, health checks, reflection, `kest:///` names with round-robin, the gRPC docs site, and deadlines across chained services are covered in full in [gRPC (messaging)](/docs/messaging/grpc). Typed stubs are covered in [Typed gRPC stubs](/docs/microservices/grpc-stubs). The pages here describe the API style and link to those for transport internals.
 ''')
 
-page("grpc/routers", "Routers and methods", "@Router classes and @GrpcMethod handlers: the naming rules, what each parameter binds to, what a return value becomes, and how a service is split across classes.", r'''
-A **`@Router`** class is the entry point of a gRPC service, the way a controller is for HTTP. Its **`@GrpcMethod`** functions are the rpcs of that service. The router is a provider: list it in a module's `providers`, and its constructor dependencies are injected like any `@Injectable` class.
+page("grpc/routers", "Routers and methods", "@GrpcRouter classes and @GrpcMethod handlers: the naming rules, what each parameter binds to, what a return value becomes, and how a service is split across classes.", r'''
+A **`@GrpcRouter`** class is the entry point of a gRPC service, the way a controller is for HTTP. Its **`@GrpcMethod`** functions are the rpcs of that service. The router is a provider: list it in a module's `providers`, and its constructor dependencies are injected like any `@Injectable` class.
 
 ```kotlin
-@Router class NotesRouter(private val store: NoteStore) {        // constructor injection works
+@GrpcRouter class NotesRouter(private val store: NoteStore) {        // constructor injection works
     @GrpcMethod("Notes", "Get")
     fun get(req: NoteId): Note = store.find(req.id)              // unary: one message in, one out
 
@@ -87,7 +87,7 @@ A **`@Router`** class is the entry point of a gRPC service, the way a controller
 class NotesModule
 ```
 
-`@Router` itself takes no arguments. Everything that names the service and rpc is on `@GrpcMethod`.
+`@GrpcRouter` itself takes no arguments. Everything that names the service and rpc is on `@GrpcMethod`.
 
 ## Naming
 
@@ -147,11 +147,11 @@ On the native server a stream is written as the handler produces it, so a `seque
 A service can be built from several routers, one rpc per handler. Each handler is found by its service and rpc names, so the classes do not need to know about each other.
 
 ```kotlin
-@Router class NotesReadRouter(private val store: NoteStore) {
+@GrpcRouter class NotesReadRouter(private val store: NoteStore) {
     @GrpcMethod("Notes", "Get") fun get(req: NoteId): Note = store.find(req.id)
 }
 
-@Router class NotesWriteRouter(private val store: NoteStore) {
+@GrpcRouter class NotesWriteRouter(private val store: NoteStore) {
     @GrpcMethod("Notes", "Create") fun create(req: NewNote): Note = store.add(req)
 }
 ```
@@ -160,7 +160,7 @@ Two handlers for the same rpc are refused when a `.proto` file is generated (`Tw
 
 ## Handlers that are not routers
 
-Any provider with `@GrpcMethod` functions is served the same way. `@Router` marks the entry point of a service and makes the intent visible; a class without it, listed in `providers`, is served identically.
+Any provider with `@GrpcMethod` functions is served the same way. `@GrpcRouter` marks the entry point of a service and makes the intent visible; a class without it, listed in `providers`, is served identically.
 
 ## Where to go next
 
@@ -943,7 +943,7 @@ For one call:
         ctx.request.header("authorization") != null
 }
 
-@Router class NotesRouter(private val store: NoteStore) {
+@GrpcRouter class NotesRouter(private val store: NoteStore) {
     @UseGuards(SignedIn::class)
     @GrpcMethod("Notes", "Create")
     fun create(req: NewNote, meta: GrpcMetadata): Note = store.add(req)
@@ -968,7 +968,7 @@ A guard's `ExecutionContext` gives it the request (`ctx.request`, with the call'
     }
 }
 
-@Router class NotesRouter(private val store: NoteStore) {
+@GrpcRouter class NotesRouter(private val store: NoteStore) {
     @UseInterceptors(Timing::class)
     @GrpcMethod("Notes", "Get")
     fun get(req: NoteId): Note = store.find(req.id)
@@ -987,7 +987,7 @@ An interceptor can return something other than `next.handle()`'s result, which i
     }
 }
 
-@Router class NotesRouter(private val store: NoteStore) {
+@GrpcRouter class NotesRouter(private val store: NoteStore) {
     @UsePipes(NonBlank::class)
     @GrpcMethod("Notes", "Create")
     fun create(req: NewNote): Note = store.add(req)
@@ -1005,7 +1005,7 @@ class TagLimit : ExceptionFilter {
         HttpResponse(422, emptyMap(), "too many tags: at most 5".toByteArray())
 }
 
-@Router class NotesRouter(private val store: NoteStore) {
+@GrpcRouter class NotesRouter(private val store: NoteStore) {
     @UseFilters(TagLimit::class)
     @GrpcMethod("Notes", "Create")
     fun create(req: NewNote, meta: GrpcMetadata): Note {
@@ -1181,7 +1181,7 @@ class TagLimit : ExceptionFilter {
 ## 3. The router
 
 ```kotlin
-@Router class NotesRouter(private val store: NoteStore) {
+@GrpcRouter class NotesRouter(private val store: NoteStore) {
     @GrpcMethod("Notes", "Get")
     fun get(req: NoteId): Note = store.find(req.id)
 

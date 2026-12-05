@@ -50,7 +50,7 @@ class TagLimit : ExceptionFilter {
 ## 3. The router
 
 ```kotlin
-@Router class NotesRouter(private val store: NoteStore) {
+@GrpcRouter class NotesRouter(private val store: NoteStore) {
     @GrpcMethod("Notes", "Get")
     fun get(req: NoteId): Note = store.find(req.id)
 

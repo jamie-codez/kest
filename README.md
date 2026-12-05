@@ -50,7 +50,7 @@ dependencies {
 | `config`, `security`, `throttler`, `cache`, `schedule`, `event-emitter`, `health`, `http-client`, `testing`, `mailer`, `firebase` | `@nestjs/config`, `jwt`, `throttler`, `cache-manager`, `schedule`, `event-emitter`, `terminus`, `axios`, `testing`, mailer, `firebase-admin` | Dynamic modules (`forRoot`/`register`); see docs/nestjs-parity.md |
 | `websocket`, `queue`, `queue-redis`, `cqrs`, `graphql` | `websockets`, `bullmq`, `cqrs`, `graphql` | Gateways, queues, buses, schema-first GraphQL |
 | `microservices`, `microservices-redis`, `-nats`, `-mqtt`, `-rabbitmq`, `-kafka`, `-grpc` | `@nestjs/microservices` | `@MessagePattern`/`@EventPattern`, `ClientProxy`; TCP built in; gRPC from `.proto` files or generated from `@GrpcMethod` handlers; `useGrpc` serves them to browsers on the HTTP port |
-| `rpc` | `@trpc/server` (TypeScript only) | `@RpcRouter` and `@Procedure` functions in the tRPC wire format, so `@trpc/client` works unchanged; TypeScript types written from the Kotlin classes |
+| `rpc` | `@trpc/server` (TypeScript only) | `@Router` classes with `@Query` and `@Mutation` functions in the tRPC wire format, so `@trpc/client` works unchanged; TypeScript types written from the Kotlin classes |
 | `cache-redis`, `throttler-redis`, `session-redis`, `queue-redis`, `orm-migrations` | | Redis stores that share state across instances; SQL migrations |
 | `bom` | | Version constraints for every package |
 
