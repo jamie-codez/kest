@@ -3,7 +3,7 @@ title: "Install the framework"
 description: "What to install, which version to pin, and how a new application gets the Kest packages from GitHub Packages or JitPack."
 ---
 
-This page takes you from an empty machine to a running Kest application. The documentation is at **https://kest.rokenite.com**. The current release is **0.4.0**. Pin it: a Kest project that does not name a version is pinned to an unreleased snapshot.
+This page takes you from an empty machine to a running Kest application. The documentation is at **https://kest.rokenite.com**. The current release is **0.8.0**. Pin it: a Kest project that does not name a version is pinned to an unreleased snapshot.
 
 ## 1. What you need
 
@@ -28,7 +28,7 @@ kest version
 To install a specific release, set `KEST_VERSION`:
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/jamie-codez/kest/main/install.sh | KEST_VERSION=0.4.0 bash
+curl -fsSL https://raw.githubusercontent.com/jamie-codez/kest/main/install.sh | KEST_VERSION=0.8.0 bash
 ```
 
 The [install page](/docs/cli/install) covers updating and removing the tool.
@@ -36,7 +36,7 @@ The [install page](/docs/cli/install) covers updating and removing the tool.
 ## 3. Create an application, pinned to a version
 
 ```bash
-kest new shop --package com.acme.shop --kest-version 0.4.0
+kest new shop --package com.acme.shop --kest-version 0.8.0
 cd shop
 ```
 
@@ -46,12 +46,12 @@ The generated `build.gradle.kts` imports the framework's bill of materials, so e
 
 ```kotlin
 dependencies {
-    implementation(platform("io.kest.framework:bom:0.4.0"))
+    implementation(platform("io.kest.framework:bom:0.8.0"))
     implementation("io.kest.framework:core")
     implementation("io.kest.framework:http-server")
     implementation("io.kest.framework:http-server-netty")
     implementation("io.kest.framework:json-jackson")
-    ksp(platform("io.kest.framework:bom:0.4.0"))     // the BOM must be applied to ksp as well
+    ksp(platform("io.kest.framework:bom:0.8.0"))     // the BOM must be applied to ksp as well
     ksp("io.kest.framework:processor")
 }
 ```
@@ -81,7 +81,7 @@ Or set the `GITHUB_ACTOR` and `GITHUB_TOKEN` environment variables for one shell
 */}
 ### Option B: JitPack (no token)
 
-[JitPack](https://jitpack.io/#jamie-codez/kest) builds Kest from its release tag on first request. The release `v0.4.0` is already built. In `build.gradle.kts`, add the JitPack repository and use JitPack's coordinates, which are the group `com.github.jamie-codez.kest`, the module name, and the tag:
+[JitPack](https://jitpack.io/#jamie-codez/kest) builds Kest from its release tag on first request. In `build.gradle.kts`, add the JitPack repository and use JitPack's coordinates, which are the group `com.github.jamie-codez.kest`, the module name, and the tag:
 
 ```kotlin
 repositories {
@@ -90,12 +90,12 @@ repositories {
 }
 
 dependencies {
-    implementation(platform("com.github.jamie-codez.kest:bom:v0.4.0"))
-    implementation("com.github.jamie-codez.kest:core:v0.4.0")
-    implementation("com.github.jamie-codez.kest:http-server:v0.4.0")
-    implementation("com.github.jamie-codez.kest:http-server-netty:v0.4.0")
-    implementation("com.github.jamie-codez.kest:json-jackson:v0.4.0")
-    ksp("com.github.jamie-codez.kest:processor:v0.4.0")
+    implementation(platform("com.github.jamie-codez.kest:bom:v0.8.0"))
+    implementation("com.github.jamie-codez.kest:core:v0.8.0")
+    implementation("com.github.jamie-codez.kest:http-server:v0.8.0")
+    implementation("com.github.jamie-codez.kest:http-server-netty:v0.8.0")
+    implementation("com.github.jamie-codez.kest:json-jackson:v0.8.0")
+    ksp("com.github.jamie-codez.kest:processor:v0.8.0")
 }
 ```
 

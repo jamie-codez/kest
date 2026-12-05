@@ -112,5 +112,5 @@ Cloudflare Workers (not the JVM), systemd socket activation (the JVM cannot adop
 
 ## How releases work
 
-Work goes from `main` to `dev` to `prod`. Every push to `dev` publishes a prerelease (`v0.4.0-dev.1`), and every push to `prod` publishes a stable version (`v0.4.0`) with a changelog. Each release goes to GitHub Packages, with the `kest` CLI attached to a GitHub release. Commit messages follow [Conventional Commits](https://github.com/jamie-codez/kest/blob/main/CONTRIBUTING.md) (`feat:`, `fix:`...), and they decide the version number. JitPack can build any tag once the repository is public. See [Install](/docs/cli/install) to get the CLI.
+Work goes from `main` to `dev` to `prod`. Every push to `dev` publishes a prerelease (`v0.7.0-dev.5`), and every push to `prod` publishes a stable version (`v0.8.0`) with a changelog. Each release goes to GitHub Packages, with the `kest` CLI attached to a GitHub release. Commit messages follow [Conventional Commits](https://github.com/jamie-codez/kest/blob/main/CONTRIBUTING.md) (`feat:`, `fix:`...), and they decide the version number. JitPack can build any tag once the repository is public. See [Install](/docs/cli/install) to get the CLI.
 ''' + more(("What is not built yet", "reference/gaps"), ("Kest vs NestJS", "reference/nestjs-comparison"), ("Install the CLI", "cli/install")))
