@@ -21,7 +21,7 @@ class GrpcStubTest {
         val app = Kest.create<GrpcModule>()
         val schema = ProtoSchema.load(proto)
         val server = app.grpc(0, schema)
-        val client = GrpcClient("localhost", server.port, schema) { app.get(Codec::class) }
+        val client = GrpcClient("127.0.0.1", server.port, schema) { app.get(Codec::class) }
         try {
             val greeter = client.stub<GreeterStub>("Greeter")
             assertEquals("Hello Ann x2 [] trace=null", greeter.sayHello(HelloRequest("Ann", 2, emptyList(), Level.LOW)).message)

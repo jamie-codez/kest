@@ -22,7 +22,7 @@ class SocketIoTest {
     /** A Socket.IO client written against the protocol spec (Engine.IO v4 over WebSocket), so the server can be tested with nothing installed. */
     private class Sio(port: Int, query: String = "") {
         val inbox = LinkedBlockingQueue<String>()
-        private val ws: WebSocket = HttpClient.newHttpClient().newWebSocketBuilder().buildAsync(URI("ws://localhost:$port/socket.io/?EIO=4&transport=websocket$query"), object : WebSocket.Listener {
+        private val ws: WebSocket = HttpClient.newHttpClient().newWebSocketBuilder().buildAsync(URI("ws://127.0.0.1:$port/socket.io/?EIO=4&transport=websocket$query"), object : WebSocket.Listener {
             private val buf = StringBuilder()
             override fun onText(w: WebSocket, data: CharSequence, last: Boolean): CompletionStage<*>? { buf.append(data); if (last) { inbox.add(buf.toString()); buf.setLength(0) }; w.request(1); return null }
             override fun onOpen(w: WebSocket) { w.request(1) }

@@ -8,8 +8,8 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 const connected = (s) => new Promise((res, rej) => { s.on("connect", () => res()); s.on("connect_error", (e) => rej(e)); });
 
 (async () => {
-  const ann = io(`http://localhost:${port}/chat`, opts("ann"));
-  const bob = io(`http://localhost:${port}/chat`, opts("bob"));
+  const ann = io(`http://127.0.0.1:${port}/chat`, opts("ann"));
+  const bob = io(`http://127.0.0.1:${port}/chat`, opts("bob"));
   await Promise.all([connected(ann), connected(bob)]);
   out.connected = true; out.sidDiffer = ann.id !== bob.id && !!ann.id;
   bob.on("message", (m) => out.events.push({ who: "bob", event: "message", m }));
@@ -19,8 +19,8 @@ const connected = (s) => new Promise((res, rej) => { s.on("connect", () => res()
   ann.emit("join", "room1"); bob.emit("join", "room1"); await wait(300);
   ann.emit("say", { room: "room1", text: "yo" }); await wait(300);
 
-  out.badNamespace = await new Promise((res) => { const s = io(`http://localhost:${port}/nope`, opts("x")); s.on("connect_error", (e) => { res(e.message); s.close(); }); s.on("connect", () => res("connected")); });
-  out.refused = await new Promise((res) => { const s = io(`http://localhost:${port}/chat`, opts(null)); s.on("disconnect", (reason) => res(reason)); setTimeout(() => res("timeout"), 4000); });
+  out.badNamespace = await new Promise((res) => { const s = io(`http://127.0.0.1:${port}/nope`, opts("x")); s.on("connect_error", (e) => { res(e.message); s.close(); }); s.on("connect", () => res("connected")); });
+  out.refused = await new Promise((res) => { const s = io(`http://127.0.0.1:${port}/chat`, opts(null)); s.on("disconnect", (reason) => res(reason)); setTimeout(() => res("timeout"), 4000); });
   ann.close(); bob.close(); await wait(200);
   console.log(JSON.stringify(out)); process.exit(0);
 })().catch((e) => { console.log(JSON.stringify({ error: String((e && e.message) || e) })); process.exit(1); });

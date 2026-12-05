@@ -25,7 +25,7 @@ class RabbitServicesTest {
         val billingService = billing.serveBilling(uri, queue)
         val api = apiApp(uri, queue)
         val server = api.serveApi(JdkHttpAdapter(0))
-        val base = "http://localhost:${server.port}"
+        val base = "http://127.0.0.1:${server.port}"
         val http = HttpClient.newHttpClient()
         fun post(path: String, json: String? = null): Pair<Int, String> {
             val b = HttpRequest.newBuilder(URI("$base$path")).header("content-type", "application/json")

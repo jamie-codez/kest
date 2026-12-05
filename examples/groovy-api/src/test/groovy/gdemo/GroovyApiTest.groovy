@@ -12,7 +12,7 @@ class GroovyApiTest {
         def app = Kest.run(AppModule)
         def server = KestHttp.start(app, new JdkHttpAdapter(0)) { it.usePipes(io.kest.validation.ValidationPipe) }
         try {
-            def base = "http://localhost:${server.port}"
+            def base = "http://127.0.0.1:${server.port}"
             def http = HttpClient.newHttpClient()
             def call = { String m, String p, String body = null ->
                 http.send(HttpRequest.newBuilder(URI.create(base + p)).header('Content-Type', 'application/json')

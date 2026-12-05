@@ -47,7 +47,7 @@ class GrpcTest {
         val app = Kest.create<GrpcModule>()
         val schema = ProtoSchema.load(proto)
         val server = app.grpc(0, schema) { usePipes(ValidationPipe::class) }
-        val client = GrpcClient("localhost", server.port, schema) { app.get(Codec::class) }
+        val client = GrpcClient("127.0.0.1", server.port, schema) { app.get(Codec::class) }
         try {
             // unary: strings, int32, repeated, enum, int64 beyond Int range, bytes
             val reply = client.unary<HelloReply>("Greeter", "SayHello", HelloRequest("Ann", 2, listOf("a", "b"), Level.HIGH), headers = mapOf("x-trace" to "t-1"))
@@ -129,7 +129,7 @@ class GrpcTest {
             GrpcClient("localhost", tlsServer.port, schema, GrpcClientTls(trustCerts = pki.f("other-ca.crt"))) { app.get(io.kest.http.Codec::class) }.use { c ->
                 assertFailsWith<RpcException>("a client that does not trust the server's CA is refused") { hello(c) }
             }
-            GrpcClient("localhost", tlsServer.port, schema) { app.get(io.kest.http.Codec::class) }.use { c ->
+            GrpcClient("127.0.0.1", tlsServer.port, schema) { app.get(io.kest.http.Codec::class) }.use { c ->
                 assertFailsWith<RpcException>("a plaintext client cannot talk to a TLS server") { hello(c) }
             }
         } finally { tlsServer.close() }

@@ -36,7 +36,7 @@ class ShopTest {
     @Test fun `checkout takes stock and totals the order, and a short line rolls the whole order back`() {
         val app = shopApp()
         val server = app.serveShop(JdkHttpAdapter(0))
-        val base = "http://localhost:${server.port}"
+        val base = "http://127.0.0.1:${server.port}"
         try {
             assertEquals("[]", call(base, "GET", "/shop/products").second, "the catalogue starts empty")
             val kettle = idOf(call(base, "POST", "/shop/products", """{"name":"Kettle","priceCents":500,"stock":3}"""))

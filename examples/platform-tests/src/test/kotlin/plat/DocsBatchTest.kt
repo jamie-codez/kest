@@ -338,7 +338,7 @@ class DocsBatchTest {
         assertTrue(exporter.finishedSpanItems.any { it.name == "checkout.pay" })
         tracing.close()
 
-        Tracing.create { serviceName = "orders"; otlpEndpoint = "http://localhost:4317" }.close()   // builds the OTLP exporter; no collector needed to start
+        Tracing.create { serviceName = "orders"; otlpEndpoint = "http://127.0.0.1:4317" }.close()   // builds the OTLP exporter; no collector needed to start
     }
 
     @Test fun `module reference - get, getOrNull and create, and what each refuses`() {

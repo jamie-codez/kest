@@ -15,7 +15,7 @@ import kotlin.test.assertTrue
 
 class ClusterTest {
     private fun answers(port: Int): Boolean = try {
-        HttpClient.newHttpClient().send(HttpRequest.newBuilder(URI("http://localhost:$port/pid")).timeout(Duration.ofSeconds(2)).build(), HttpResponse.BodyHandlers.ofString()).statusCode() == 200
+        HttpClient.newHttpClient().send(HttpRequest.newBuilder(URI("http://127.0.0.1:$port/pid")).timeout(Duration.ofSeconds(2)).build(), HttpResponse.BodyHandlers.ofString()).statusCode() == 200
     } catch (e: Exception) { false }
 
     private fun waitUntil(timeoutMs: Long, cond: () -> Boolean): Boolean {

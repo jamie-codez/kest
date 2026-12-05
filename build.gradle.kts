@@ -9,6 +9,7 @@ plugins {
     kotlin("jvm") version "2.3.21" apply false
     kotlin("plugin.serialization") version "2.3.21" apply false
     id("com.google.devtools.ksp") version "2.3.13" apply false
+    id("org.jetbrains.dokka-javadoc") version "2.0.0" apply false     // javadoc for Kotlin sources: the javadoc jar is empty without it
 }
 
 allprojects { repositories { mavenCentral() } }
@@ -89,6 +90,13 @@ configure(subprojects.filter { it.name in packageNames }) {
         compilerOptions { freeCompilerArgs.add("-Xjvm-default=all") }
     }
     extensions.configure<JavaPluginExtension> { withSourcesJar(); withJavadocJar() }
+    apply(plugin = "org.jetbrains.dokka-javadoc")
+    // The javadoc jar holds Dokka's output for the Kotlin sources (the Java javadoc task only sees the few Java files).
+    tasks.named<org.gradle.api.tasks.javadoc.Javadoc>("javadoc") { enabled = false }
+    tasks.named<org.gradle.jvm.tasks.Jar>("javadocJar") {
+        dependsOn("dokkaGeneratePublicationJavadoc")
+        from(layout.buildDirectory.dir("dokka/javadoc"))
+    }
 
     if (name !in noCoreDependency) dependencies.add("api", dependencies.project(mapOf("path" to ":core")))
     // Any package that applies KSP (because it declares @Module classes, entities, DTOs...) gets the Kest processor.

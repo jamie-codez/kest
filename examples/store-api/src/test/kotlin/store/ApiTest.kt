@@ -24,7 +24,7 @@ import kotlin.test.assertTrue
 class ApiTest {
     private var server: RunningServer? = null
     private val client = HttpClient.newHttpClient()
-    private val base get() = "http://localhost:${server!!.port}"
+    private val base get() = "http://127.0.0.1:${server!!.port}"
     private val run = System.nanoTime()
 
     @BeforeAll fun start() {

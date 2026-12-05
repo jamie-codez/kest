@@ -15,7 +15,7 @@ class MavenJavaTest {
         var server = KestHttp.start(app, new JdkHttpAdapter(0), c -> c.usePipes(io.kest.validation.ValidationPipe.class));
         try {
             var http = HttpClient.newHttpClient();
-            var base = "http://localhost:" + server.getPort();
+            var base = "http://127.0.0.1:" + server.getPort();
             assertTrue(send(http, base, "GET", "/notes/3?tag=x", null).body().contains("note 3 #x"));
             assertEquals(201, send(http, base, "POST", "/notes", "{\"text\":\"hi\",\"priority\":2}").statusCode());
             assertEquals(400, send(http, base, "POST", "/notes", "{\"text\":\"\",\"priority\":0}").statusCode());
