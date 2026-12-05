@@ -1,3 +1,10 @@
+## [0.9.0](https://github.com/jamie-codez/kest/compare/v0.8.0...v0.9.0) (2026-12-05)
+
+### Features
+
+* **grpc,rpc:** gRPC as a full API style, and tRPC-style RPC for Kotlin ([#33](https://github.com/jamie-codez/kest/issues/33)) ([e9cfb7e](https://github.com/jamie-codez/kest/commit/e9cfb7e00cf2d9f4c424b7fe31ff13a57054d1ce))
+* **orm:** bulk update and delete, and row locks ([#31](https://github.com/jamie-codez/kest/issues/31)) ([e033ee8](https://github.com/jamie-codez/kest/commit/e033ee87a35adada8a0cb27c9f0d615a66e8d33f))
+
 ## [0.8.0](https://github.com/jamie-codez/kest/compare/v0.7.0...v0.8.0) (2026-12-04)
 
 ### Features
