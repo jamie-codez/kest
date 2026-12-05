@@ -8,7 +8,7 @@ import kotlin.reflect.full.memberProperties
 import kotlin.reflect.full.primaryConstructor
 
 /** A property of a class as the schema sees it: its Kotlin name, its type, and the annotations written on it. */
-internal class GqlProp(val kotlinName: String, val type: KType, val annotations: List<Annotation>) {
+internal class GqlProp(val kotlinName: String, val type: KType, val annotations: List<Annotation>, val optional: Boolean = false) {
     /** The name in the schema: the `@GqlField(name = ...)` if one is written, else the Kotlin name. */
     val sdlName: String get() = annotations.firstNotNullOfOrNull { it as? GqlField }?.name?.ifEmpty { null } ?: kotlinName
 }
@@ -16,7 +16,7 @@ internal class GqlProp(val kotlinName: String, val type: KType, val annotations:
 /** The members of a class the schema shows: its constructor properties (or all its properties), without the `@GqlIgnore` ones. */
 internal fun gqlProps(c: KClass<*>): List<GqlProp> {
     val fromCtor = c.primaryConstructor?.parameters?.mapNotNull { p ->
-        p.name?.let { n -> GqlProp(n, p.type, p.annotations + (c.memberProperties.firstOrNull { it.name == n }?.annotations ?: emptyList())) }
+        p.name?.let { n -> GqlProp(n, p.type, p.annotations + (c.memberProperties.firstOrNull { it.name == n }?.annotations ?: emptyList()), p.isOptional) }
     }
     val all = fromCtor ?: c.memberProperties.map { GqlProp(it.name, it.returnType, it.annotations) }
     return all.filter { p -> p.annotations.none { it is GqlIgnore } }

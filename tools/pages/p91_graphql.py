@@ -207,6 +207,156 @@ Throw the same HTTP exceptions you use in controllers; they are translated. A fi
 Post a query to the endpoint with the test server and assert the JSON, or call the resolver class directly: it is a plain class with plain methods.
 ''' + more(("Mutations", "graphql/mutations"), ("Data loaders", "graphql/other-features"), ("Authorization", "security/authorization")))
 
+page("graphql/object-types", "Object types and fields", "The NestJS DTO decorators in Kest: object types, input types, argument types, field types and nullability.", '''
+NestJS describes a GraphQL schema with classes: `@ObjectType()` for output types, `@InputType()` for input types, `@ArgsType()` for a set of arguments, and `@Field` for each property. Kest does the same, and it takes the NestJS names. Each one is the Kest annotation it names, so the schema comes from the same code as the rest of the GraphQL support.
+
+| NestJS | Kest | Meaning |
+|---|---|---|
+| `@ObjectType()` | `@ObjectType` (or `@GqlType`) | the class is an output type |
+| `@InputType()` | `@InputType` (or `@GqlInput`) | the class is an input type, named exactly as the class |
+| `@ArgsType()` | `@ArgsType` (or `@GqlArgs`) | the class's fields are the arguments of the method that takes it |
+| `@Field(type => Int)` | `@Field(type = "Int")` (or `@GqlField`) | the GraphQL type of the field |
+| `@Field({ nullable: true })` | `@Field(nullable = true)`, or a Kotlin `?` | the field may be null |
+| `@Field({ description, deprecationReason })` | `@Field(description = "...", deprecated = "...")` | documentation and deprecation |
+| `@Field(type => [Post])` | a Kotlin `List<Post>`, with no annotation | a list of non-null posts |
+| `@Args('id')` | `@Args("id")` (or `@GqlArg`) | a named argument |
+| `@Args('id', { type: () => Int })` | `@Args("id", type = "Int")` | a named argument with its type |
+| `@Parent()` | the first parameter of a `@ResolveField` method | the object the field belongs to |
+| `@Context()`, `@Info()` | a parameter of type `DataFetchingEnvironment` | the request context and the field being resolved |
+| `@HideField()` | `@GqlIgnore` | keep a property out of the schema |
+
+## Object types
+
+A class annotated `@ObjectType` is a GraphQL object type with its name. Its constructor properties are its fields, in order.
+
+```kotlin
+@ObjectType
+data class Post(@Field(type = "Int") val id: Int, @Field val title: String)
+
+@ObjectType
+data class Author(
+    @Field(type = "Int") val id: Int,
+    @Field(nullable = true) val firstName: String,
+    @Field val lastName: String,
+    val posts: List<Post>,
+)
+```
+
+Kest writes this schema:
+
+```graphql
+type Author {
+  id: Int!
+  firstName: String
+  lastName: String!
+  posts: [Post!]!
+}
+
+type Post {
+  id: Int!
+  title: String!
+}
+```
+
+`posts` needs no annotation: a `List<Post>` is `[Post!]!`. Use `@Field(type = ...)` only when the type needs to be something other than the one Kest would infer.
+
+## How the type of a field is decided
+
+1. **The Kotlin type.** `Int` is `Int`, `String` is `String`, `List<T>` is `[T!]!`, and a `?` makes the field nullable.
+2. **`@Field(type = "...")` names the GraphQL type.** The field is non-null (`!`) unless it is nullable. Write `!` yourself and the string is used as written: `@Field(type = "[Int!]!")`.
+3. **`@Field(nullable = true)` makes the field nullable** in the schema, even when the Kotlin type is not.
+4. **`@Args("name", type = "...")`** does the same for an argument.
+
+```kotlin
+@ObjectType data class Stats(@Field(type = "Int") val views: Long, @Field(type = "Float") val rating: Int)
+```
+
+```graphql
+type Stats {
+  views: Int!
+  rating: Float!
+}
+```
+
+## Input types
+
+A class used as an argument is an input type. Kest names it `<Name>Input`, so it cannot clash with the output type of the same name. `@InputType` names it exactly as the class, as NestJS does.
+
+```kotlin
+@InputType
+data class NewAuthor(@Field val firstName: String, @Field val lastName: String?)
+
+@Resolver
+class AuthorResolver {
+    @Mutation fun createAuthor(@Args("input") input: NewAuthor): Author = ...
+}
+```
+
+```graphql
+input NewAuthor {
+  firstName: String!
+  lastName: String
+}
+
+type Mutation {
+  createAuthor(input: NewAuthor!): Author!
+}
+```
+
+## Argument types
+
+`@ArgsType` puts a set of arguments in one class. A resolver parameter of that type contributes the class's fields as its own arguments, so the resolver takes one object and the caller passes its fields one by one. A field with a default value is optional in the schema. A field the caller leaves out takes its default.
+
+```kotlin
+@ArgsType
+data class RecipesArgs(
+    @Field(type = "Int") val skip: Int = 0,
+    @Field(type = "Int") val take: Int? = null,
+    @Field val search: String? = null,
+)
+
+@Resolver
+class RecipeResolver {
+    @Query fun recipes(@Args args: RecipesArgs): List<Post> = ...
+}
+```
+
+```graphql
+type Query {
+  recipes(skip: Int, take: Int, search: String): [Post!]!
+}
+```
+
+```graphql
+query { recipes(take: 2) { title } }      # skip is 0 here: the default
+```
+
+## Resolvers
+
+A resolver is a `@Resolver` class, as on the [resolvers](/graphql/resolvers) page. `@Query`, `@Mutation` and `@ResolveField` are the same annotations, and they take the NestJS arguments as well: `@Args("id")` names the argument and the parameter receives it.
+
+```kotlin
+@Resolver
+class AuthorResolver {
+    @Query fun author(@Args("id") id: Int): Author? = authors.find(id)
+    @Mutation fun createAuthor(@Args("input") input: NewAuthor): Author = authors.add(input)
+}
+```
+
+```graphql
+query { author(id: 1) { firstName posts { title } } }
+mutation { createAuthor(input: { firstName: "Lin" }) { firstName } }
+```
+
+## Where to see the schema
+
+Kest serves an explorer page on the GraphQL path, so you can browse the schema and run queries in the browser. Set `autoSchemaFile` to write the generated schema to a file when the application starts, so you can review it or commit it. See [generating SDL](/graphql/generating-sdl).
+
+## Testing
+
+The schema is an ordinary string: `SdlGenerator.generate(container)` returns it, and a test can assert on it, as the examples in this page are tested.
+''' + more(("Resolvers", "graphql/resolvers"), ("Mutations", "graphql/mutations"), ("Generating SDL", "graphql/generating-sdl"), ("Scalars", "graphql/scalars")))
+
 page("graphql/mutations", "Mutations", "Change data, and return what changed.", '''
 A **query** reads; a **mutation** changes data. Technically a mutation is a query that you promise has side effects: GraphQL runs several mutations in a request **one after the other**, queries may run in parallel.
 

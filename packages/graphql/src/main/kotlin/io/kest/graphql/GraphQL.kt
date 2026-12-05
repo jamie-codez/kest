@@ -10,6 +10,8 @@ import graphql.schema.idl.SchemaParser
 import io.kest.core.*
 import io.kest.http.*
 import io.kest.core.Json
+import kotlin.reflect.KClass
+import kotlin.reflect.KType
 
 /**
  * Marks a class as holding resolvers, the way `@Controller` marks routes: `@Resolver class UserResolver(private val users: UserService)`. No `@Injectable` needed; list it in a module's `providers`.
@@ -123,6 +125,17 @@ fun HttpConfig.useGraphQL(configure: GraphQLOptions.() -> Unit) {
 
     val loaders = container.methodsWith<BatchLoader>()
 
+    /**
+     * Builds an `@ArgsType` object from the arguments the request gave. Only the ones it gave are passed on, so a field left out takes its Kotlin default.
+     */
+    fun argsObject(t: KType, env: graphql.schema.DataFetchingEnvironment): Any? {
+        val given = LinkedHashMap<String, Any?>()
+        for (prop in gqlProps(t.classifier as KClass<*>)) {
+            if (env.containsArgument(prop.sdlName)) env.getArgument<Any?>(prop.sdlName)?.let { given[prop.kotlinName] = toKotlinInput(it, prop.type) }
+        }
+        return codec.decode(Json.stringify(given).toByteArray(), t)
+    }
+
     fun arguments(m: MethodRef, env: graphql.schema.DataFetchingEnvironment, parentFirst: Boolean): Array<Any?> {
         val out = arrayOfNulls<Any?>(m.params.size)
         m.params.forEachIndexed { i, p ->
@@ -130,6 +143,7 @@ fun HttpConfig.useGraphQL(configure: GraphQLOptions.() -> Unit) {
                 parentFirst && i == 0 -> env.getSource<Any?>()
                 p.type.classifier == graphql.schema.DataFetchingEnvironment::class -> env
                 p.type.classifier == org.dataloader.DataLoader::class -> env.getDataLoader<Any, Any?>(p.name) ?: throw IllegalStateException("No @BatchLoader named '${p.name}'. Declared: ${loaders.joinToString { it.annotation.value }.ifEmpty { "none" }}")
+                (p.type.classifier as? KClass<*>)?.java?.isAnnotationPresent(GqlArgs::class.java) == true -> argsObject(p.type, env)
                 else -> gqlArgName(p).let { argName -> if (env.containsArgument(argName)) env.getArgument<Any?>(argName).let { v ->
                     if (v == null) null else codec.decode(Json.stringify(toKotlinInput(v, p.type)).toByteArray(), p.type)
                 } else null }
