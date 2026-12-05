@@ -69,6 +69,16 @@ class ProtoSchema private constructor(val schema: Schema) {
         internal val EMPTY: ProtoType = ProtoType.get("google.protobuf.Empty")
 
         /** `ProtoSchema.load("src/main/proto/hello.proto")`. Imports resolve relative to each file's folder. */
+        /**
+         * A schema from `.proto` text, for a schema that was generated rather than written ([io.kest.microservices.grpc.useGrpc] does this when given no schema).
+         * The text is written to a temporary folder and loaded as a file, so its imports resolve the same way.
+         */
+        @JvmStatic @JvmOverloads fun parse(text: String, fileName: String = "service.proto"): ProtoSchema {
+            val dir = java.nio.file.Files.createTempDirectory("kest-proto").toFile().also { it.deleteOnExit() }
+            val file = File(dir, fileName).also { it.writeText(text); it.deleteOnExit() }
+            return load(file.path)
+        }
+
         @JvmStatic fun load(vararg files: String): ProtoSchema {
             val loader = SchemaLoader(FileSystems.getDefault())
             // A root folder plus the file name inside it: Wire then does not insist that the folder layout mirrors the proto package.
