@@ -470,7 +470,9 @@ A `Long` above 2^53 loses precision in JavaScript, so keep such values as string
 
 <Callout type="note" title="Defaults are required in TypeScript">
 A Kotlin parameter with a default value is still required in the generated TypeScript. For `data class NewTodo(val title: String, val priority: Priority = Priority.LOW, val labels: List<String> = emptyList())`, a client must send all three fields, because the generated type has no `?`. Send the default explicitly, as `labels: []`. Making such fields optional in the file is not supported yet.
-</Callout> Types are declared once each, in the order they are first needed, and a class that refers to itself is written correctly.
+</Callout>
+
+Types are declared once each, in the order they are first needed, and a class that refers to itself is written correctly.
 
 ## What it writes
 
