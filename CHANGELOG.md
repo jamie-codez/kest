@@ -1,3 +1,18 @@
+## [1.0.0](https://github.com/jamie-codez/kest/compare/v0.9.0...v1.0.0) (2026-12-05)
+
+### ⚠ BREAKING CHANGES
+
+* **rpc:** @RpcRouter is @Router. @Procedure is @Query, and @Procedure(mutation = true) is @Mutation. The gRPC @Router class marker is @GrpcRouter.
+
+### Features
+
+* **graphql:** the NestJS DTO decorators, argument types, input type names and field types ([#40](https://github.com/jamie-codez/kest/issues/40)) ([fe15bdb](https://github.com/jamie-codez/kest/commit/fe15bdb09a5dad0742c25641505e9cd50c045c2c))
+* **rpc:** tRPC-style routers and procedures use @Router, @Query and @Mutation; gRPC's router is @GrpcRouter ([#41](https://github.com/jamie-codez/kest/issues/41)) ([eb8c933](https://github.com/jamie-codez/kest/commit/eb8c93301c4ce25fdc09cb7a822423f17a04935a))
+
+### Bug Fixes
+
+* **microservices:** @Payload() takes a list or any payload value, with the MQTT payload and context docs ([#38](https://github.com/jamie-codez/kest/issues/38)) ([f2dabe9](https://github.com/jamie-codez/kest/commit/f2dabe9e5bc868240b7ecbc029368d93106b0231))
+
 ## [0.9.0](https://github.com/jamie-codez/kest/compare/v0.8.0...v0.9.0) (2026-12-05)
 
 ### Features
