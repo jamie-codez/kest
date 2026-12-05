@@ -1,0 +1,49 @@
+---
+title: "Wire format"
+description: "The HTTP shape of RPC calls: GET for queries, POST for mutations, batching, the result envelope and error codes."
+---
+{/* gen-pages */}
+
+This is the tRPC HTTP wire format, so a client built for tRPC reads the replies, and you can call the procedures with any HTTP client.
+
+## Requests
+
+| Call | Request |
+|---|---|
+| query | `GET /trpc/user.byId?input=<url-encoded JSON>` |
+| query with no input | `GET /trpc/todo.count` |
+| mutation | `POST /trpc/user.create` with the JSON input as the body |
+| batch | `GET /trpc/user.byId,todo.count?batch=1&input={"0":{"id":"u1"},"1":null}` |
+
+A batch names its procedures separated by commas, and its input is an object keyed by position, `"0"`, `"1"` and so on. Several procedures without `batch=1` are a `400`.
+
+## Replies
+
+A successful call is `{"result":{"data": ...}}`. A batch is an array of these, one per procedure, in the order asked. The HTTP status of a batch is `200`, or the status of its first failed call.
+
+A failed call is:
+
+```json
+{"error":{"message":"no user x","code":-32004,"data":{"code":"NOT_FOUND","httpStatus":404,"path":"user.byId"}}}
+```
+
+The `data.code` is the name a client branches on, and `httpStatus` is the HTTP status.
+
+## Error names
+
+| HTTP | `data.code` | JSON-RPC code |
+|---|---|---|
+| 400 | `BAD_REQUEST` | -32600 |
+| 401 | `UNAUTHORIZED` | -32001 |
+| 403 | `FORBIDDEN` | -32003 |
+| 404 | `NOT_FOUND` | -32004 |
+| 405 | `METHOD_NOT_SUPPORTED` | -32005 |
+| 408 | `TIMEOUT` | -32008 |
+| 409 | `CONFLICT` | -32009 |
+| 412 | `PRECONDITION_FAILED` | -32012 |
+| 413 | `PAYLOAD_TOO_LARGE` | -32013 |
+| 422 | `UNPROCESSABLE_CONTENT` | -32602 |
+| 429 | `TOO_MANY_REQUESTS` | -32029 |
+| 500 | `INTERNAL_SERVER_ERROR` | -32603 |
+
+The path is configurable with `useRpc { path = "/api/rpc" }`. Everything else in this page holds for any path.

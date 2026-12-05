@@ -1,0 +1,45 @@
+---
+title: "gRPC-Web over HTTP"
+description: "Serve gRPC on the HTTP port for browsers: the routes, the framing, CORS, deadlines, and what is buffered."
+---
+{/* gen-pages */}
+
+`useGrpc` serves every `@GrpcMethod` rpc on the HTTP port, at `POST /<package>.<Service>/<Method>`, speaking the **gRPC-Web** protocol. Browsers and other gRPC-Web clients call it. It sits next to REST and GraphQL, and the same guards, pipes and handlers run.
+
+```kotlin
+val web = app.http(NettyHttpAdapter(8080)) {
+    enableCors(CorsOptions(allowedHeaders = listOf("content-type", "x-grpc-web", "x-user-agent", "grpc-timeout"), exposedHeaders = listOf("grpc-status", "grpc-message")))
+    useGrpc { packageName = "web" }
+}
+```
+
+## The protocol
+
+Each request body is gRPC messages, each in a frame: one flag byte, a four-byte big-endian length, and the message. A reply ends with a **trailer frame** (flag `0x80`) that carries `grpc-status` and `grpc-message`. The HTTP status is 200 even when the call failed, because the status is in the trailer, as gRPC-Web requires.
+
+- `application/grpc-web+proto` is the binary form.
+- `application/grpc-web-text` is the same frames, base64-encoded.
+- `application/grpc` (native gRPC over HTTP/2) is answered with `415`. Native clients use the port of [Native gRPC](/docs/grpc/native).
+
+## Deadlines
+
+The `grpc-timeout` header is the caller's deadline. The handler reads what is left with `meta.remaining()`, and a call past its deadline is cancelled, like the native server.
+
+## Streams are buffered
+
+The routes read a client stream in full before the handler runs, and write a server stream when the handler returns. This is how gRPC-Web works over HTTP/1.1, and it covers unary calls, server streams and client streams. A bidirectional call sees every message the client sent, but it cannot reply while the client is still sending. For a live, two-way stream, use the native server.
+
+## Calling it from a browser
+
+Browsers call gRPC-Web through a client library generated from your `.proto` file, such as `grpc-web` with `protoc`. Point it at the HTTP port:
+
+```javascript
+const client = new GreeterClient("https://api.example.com");   // the stub generated for your service
+const reply = await client.sayHello({ name: "Ann" });
+```
+
+The framing above is what the generated library sends. Kest's own tests send it by hand, so the wire format is covered, but a real browser client is a separate check you should make for your stack.
+
+## Option summary
+
+`schema`, `resolvers`, `packageName`, `autoProtoFile` and `protoPath` choose the proto. `applyGlobalGuards` (off by default, as for GraphQL) runs the app's global guards on these routes. `pipeline` takes the same pipe, filter and interceptor settings as the native server.

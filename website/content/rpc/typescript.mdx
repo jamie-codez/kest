@@ -1,0 +1,44 @@
+---
+title: "TypeScript types"
+description: "How RpcTypes maps Kotlin types to TypeScript, what it writes, and how to keep the web project in step."
+---
+{/* gen-pages */}
+
+`RpcTypes` writes the TypeScript for a container's procedures. The web project imports it, so its calls are typed by your Kotlin classes.
+
+```kotlin
+// at startup, on every run
+val api = app.http(NettyHttpAdapter(8080)) { useRpc { typescriptFile = "web/src/api.ts" } }
+
+// or from a build task or a test
+RpcTypes.writeTo(File("web/src/api.ts"), app)
+```
+
+## What is written
+
+- An `interface` for each class the procedures use, with its primary-constructor properties in order.
+- A union of string literals for each enum.
+- `AppRouter`, the procedures nested by router, as tRPC has it.
+- `Procedures`, the same procedures flat by full name (`"user.byId"`), which the typed client uses.
+- `createRpcClient`, a `fetch` client with `query` and `mutate`, and `RpcError`.
+
+## Mapping
+
+| Kotlin | TypeScript |
+|---|---|
+| `String`, `Char`, `UUID`, `java.time` types | `string` |
+| `Int`, `Long`, `Short`, `Byte`, `Double`, `Float`, `BigDecimal`, `BigInteger` | `number` |
+| `Boolean` | `boolean` |
+| `List`, `Set`, `Collection`, `Sequence`, arrays | `T[]` |
+| `Map<String, V>` | `Record<string, V>` |
+| `T?` | `T \| null` |
+| an enum | `"A" \| "B"` |
+| a class | `interface` |
+| `Unit` (no output) | `void` |
+| anything else | `unknown` |
+
+A `Long` above 2^53 loses precision in JavaScript, so keep such values as strings in your classes.
+
+## Keeping them in step
+
+Write the file in the same build step as the server, and commit it, so a change to a Kotlin type is a change to the web client too. The output was checked with `tsc --strict` against a client that calls the procedures, including checks that a wrong input or a query sent as a mutation is rejected at compile time.

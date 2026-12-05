@@ -1,0 +1,40 @@
+---
+title: "Routers and procedures"
+description: "@RpcRouter groups @Procedure methods into routers; their input, output, guards and names."
+---
+{/* gen-pages */}
+
+A **`@RpcRouter`** class groups procedures, the way a controller groups routes. Each **`@Procedure`** method is one procedure, named `<router>.<method>`.
+
+```kotlin
+@RpcRouter("user")
+class UserRouter {
+    @Procedure fun byId(input: UserId): User? = users[input.id]          // query: GET
+    @Procedure fun list(): List<User> = users.values.toList()            // no input
+    @Procedure(mutation = true) fun create(input: NewUser): User = save(input)   // mutation: POST
+
+    @UseGuards(AdminGuard::class)
+    @Procedure fun secret(): String = "classified"
+}
+
+@Module(imports = [JacksonJsonModule::class], providers = [UserRouter::class, AdminGuard::class])
+class ApiModule
+```
+
+## Names
+
+The router is the `@RpcRouter` name. Without one, it is the class name without `Router`, `Controller` or `Service`, lower-cased at the start: `UserRouter` is `user`, and `TodoController` is `todo`. A procedure is the method name, or `@Procedure(name = "...")`. Two procedures with the same full name are refused at startup.
+
+## Queries and mutations
+
+A query is read with `GET`, and its input travels in the `input` query parameter as JSON. A mutation is written with `POST`, and its input is the JSON body. Calling a query with `POST`, or a mutation with `GET`, is a `405`.
+
+A procedure takes at most one input, its first parameter. No parameter means no input.
+
+## Guards, pipes and filters
+
+Procedures run through the same pipeline as HTTP routes. `@UseGuards`, `@Authenticated` and `@Roles` protect them, and a refusal is `403`. Pipes validate the input, and exception filters shape the error. Set `applyGlobalGuards = true` to run the app's global guards on every procedure, as the GraphQL and gRPC-Web routes can.
+
+## Errors
+
+A procedure's exception becomes an error reply with a tRPC code and the HTTP status. `NotFoundException` is `NOT_FOUND` (404). Anything unexpected is `INTERNAL_SERVER_ERROR` with a generic message, so internal detail does not leak.

@@ -1,0 +1,28 @@
+---
+title: "Native gRPC"
+description: "The gRPC server on its own port for services and native clients, its clients, TLS, health and reflection."
+---
+{/* gen-pages */}
+
+`app.grpc(port, schema)` serves gRPC over HTTP/2 on a port of its own. Use it when the callers are other services, or native gRPC clients in any language, which need HTTP/2 trailers. Browsers use [gRPC-Web over HTTP](/docs/grpc/grpc-web) instead.
+
+```kotlin
+val server = app.grpc(9090, ProtoSchema.load("src/main/proto/greeter.proto"), reflection = true)
+```
+
+`reflection = true` lets tools such as `grpcurl` read the schema from the port. Leave it off in production unless you want the schema public. TLS is `tls = GrpcTls(certChain, privateKey, trustCerts, requireClientCert = true)` for mutual TLS.
+
+It runs the same `@Router` and `@GrpcMethod` handlers, with all four call types, streams in both directions, metadata, deadlines, TLS and mutual TLS, health checks, and optional reflection.
+
+## Clients
+
+```kotlin
+val client = GrpcClient("localhost", 9090, schema) { app.get(Codec::class) }
+val reply = client.unary<HelloReply>("Greeter", "SayHello", HelloRequest("Ann"))
+```
+
+The full client surface, streams, deadlines and load balancing, is in [gRPC](/docs/messaging/grpc), which covers the native server in detail.
+
+## Choosing between the two
+
+Use gRPC-Web when a browser or a web-facing client calls you, so it shares the HTTP port, its CORS, and its authentication with REST and GraphQL. Use the native port for service-to-service calls and for live bidirectional streams.

@@ -1,0 +1,42 @@
+---
+title: "Routers and methods"
+description: "The @Router class and @GrpcMethod handlers: the naming, the parameters, streams, metadata and errors."
+---
+{/* gen-pages */}
+
+A **`@Router`** class is the gRPC entry point, the way a `@Controller` is for HTTP. Its **`@GrpcMethod`** functions are the methods of a service. List the router in a module's `providers`.
+
+```kotlin
+@Router
+class GreeterRouter {
+    @GrpcMethod("Greeter", "SayHello")
+    fun sayHello(req: HelloRequest, meta: GrpcMetadata) = HelloReply("Hello ${req.name} trace=${meta.headers["x-trace"]}")
+
+    @UseGuards(TokenGuard::class) @Role("ADMIN")
+    @GrpcMethod("Greeter", "Secret")
+    fun secret(req: HelloRequest) = HelloReply("top secret")
+}
+```
+
+## Naming
+
+The service and method names come from the annotation. Leave them out and they follow the names: a class's trailing `Service` or `Controller` is dropped, so `GreeterService` serves `Greeter`, and the function `sayHello` is the rpc `SayHello`. Use `@GrpcMethod(service = "...", method = "...")` to choose them exactly.
+
+## Parameters and streams
+
+| Signature | RPC |
+|---|---|
+| `fun f(req: Req): Res` | unary |
+| `fun f(req: Req): Sequence<Res>` | server stream |
+| `fun f(reqs: Sequence<Req>): Res` | client stream |
+| `fun f(reqs: Iterator<Req>): Sequence<Res>` | bidirectional |
+
+The request is the first parameter that is not metadata. A `GrpcMetadata` parameter, in any position, gives the call's headers, and `meta.remaining()` gives the time left before its deadline.
+
+## Errors
+
+A handler's exception becomes a gRPC status. `NotFoundException` is `NOT_FOUND`, a refused guard is `PERMISSION_DENIED`, a `BadRequestException` is `INVALID_ARGUMENT`, and anything unexpected is `INTERNAL` with a generic message, so internal detail does not leak.
+
+## Generating the .proto
+
+The `.proto` file can be written from these handlers instead of the other way round. See [The .proto file](/docs/grpc/proto).

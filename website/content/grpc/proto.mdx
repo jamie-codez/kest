@@ -1,0 +1,39 @@
+---
+title: "The .proto file"
+description: "Generate the .proto from the @GrpcMethod handlers, write it to disk, serve it, or load one you wrote."
+---
+{/* gen-pages */}
+
+gRPC needs a `.proto` description of the services. Kest works from either direction.
+
+## Code-first: from the handlers
+
+With no schema given, `useGrpc` generates the `.proto` from the `@GrpcMethod` handlers, the way GraphQL generates its SDL from `@Query` methods. Each handler's parameter and return types become messages.
+
+```kotlin
+val web = app.http(NettyHttpAdapter(8080)) {
+    useGrpc {
+        packageName = "web"                         // the proto package: web.Greeter
+        autoProtoFile = "src/main/proto/greeter.proto"   // written at startup, so you can commit it
+        protoPath = "/grpc/greeter.proto"            // served as text for clients that generate stubs
+    }
+}
+```
+
+`ProtoGenerator` does the same without a server, for a build task or a test:
+
+```kotlin
+ProtoGenerator.writeTo(File("src/main/proto/greeter.proto"), app, packageName = "web")
+```
+
+Mapping: `String` is `string`, `Int`, `Short` and `Byte` are `int32`, `Long` is `int64`, `Float` is `float`, `Double` is `double`, `Boolean` is `bool`, and `ByteArray` is `bytes`. A list is `repeated`, a map is `map<K, V>`, and a nullable scalar or enum is `optional`. A class becomes a message with its primary-constructor properties in order, and an enum becomes an `enum`.
+
+## Schema-first: from a file
+
+Pass a schema when the `.proto` is the source of truth:
+
+```kotlin
+val web = app.http(NettyHttpAdapter(8080)) { useGrpc { schema = ProtoSchema.load("src/main/proto/greeter.proto") } }
+```
+
+`ProtoSchema.load` reads the file, and `ProtoSchema.parse` reads text you already hold. Both forms serve the same handlers, and a handler's `service` and `method` names must match the file.

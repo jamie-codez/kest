@@ -1,0 +1,55 @@
+---
+title: "Clients"
+description: "Call RPC procedures from a TypeScript app with the tRPC client or the generated client, and from Kotlin with RpcClient."
+---
+{/* gen-pages */}
+
+There are three ways to call procedures, and all of them speak the same wire format.
+
+## From TypeScript: the tRPC client
+
+The tRPC client works unchanged, because Kest serves the tRPC wire format:
+
+```typescript
+import { createTRPCProxyClient, httpBatchLink } from "@trpc/client";
+
+const client = createTRPCProxyClient<any>({
+  links: [httpBatchLink({ url: "https://api.example.com/trpc" })],
+});
+
+const user = await client.user.byId.query({ id: "u1" });
+const created = await client.user.create.mutate({ name: "Ann", plan: "PRO" });
+```
+
+Calls made together in one tick are batched into one request, as `httpBatchLink` does for tRPC.
+
+## From TypeScript: the generated client
+
+[`RpcTypes`](/docs/rpc/typescript) writes a file with the types and a small typed client over `fetch`, with no dependency:
+
+```typescript
+import { createRpcClient, RpcError } from "./api";
+
+const api = createRpcClient({ url: "https://api.example.com/trpc", headers: () => ({ authorization: `Bearer ${token}` }) });
+const user = await api.query("user.byId", { id: "u1" });   // typed: User | null
+try {
+  await api.mutate("user.create", { name: "Ann", plan: "PRO" });
+} catch (e) {
+  if (e instanceof RpcError) console.log(e.code, e.httpStatus);   // "FORBIDDEN", 403
+}
+```
+
+A wrong input or a query called as a mutation is a compile error, not a runtime one.
+
+## From Kotlin: RpcClient
+
+Another Kotlin service, or a test, calls the same procedures with their types:
+
+```kotlin
+val client = RpcClient("http://localhost:8080", "/trpc") { app.get(Codec::class) }
+client.headers["authorization"] = "Bearer ..."
+val user = client.query<User?>("user.byId", UserId("u1"))
+val created = client.mutate<User>("user.create", NewUser("Ann", Plan.PRO))
+```
+
+A failed call throws `RpcError`, with its `code`, `httpStatus`, `procedure` and message.

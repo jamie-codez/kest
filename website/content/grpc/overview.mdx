@@ -1,0 +1,29 @@
+---
+title: "Overview"
+description: "gRPC as an API style: the same handlers served over HTTP for browsers, and over the native gRPC port for services and mobile apps."
+---
+{/* gen-pages */}
+
+A Kest application can answer the same handlers in four styles: REST controllers, GraphQL resolvers, **gRPC**, and **RPC** (tRPC-style procedures). gRPC is the style for typed contracts between services and for clients that generate their code from a `.proto` file.
+
+Two ways to serve gRPC, and both use the same `@Router` and `@GrpcMethod` handlers:
+
+| | Where | Callers | Use it for |
+|---|---|---|---|
+| **gRPC-Web over HTTP** | `useGrpc { }` on the HTTP port | browsers, and any client that speaks gRPC-Web | a website calling your backend next to REST and GraphQL |
+| **Native gRPC** | `app.grpc(port, schema)` on its own port | gRPC clients in any language (HTTP/2) | service-to-service calls, mobile apps with a gRPC library |
+
+```kotlin
+// One port: REST, GraphQL and gRPC-Web. Browsers call /web.Greeter/SayHello.
+val web = app.http(NettyHttpAdapter(8080)) {
+    useGraphQL { schema = "type Query { hello: String }" }
+    useGrpc { packageName = "web" }
+}
+
+// The native gRPC port, for services and native clients.
+val native = app.grpc(9090, ProtoSchema.load("src/main/proto/greeter.proto"))
+```
+
+Both serve the same handlers, so a guard on a handler protects it on either. See [Routers and methods](/docs/grpc/routers) for the handlers, [The .proto file](/docs/grpc/proto) for the schema, [gRPC-Web over HTTP](/docs/grpc/grpc-web) for browsers, and [Native gRPC](/docs/grpc/native) for the port-based server and its clients.
+
+If you want typed procedures without a `.proto` file, see [RPC: overview](/docs/rpc/overview).

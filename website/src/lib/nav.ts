@@ -136,6 +136,20 @@ export const NAV: NavSection[] = [
     { title: "Data loaders", slug: "graphql/other-features", status: "done" },
     { title: "Federation", slug: "graphql/federation", status: "done" },
   ] },
+  { title: "gRPC", items: [
+    { title: "Overview", slug: "grpc/overview", status: "done" },
+    { title: "Routers and methods", slug: "grpc/routers", status: "done" },
+    { title: "The .proto file", slug: "grpc/proto", status: "done" },
+    { title: "gRPC-Web over HTTP", slug: "grpc/grpc-web", status: "done" },
+    { title: "Native gRPC", slug: "grpc/native", status: "done" },
+  ] },
+  { title: "RPC", items: [
+    { title: "Overview", slug: "rpc/overview", status: "done" },
+    { title: "Routers and procedures", slug: "rpc/procedures", status: "done" },
+    { title: "Clients", slug: "rpc/clients", status: "done" },
+    { title: "TypeScript types", slug: "rpc/typescript", status: "done" },
+    { title: "Wire format", slug: "rpc/wire-format", status: "done" },
+  ] },
   { title: "WebSockets", items: [
     { title: "Gateways", slug: "websockets/gateways", status: "done" },
     { title: "Exception filters", slug: "websockets/exception-filters", status: "partial" },

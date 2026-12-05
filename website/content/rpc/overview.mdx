@@ -1,0 +1,28 @@
+---
+title: "Overview"
+description: "tRPC-style procedures for Kotlin: typed functions served as JSON, with TypeScript types for the web client."
+---
+{/* gen-pages */}
+
+**RPC** is the style tRPC popularised: you write a function, and its input and output types are the contract. The client calls the function by name and gets the types back, with no schema file. tRPC does this for TypeScript. Kest does it for Kotlin on the server, and gives TypeScript clients the same types.
+
+```kotlin
+@RpcRouter("user")
+class UserRouter {
+    @Procedure fun byId(input: UserId): User? = users[input.id]
+    @Procedure(mutation = true) fun create(input: NewUser): User = save(input)
+}
+
+val api = app.http(NettyHttpAdapter(8080)) { useRpc { typescriptFile = "web/src/api.ts" } }
+```
+
+The procedures are served at `/trpc/user.byId` and `/trpc/user.create`, in the **tRPC HTTP wire format**. The official `@trpc/client` calls them unchanged. The check was run against `@trpc/client` 10.45: queries, mutations, batched calls and error codes all worked.
+
+## When to use which
+
+- **REST**: resources that many kinds of client read, with caching and HTTP tooling.
+- **GraphQL**: clients that choose the fields they need from one graph.
+- **gRPC**: typed contracts between services, and clients generated from a `.proto` file.
+- **RPC**: a TypeScript web app and a Kotlin backend that you want to change together, with no schema to maintain.
+
+See [Routers and procedures](/docs/rpc/procedures), [Clients](/docs/rpc/clients), [TypeScript types](/docs/rpc/typescript) and the [wire format](/docs/rpc/wire-format).
