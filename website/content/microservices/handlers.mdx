@@ -32,6 +32,26 @@ Ask for the context of the transport the message came in on, by type, or with `@
 | Redis | `RedisContext` (channel, reply channel) |
 | gRPC | `GrpcContext` (service, method, metadata) |
 
+## Payloads
+
+A handler's payload is decoded into the type of the parameter it is given to, whatever that type is:
+
+| Parameter | Receives |
+|---|---|
+| `fun f(ids: List<Int>)` | the whole payload, as a list |
+| `fun f(@Payload() query: NotificationQuery)` | the whole payload, decoded into the object (a DTO) |
+| `fun f(@Payload("limit") limit: Int)` | one field of the payload |
+
+```kotlin
+@Handler class NotificationHandler {
+    @MessagePattern("getNotifications")
+    fun getNotifications(@Payload() ids: List<Int>, @Ctx() context: MqttContext): List<Notification> =
+        ids.map { Notification("n$it", "notification $it from ${context.topic} at qos ${context.qos}") }
+}
+```
+
+The MQTT example, with an object payload and the context by type, is on the [MQTT page](/microservices/mqtt).
+
 ## Guards, interceptors and filters
 
 Guards, interceptors, exception filters, pipes and pre-request hooks work in handlers as they do in controllers. See [pipes](/microservices/pipes), [guards](/microservices/guards), [interceptors](/microservices/interceptors) and [exception filters](/microservices/exception-filters).

@@ -73,6 +73,40 @@ Kest.run<ApiModule> {
 - Messages are handled **at least once** at the quality levels used; make handlers idempotent.
 - Use authentication (`username`, `password`) and TLS (`ssl://`) on any broker reachable from outside.
 
+## Payloads and the MQTT context
+
+A handler's payload is decoded into its parameter's type, whatever it is: a list, an object (decoded into a data class), or one field of the payload with `@Payload("field")`. To learn which topic a message came in on, and its quality of service and retain flag, ask for the context: with `@Ctx` or `@Context` on the parameter, or by declaring the parameter as `MqttContext`.
+
+```kotlin
+data class NotificationQuery(val userId: String = "", val limit: Int = 20)
+data class Notification(val id: String = "", val text: String = "")
+
+@Handler
+class NotificationHandler {
+    // the payload is a list of ids; @Ctx gives the MQTT context of the message
+    @MessagePattern("getNotifications")
+    fun getNotifications(@Payload() ids: List<Int>, @Ctx() context: MqttContext): List<Notification> =
+        ids.map { Notification("n$it", "notification $it from ${context.topic} at qos ${context.qos}") }
+
+    // the payload is an object, decoded into the DTO; the context is asked for by its type
+    @MessagePattern("searchNotifications")
+    fun searchNotifications(@Payload() query: NotificationQuery, context: MqttContext): List<Notification> =
+        listOf(Notification(query.userId, "up to ${query.limit} for ${context.topic}"))
+}
+```
+
+The caller sends the same payloads. It gets the reply typed, as on every transport:
+
+```kotlin
+@Injectable
+class NotificationClient(private val clients: Clients) {
+    fun getNotifications(ids: List<Int>): List<Notification>? = clients["NOTIFY"].send<List<Notification>>("getNotifications", ids)
+    fun search(query: NotificationQuery): List<Notification>? = clients["NOTIFY"].send<List<Notification>>("searchNotifications", query)
+}
+```
+
+The context is a property of the **incoming message**, so it is only available to the handler that receives it. The caller does not get the broker's context back, and the reply is the handler's return value.
+
 ## When to choose it
 
 IoT, devices, mobile, links with poor connectivity. For service-to-service traffic inside a data centre, NATS, RabbitMQ or Kafka are usually better.
