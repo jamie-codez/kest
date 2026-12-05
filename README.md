@@ -49,7 +49,8 @@ dependencies {
 | `api-docs` | `@nestjs/swagger` | Swagger-style annotations, a GitBook-style reference site with an in-browser sandbox, OpenAPI 3 export |
 | `config`, `security`, `throttler`, `cache`, `schedule`, `event-emitter`, `health`, `http-client`, `testing`, `mailer`, `firebase` | `@nestjs/config`, `jwt`, `throttler`, `cache-manager`, `schedule`, `event-emitter`, `terminus`, `axios`, `testing`, mailer, `firebase-admin` | Dynamic modules (`forRoot`/`register`); see docs/nestjs-parity.md |
 | `websocket`, `queue`, `queue-redis`, `cqrs`, `graphql` | `websockets`, `bullmq`, `cqrs`, `graphql` | Gateways, queues, buses, schema-first GraphQL |
-| `microservices`, `microservices-redis`, `-nats`, `-mqtt`, `-rabbitmq`, `-kafka`, `-grpc` | `@nestjs/microservices` | `@MessagePattern`/`@EventPattern`, `ClientProxy`; TCP built in; gRPC from `.proto` files with `@GrpcMethod` |
+| `microservices`, `microservices-redis`, `-nats`, `-mqtt`, `-rabbitmq`, `-kafka`, `-grpc` | `@nestjs/microservices` | `@MessagePattern`/`@EventPattern`, `ClientProxy`; TCP built in; gRPC from `.proto` files or generated from `@GrpcMethod` handlers; `useGrpc` serves them to browsers on the HTTP port |
+| `rpc` | `@trpc/server` (TypeScript only) | `@RpcRouter` and `@Procedure` functions in the tRPC wire format, so `@trpc/client` works unchanged; TypeScript types written from the Kotlin classes |
 | `cache-redis`, `throttler-redis`, `session-redis`, `queue-redis`, `orm-migrations` | | Redis stores that share state across instances; SQL migrations |
 | `bom` | | Version constraints for every package |
 
@@ -116,7 +117,7 @@ fun main() { Kest.run<AppModule>().http(JdkHttpAdapter()) { usePipes(ValidationP
 A bad body returns 400 in the NestJS shape: `{"statusCode":400,"message":["email must be an email","password must be between 8 and 72 characters long"],"error":"Bad Request"}`.
 The processor generates `CreateUserDto_Validator` (plain Kotlin calling `Constraints.*`); nothing is reflective. Null values pass every constraint except `@NotBlank`/`@NotEmpty`, so a nullable type means "optional". `message = "..."` overrides any default message. Constraints on superclasses apply.
 
-Pipes are general: implement `io.kest.http.Pipe` and register it with `usePipes(...)` to transform or reject any bound argument (body, `@Param`, `@Query`, `@Header`).
+Pipes are general: implement `io.kest.http.Pipe` and register it with `usePipes(...)` to transform or reject any bound argument (body, `@PathParam`, `@QueryParam`, `@Header`).
 
 ## Status
 

@@ -26,7 +26,7 @@ data class Item(val id: Int = 0, val name: String = "item", val tags: List<Strin
 class BenchController {
     @Get("/plaintext") fun plaintext() = "Hello, World!"
     @Get("/json") fun json() = Msg("Hello, World!")
-    @Get("/param/{id}") fun param(@Param id: Int) = Item(id)
+    @Get("/param/{id}") fun param(@PathParam id: Int) = Item(id)
     @Post("/echo") @HttpCode(200) fun echo(@Body item: Item): Item = item
     /** A handler that really blocks (think JDBC): 2 ms. */
     @Get("/sleep") fun sleep(): String { Thread.sleep(2); return "slept" }
@@ -37,7 +37,7 @@ class BenchController {
 class NonBlockingController {
     @Get("/plaintext") fun plaintext() = "Hello, World!"
     @Get("/json") fun json() = Msg("Hello, World!")
-    @Get("/param/{id}") fun param(@Param id: Int) = Item(id)
+    @Get("/param/{id}") fun param(@PathParam id: Int) = Item(id)
     @Post("/echo") @HttpCode(200) fun echo(@Body item: Item): Item = item
 }
 

@@ -20,7 +20,7 @@ import io.kest.graphql.Resolver
 import io.kest.graphql.useGraphQL
 import io.kest.http.Get
 import io.kest.http.HttpRequest
-import io.kest.http.Param
+import io.kest.http.PathParam
 import io.kest.http.Post
 import io.kest.http.Request
 import io.kest.http.RequestContext
@@ -55,7 +55,7 @@ import kotlin.test.assertTrue
 @Controller("/users")
 class DocUsersController {
     @Get fun list(): List<String> = listOf("ann", "bo")
-    @Get("/{id}") fun one(@Param("id") id: String): String = "user $id"
+    @Get("/{id}") fun one(@PathParam("id") id: String): String = "user $id"
 }
 
 @Controller("/health")
@@ -195,7 +195,7 @@ class DocGreetingService {
 
 @Controller("/greetings")
 class DocGreetingController(private val greetings: DocGreetingService) {
-    @Get("/{name}") fun greet(@Param("name") name: String): String = greetings.greet(name)
+    @Get("/{name}") fun greet(@PathParam("name") name: String): String = greetings.greet(name)
 }
 
 @Module(providers = [DocGreetingService::class], controllers = [DocGreetingController::class])
@@ -338,7 +338,7 @@ class DocsBatchTest {
         assertTrue(exporter.finishedSpanItems.any { it.name == "checkout.pay" })
         tracing.close()
 
-        Tracing.create { serviceName = "orders"; otlpEndpoint = "http://localhost:4317" }.close()   // builds the OTLP exporter; no collector needed to start
+        Tracing.create { serviceName = "orders"; otlpEndpoint = "http://127.0.0.1:4317" }.close()   // builds the OTLP exporter; no collector needed to start
     }
 
     @Test fun `module reference - get, getOrNull and create, and what each refuses`() {

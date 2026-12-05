@@ -31,7 +31,7 @@ class AiChatTest {
         )
         val app = aiChatApp(model)
         val server = app.serveAiChat(JdkHttpAdapter(0))
-        val base = "http://localhost:${server.port}"
+        val base = "http://127.0.0.1:${server.port}"
         try {
             val first = send(base, "/conversations/c1/messages", """{"message":"Where is order A-100?"}""")
             assertEquals(201, first.first, first.second)

@@ -25,7 +25,7 @@ class TenantsTest {
     @Test fun `each tenant sees only its own data, and the plan limits what it can hold`() {
         val app = tenantsApp()
         val server = app.serveTenants(JdkHttpAdapter(0))
-        val base = "http://localhost:${server.port}"
+        val base = "http://127.0.0.1:${server.port}"
         try {
             assertEquals(400, call(base, null, "GET", "/widgets").first, "a request without a tenant is refused")
             assertEquals(404, call(base, "initech", "GET", "/widgets").first, "an unknown tenant is not found")

@@ -39,7 +39,7 @@ class InventoryMcpTest {
     @Test fun `the endpoint needs the bearer token`() {
         val app = inventoryMcpApp("secret-for-this-assistant")
         val server = app.serveInventoryMcp(JdkHttpAdapter(0))
-        val base = "http://localhost:${server.port}/mcp"
+        val base = "http://127.0.0.1:${server.port}/mcp"
         val http = HttpClient.newHttpClient()
         val initialize = """{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18"}}"""
         fun post(auth: String?) = http.send(

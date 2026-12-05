@@ -108,10 +108,10 @@ class WidgetController(private val widgets: WidgetService) {
     fun create(@CurrentTenant tenant: String, @Body dto: WidgetDto): WidgetView = widgets.create(tenant, dto.label)
 
     @Get("/{id}")
-    fun one(@CurrentTenant tenant: String, @Param("id") id: Long): WidgetView = widgets.get(tenant, id)
+    fun one(@CurrentTenant tenant: String, @PathParam("id") id: Long): WidgetView = widgets.get(tenant, id)
 
     @Delete("/{id}")
-    fun remove(@CurrentTenant tenant: String, @Param("id") id: Long): Map<String, Boolean> {
+    fun remove(@CurrentTenant tenant: String, @PathParam("id") id: Long): Map<String, Boolean> {
         widgets.delete(tenant, id)
         return mapOf("deleted" to true)
     }

@@ -57,7 +57,7 @@ class PlatformTest {
     }
     private fun connect(path: String): Client {
         val inbox = LinkedBlockingQueue<String>(); val closed = LinkedBlockingQueue<Int>(); val buf = StringBuilder()
-        val ws = http.newWebSocketBuilder().buildAsync(URI("ws://localhost:${server.port}$path"), object : WebSocket.Listener {
+        val ws = http.newWebSocketBuilder().buildAsync(URI("ws://127.0.0.1:${server.port}$path"), object : WebSocket.Listener {
             override fun onOpen(w: WebSocket) { w.request(1) }
             override fun onText(w: WebSocket, data: CharSequence, last: Boolean): CompletionStage<*>? { buf.append(data); if (last) { inbox.add(buf.toString()); buf.setLength(0) }; w.request(1); return null }
             override fun onClose(w: WebSocket, code: Int, reason: String): CompletionStage<*>? { closed.add(code); return null }
@@ -353,7 +353,7 @@ class PlatformTest {
         val mailer = MailerService(MailerOptions().apply { host = "localhost"; port = 51025; from = "Shop <shop@example.com>" })
         mailer.send(Mail(listOf("ann@example.com"), subject, text = "Hi Ann", html = "<p>Hi <b>Ann</b></p>", cc = listOf("cc@example.com"),
             attachments = listOf(MailAttachment("receipt.txt", "total: 5".toByteArray(), "text/plain"))))
-        val body = http.send(HttpRequest.newBuilder(URI("http://localhost:58025/api/v1/search?query=" + java.net.URLEncoder.encode("subject:\"$subject\"", "UTF-8"))).build(), HttpResponse.BodyHandlers.ofString()).body()
+        val body = http.send(HttpRequest.newBuilder(URI("http://127.0.0.1:58025/api/v1/search?query=" + java.net.URLEncoder.encode("subject:\"$subject\"", "UTF-8"))).build(), HttpResponse.BodyHandlers.ofString()).body()
         val msg = (Json.parseObject(body)["messages"] as List<*>).single() as Map<*, *>
         assertEquals(subject, msg["Subject"]); assertEquals(1, (msg["Attachments"] as Number).toInt())
         assertEquals("ann@example.com", ((msg["To"] as List<*>).single() as Map<*, *>)["Address"]); assertEquals("shop@example.com", (msg["From"] as Map<*, *>)["Address"])

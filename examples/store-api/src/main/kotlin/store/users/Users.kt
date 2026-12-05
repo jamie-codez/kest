@@ -50,14 +50,14 @@ class UsersController(private val users: UserRepository) {
     @Role("ADMIN")
     @ApiOperation(queries = [ApiQuery("name", "Part of the name, case-insensitive", "ann")])
     @Get
-    fun list(@Query name: String?): List<User> =
+    fun list(@QueryParam name: String?): List<User> =
         if (name == null) users.findAll() else users.findByNameContainingOrderByCreatedAtDesc(name)
 
     /** Get a user */
     @Role("ADMIN")
     @ApiOperation(params = [ApiParam("id", "User id", "1")])
     @Get("/{id}")
-    fun get(@Param id: Long): User = users.findById(id) ?: throw NotFoundException("User $id not found")
+    fun get(@PathParam id: Long): User = users.findById(id) ?: throw NotFoundException("User $id not found")
 
     /**
      * Update a user
@@ -67,7 +67,7 @@ class UsersController(private val users: UserRepository) {
     @ApiResponse(404, "No such user")
     @Role("ADMIN")
     @Patch("/{id}")
-    fun update(@Param id: Long, @Body body: UpdateUserDto): User {
+    fun update(@PathParam id: Long, @Body body: UpdateUserDto): User {
         val user = users.findById(id) ?: throw NotFoundException("User $id not found")
         return users.save(user.copy(name = body.name ?: user.name, active = body.active ?: user.active))   // version-checked
     }

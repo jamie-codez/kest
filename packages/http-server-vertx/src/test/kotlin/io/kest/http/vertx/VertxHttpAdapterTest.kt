@@ -6,7 +6,7 @@ import io.kest.http.Body
 import io.kest.http.Get
 import io.kest.http.Header
 import io.kest.http.Post
-import io.kest.http.Query
+import io.kest.http.QueryParam
 import io.kest.http.RawResponse
 import io.kest.http.Response
 import io.kest.http.ResponseStream
@@ -20,7 +20,7 @@ data class EchoDto(val text: String)
 
 @Controller("/ping") class PingController {
     @Get fun ping(): String = "pong"
-    @Get("/params") fun params(@Query name: String, @Header("x-team") team: String): String = "$name/$team"
+    @Get("/params") fun params(@QueryParam name: String, @Header("x-team") team: String): String = "$name/$team"
     @Post("/echo") fun echo(@Body body: EchoDto): EchoDto = body
     @Get("/stream") fun stream(@Response res: RawResponse) {
         res.type("text/plain").stream(object : ResponseStream {

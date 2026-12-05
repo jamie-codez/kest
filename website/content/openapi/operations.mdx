@@ -17,7 +17,7 @@ An **operation** is one endpoint (`POST /orders`). By default Kest groups endpoi
 class OrdersController {
 
     /** Looks an order up by id. */                                         // a KDoc comment: its first sentence is the summary
-    @Get("/{id}") fun find(@Param id: String): Order = ...
+    @Get("/{id}") fun find(@PathParam id: String): Order = ...
 
     @ApiOperation(summary = "Place an order", description = "Reserves stock and charges the card.")
     @ApiResponse(409, "Out of stock", ErrorResponse::class)
@@ -27,7 +27,7 @@ class OrdersController {
     @ApiTags("Reports")                                                     // listed under Orders and under Reports
     @Get("/totals") fun totals(): Map<String, Int> = ...
 
-    @ApiOperation(summary = "Cancel (old)", deprecated = true) @Delete("/{id}") fun cancel(@Param id: String) = ...
+    @ApiOperation(summary = "Cancel (old)", deprecated = true) @Delete("/{id}") fun cancel(@PathParam id: String) = ...
 }
 ```
 

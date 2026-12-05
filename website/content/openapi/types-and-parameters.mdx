@@ -16,7 +16,7 @@ data class CreateOrder(
     body = ApiBody("The order to place"),
     queries = [ApiQuery("coupon", "Coupon code", example = "SPRING")],
 )
-@Post fun place(@Body order: CreateOrder, @Query coupon: String?): Order = orders.place(order, coupon)
+@Post fun place(@Body order: CreateOrder, @QueryParam coupon: String?): Order = orders.place(order, coupon)
 ```
 
 The parameters and the body are described in the `@ApiOperation` above the route, not on each argument, so the handler's signature stays as it is.
@@ -39,7 +39,7 @@ A parameter's example is plain text, and it is written to the document as the pa
     queries = [ApiQuery("coupon", "Coupon code", example = "SPRING")],
     headers = [ApiHeader("x-request-id", "Correlates logs", example = "b3f1c2")],
 )
-@Get("/{id}") fun find(@Param id: String, @Query coupon: String?, @Header("x-request-id") requestId: String?): Order = ...
+@Get("/{id}") fun find(@PathParam id: String, @QueryParam coupon: String?, @Header("x-request-id") requestId: String?): Order = ...
 ```
 
 ## What is read from the types

@@ -13,7 +13,7 @@ import kotlin.test.*
 
 @Controller("/greet")
 class GreetController(private val greeter: Greeter) {
-    @Get("/{name}") fun greet(@Param("name") name: String, @Query("shout") shout: Boolean?): Map<String, Any> =
+    @Get("/{name}") fun greet(@PathParam("name") name: String, @QueryParam("shout") shout: Boolean?): Map<String, Any> =
         mapOf("message" to (if (shout == true) greeter.hello(name).uppercase() else greeter.hello(name)))
     @Post("") @HttpCode(201) fun create(@Body("title") title: String): Map<String, String> = mapOf("created" to title)
     @Get("/boom/now") fun boom(): String = throw NotFoundException("nothing here")

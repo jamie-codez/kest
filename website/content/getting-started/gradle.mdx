@@ -81,7 +81,7 @@ package demo
 
 @Controller("/")
 class HelloController {
-    @Get fun hello(@Query name: String?): Map<String, String> = mapOf("message" to "Hello, ${name ?: "world"}!")
+    @Get fun hello(@QueryParam name: String?): Map<String, String> = mapOf("message" to "Hello, ${name ?: "world"}!")
 }
 
 @Module(imports = [JacksonJsonModule::class], controllers = [HelloController::class])
@@ -146,7 +146,7 @@ import org.jetbrains.annotations.Nullable;
 @Controller("/")
 public class HelloController {
     @Get
-    public Map<String, String> hello(@Query("name") @Nullable String name) {      // name the parameter (Java does not keep names); @Nullable makes it optional
+    public Map<String, String> hello(@QueryParam("name") @Nullable String name) {      // name the parameter (Java does not keep names); @Nullable makes it optional
         return Map.of("message", "Hello, " + (name == null ? "world" : name) + "!");
     }
 }

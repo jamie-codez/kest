@@ -46,7 +46,7 @@ class ApiController(private val config: ConfigService, private val cache: CacheS
     @Get("/me") fun me(who: Principal, p: JwtPrincipal?) = Profile(who.id, who.roles, "hello ${p?.claims?.get("name")}")
     @Role("ADMIN") @Get("/admin") fun admin() = "admin area"
 
-    @Public @Post("/login") fun login(@Query user: String, @Query(defaultValue = "USER") role: String) = mapOf("token" to jwt.sign(mapOf("sub" to user, "roles" to listOf(role), "name" to user.uppercase())))
+    @Public @Post("/login") fun login(@QueryParam user: String, @QueryParam(defaultValue = "USER") role: String) = mapOf("token" to jwt.sign(mapOf("sub" to user, "roles" to listOf(role), "name" to user.uppercase())))
 
     @Public @Throttle(limit = 3, ttlSeconds = 60) @Get("/limited") fun limited() = "ok"
     @Public @SkipThrottle @Get("/unlimited") fun unlimited() = "ok"

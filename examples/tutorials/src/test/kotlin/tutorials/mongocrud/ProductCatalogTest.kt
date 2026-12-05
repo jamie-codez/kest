@@ -34,7 +34,7 @@ class ProductCatalogTest {
         assumeTrue(reachable(57017), "MongoDB is not running on localhost:57017 (tools/test-infra.sh up db)")
         val app = productCatalogApp()
         val server = app.serveProducts(JdkHttpAdapter(0))
-        val base = "http://localhost:${server.port}"
+        val base = "http://127.0.0.1:${server.port}"
         try {
             val created = call(base, "POST", "/products", """{"name":"Kettle","sku":"KET-${System.nanoTime()}","priceCents":2499}""")
             assertEquals(201, created.status, created.body)

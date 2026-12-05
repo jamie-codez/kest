@@ -11,6 +11,6 @@ public class NoteController {
     public NoteController(Notes notes) { this.notes = notes; }
 
     @Get("/count") public Map<String, Integer> count() { return Map.of("count", notes.count()); }
-    @Get("/{id}") public String find(@Param("id") int id, @Query("tag") @Nullable String tag) { return "note " + id + (tag == null ? "" : " #" + tag); }
+    @Get("/{id}") public String find(@PathParam("id") int id, @QueryParam("tag") @Nullable String tag) { return "note " + id + (tag == null ? "" : " #" + tag); }
     @Post("") @HttpCode(201) public Map<String, Integer> add(@Body NewNote note) { return Map.of("total", notes.add(note)); }
 }

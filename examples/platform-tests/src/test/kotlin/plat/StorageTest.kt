@@ -38,7 +38,7 @@ class StorageTest {
 
     @Test fun `S3-compatible storage against a real RustFS server`() {
         assumeTrue(runCatching { Socket().use { it.connect(InetSocketAddress("localhost", 59000), 400) }; true }.getOrDefault(false), "RustFS is not running (tools/test-infra.sh up storage)")
-        val s3 = S3Storage("http://localhost:59000", "us-east-1", "kest-test", "kestkest", "kestkest123", pathStyle = true)
+        val s3 = S3Storage("http://127.0.0.1:59000", "us-east-1", "kest-test", "kestkest", "kestkest123", pathStyle = true)
         s3.createBucket(); val st = StorageService(s3)
         val key = "t/${System.nanoTime()}/a b+c.txt"                        // spaces and plus signs in a key are encoded correctly
         st.put(key, "hello s3".toByteArray(), "text/plain")
@@ -48,6 +48,6 @@ class StorageTest {
         val viaLink = java.net.http.HttpClient.newHttpClient().send(java.net.http.HttpRequest.newBuilder(java.net.URI(link)).build(), java.net.http.HttpResponse.BodyHandlers.ofString())
         assertEquals(200, viaLink.statusCode()); assertEquals("hello s3", viaLink.body(), "a pre-signed link works without credentials")
         assertTrue(st.delete(key)); assertNull(st.get(key)); assertFalse(st.delete(key))
-        assertFailsWith<StorageException> { StorageService(S3Storage("http://localhost:59000", "us-east-1", "kest-test", "kestkest", "wrong-secret")).put("x", byteArrayOf(1)) }
+        assertFailsWith<StorageException> { StorageService(S3Storage("http://127.0.0.1:59000", "us-east-1", "kest-test", "kestkest", "wrong-secret")).put("x", byteArrayOf(1)) }
     }
 }

@@ -1,5 +1,5 @@
 ---
-title: "ORM basics"
+title: "Persistence (ORM)"
 description: "Entities, @Column options, indexes, generated repositories, derived queries and binding an entity to its datasource."
 ---
 
@@ -147,11 +147,11 @@ interface Items : CrudRepository<Item, Long> {
     fun priceList(): List<Map<String, Any?>>
 
     @Modifying @SqlQuery("update items set price = price + :amount where category = :category")
-    fun raise(category: String, @Param("amount") by: Long): Int         // the rows changed
+    fun raise(category: String, @PathParam("amount") by: Long): Int         // the rows changed
 }
 ```
 
-- **Placeholders:** `:name` binds a parameter by its Kotlin name, or by the name in `@Param("...")`. `?1`, `?2` bind parameters by position, counting from 1. One statement can use both. A bare `?` is refused when the code is generated.
+- **Placeholders:** `:name` binds a parameter by its Kotlin name, or by the name in `@PathParam("...")`. `?1`, `?2` bind parameters by position, counting from 1. One statement can use both. A bare `?` is refused when the code is generated.
 - **Collections:** a `List` or `Set` in `in (:ids)` gets one placeholder per element. An empty collection becomes `NULL`, so it matches nothing, and `not in` with an empty collection matches nothing either.
 - **Return types:** `List<Entity>`; `Entity` (throws when no row matches) or `Entity?`; `Optional<Entity>`; `Page<Entity>` and `Slice<Entity>` (both take a `Pageable`); `List<Map<String, Any?>>` for any shape of row; a scalar `Long`, `Int`, `Double`, `String` or `Boolean`, nullable or not, from the first column of the first row. A `@Modifying` method returns `Int`, `Long` or `Unit`, the number of changed rows.
 - **Entities:** the columns of the statement are matched to the entity's columns by name, so select them under the property's column names. Use a map for any other shape.
@@ -213,6 +213,26 @@ val holder = totals.first()["holder"] as String
 - Values come back as the database's types, so a `SUM` is a `BigDecimal` on PostgreSQL and MySQL. Cast with `(row["total"] as Number).toLong()`.
 - Grouped queries run on SQL connections. MongoDB throws `OrmException` for them; use `query { }` and group in code there.
 
+Bulk writes change or remove many rows in one statement, with the same conditions as `query { }`:
+
+```kotlin
+// one UPDATE: returns the rows changed; the values are parameters
+val renamed = accounts.updateWhere { set(Account::holder, "anna"); where(Account::holder eq "ann") }
+
+// one DELETE (a soft delete when the entity has @DeleteDate): returns the rows removed
+val removed = accounts.deleteWhere { where(Account::balance lt 10L) }
+
+// a row lock lasts until the transaction ends: FOR UPDATE, or FOR SHARE with RowLock.SHARE
+val locked = orm.connection("main").transaction {
+    accounts.query { where(Account::holder eq "anna"); lock() }
+}
+```
+
+- `set` takes a value, not an expression: `set(Account::balance, 0L)` works, `balance = balance + 10` does not. Use `@Modifying` or a query runner for that.
+- Without a `where`, every row changes. A `@DeleteDate` entity is only changed on its live rows, and `deleteWhere` soft-deletes them.
+- A bulk write does not load the entities and does not check or bump a `@Version`. Use `save` for an entity you hold.
+- `lock()` needs a transaction and throws `OrmException` outside one. A locked read is never served from the query cache. MongoDB has no row locks and refuses `lock()`. `NOWAIT` and `SKIP LOCKED` are not offered yet.
+
 A query runner holds one connection across several calls, like TypeORM's `QueryRunner`. Use it for raw SQL and for a transaction you control step by step:
 
 ```kotlin
@@ -240,7 +260,7 @@ val rows = orm.queryRunner("main").use { it.query("select holder, balance from d
 - A runner belongs to one thread at a time. MongoDB does not offer one: use `transaction { }` there.
 
 <Callout type="note" title="Not in the query builder yet">
-Subqueries, row locks, ordering by a joined property, grouped queries on MongoDB, and update and delete builders are still to come. Use `@SqlQuery`, `@NativeQuery` or a query runner for them in the meantime.
+Subqueries, ordering by a joined property, and grouped queries on MongoDB are still to come. Use `@SqlQuery`, `@NativeQuery` or a query runner for them in the meantime. There is no separate insert builder: `insert`, `insertAll` and `upsert` cover it.
 </Callout>
 
 ## Query caching
@@ -316,6 +336,26 @@ Against a real PostgreSQL, and Redis where it is running: a marked query is read
 <Callout type="note" title="Performance">
 Against hand-written JDBC on PostgreSQL the ORM was indistinguishable at the resolution measured. See [Benchmarks](/docs/reference/benchmarks).
 </Callout>
+
+## Units of work
+
+`UnitOfWork` collects changes and writes them together on `flush()`:
+
+```kotlin
+val uow = UnitOfWork(transactionManagers.get("main"))
+val order = uow.persist(orders, Order(customerId = id, total = 40))        // queued, nothing written yet
+uow.persist(stock, stock.findById("A1")!!.copy(qty = 9))
+uow.remove(carts, cart)
+uow.flush()                                                              // runs everything in ONE transaction
+order.get()                                                              // the saved order, with its generated id
+```
+
+- **All or nothing.** If one write fails, none is applied and the queue is kept so you can inspect it.
+- **Identity map.** `uow.find(repo, id)` returns the same instance for the same id during the unit's life.
+- Entities are immutable data classes, so there is **no automatic change detection**: you `persist` the changed copy (`copy(qty = 9)`).
+- A unit is for one piece of work (a request) and is not thread-safe.
+
+`@Transactional` still groups writes in a method; use `UnitOfWork` when the writes are decided across several calls.
 
 ## Column options like TypeORM
 

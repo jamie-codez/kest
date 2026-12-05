@@ -39,7 +39,7 @@ import kotlin.test.assertTrue
 @Controller("/cats") class NestCatsController {
     @Get fun list(): String = "cats"
     @Get("/secret") fun secret(): String = "hidden"
-    @Get("/{id}") fun one(@Param("id") id: String): String = "cat $id"
+    @Get("/{id}") fun one(@PathParam("id") id: String): String = "cat $id"
 }
 
 @Controller("/dogs") class NestDogsController {
@@ -49,7 +49,7 @@ import kotlin.test.assertTrue
 
 @Controller("/files") class NestFilesController {
     @Get fun index(): String = "files"
-    @Get("/{name}") fun one(@Param("name") name: String): String = name
+    @Get("/{name}") fun one(@PathParam("name") name: String): String = name
 }
 
 @Controller("/health") class NestHealthController { @Get fun ok(): String = "ok" }
@@ -91,14 +91,14 @@ class NestErrorsApp
 enum class NestColor { RED, GREEN }
 
 @Controller("/parse") class NestParseController {
-    @Get("/int/{id}") fun int(@Param("id", ParseIntPipe::class) id: Int): String = "int ${id + 1}"
-    @Get("/float") fun float(@Query("v", ParseFloatPipe::class) v: Double): String = "float $v"
-    @Get("/flag") fun flag(@Query("on", ParseBoolPipe::class) on: Boolean): String = "flag $on"
-    @Get("/uuid/{id}") fun uuid(@Param("id", ParseUUIDPipe::class) id: UUID): String = "uuid $id"
-    @Get("/color") fun color(@Query("c", ParseEnumPipe::class) c: NestColor): String = "color ${c.name}"
-    @Get("/list") fun list(@Query("ids", ParseArrayPipe::class) ids: List<Int>): String = "list ${ids.sum()}"
-    @Get("/day") fun day(@Query("d", ParseDatePipe::class) d: LocalDate): String = "day $d"
-    @Get("/optional") fun optional(@Query("n", ParseIntPipe::class, defaultValue = "7") n: Int): String = "n $n"
+    @Get("/int/{id}") fun int(@PathParam("id", ParseIntPipe::class) id: Int): String = "int ${id + 1}"
+    @Get("/float") fun float(@QueryParam("v", ParseFloatPipe::class) v: Double): String = "float $v"
+    @Get("/flag") fun flag(@QueryParam("on", ParseBoolPipe::class) on: Boolean): String = "flag $on"
+    @Get("/uuid/{id}") fun uuid(@PathParam("id", ParseUUIDPipe::class) id: UUID): String = "uuid $id"
+    @Get("/color") fun color(@QueryParam("c", ParseEnumPipe::class) c: NestColor): String = "color ${c.name}"
+    @Get("/list") fun list(@QueryParam("ids", ParseArrayPipe::class) ids: List<Int>): String = "list ${ids.sum()}"
+    @Get("/day") fun day(@QueryParam("d", ParseDatePipe::class) d: LocalDate): String = "day $d"
+    @Get("/optional") fun optional(@QueryParam("n", ParseIntPipe::class, defaultValue = "7") n: Int): String = "n $n"
 }
 
 @Module(imports = [JacksonJsonModule::class], controllers = [NestParseController::class])
@@ -146,7 +146,7 @@ class NestWhoApp
 }
 
 @Controller("/global") class NestGlobalController {
-    @Get("/echo") fun echo(@Query("q") q: String): String = "[$q]"
+    @Get("/echo") fun echo(@QueryParam("q") q: String): String = "[$q]"
     @Get("/ping") fun ping(): String = "pong"
 }
 
@@ -195,7 +195,7 @@ data class NestProblem(val statusCode: Int, val message: String)
 @Controller("/users") @ApiTag("Users", "Accounts.") @io.kest.http.Authenticated
 class NestUsersController {
     /** Looks a user up. */
-    @Get("/{id}") fun one(@Param id: String): NestUser = NestUser("ann", "ann@acme.test", null)
+    @Get("/{id}") fun one(@PathParam id: String): NestUser = NestUser("ann", "ann@acme.test", null)
 
     @ApiOperation(
         summary = "Create a user",

@@ -1,7 +1,7 @@
 package io.kest.orm
 
 /**
- * Collect changes, then apply them together: the useful core of MikroORM's `EntityManager.flush()`.
+ * Collect changes, then apply them together: the core of a unit of work: queued writes applied together on `flush()`.
  * Nothing is written until [flush], which runs everything in order in ONE transaction, so either all of it happens or none of it does.
  * ```
  * val uow = UnitOfWork(transactionManagers.get("main"))

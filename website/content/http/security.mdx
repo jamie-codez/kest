@@ -101,7 +101,7 @@ class OrdersController {
 @Controller("/admin")
 class AdminController {
     @Get("/stats") fun stats() = ...                   // open
-    @Authenticated @Roles("admin") @Delete("/{id}") fun remove(@Param id: String) = ...   // only this one is protected
+    @Authenticated @Roles("admin") @Delete("/{id}") fun remove(@PathParam id: String) = ...   // only this one is protected
 }
 ```
 

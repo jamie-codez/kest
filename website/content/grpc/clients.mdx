@@ -1,0 +1,139 @@
+---
+title: "Clients"
+description: "GrpcClient in full: plaintext and TLS, headers, the four call types with their timeouts, the typed stub, round-robin targets, and closing a client."
+---
+{/* gen-pages */}
+
+`GrpcClient` calls a gRPC service from Kotlin. It takes the `.proto` schema, so the calls are checked against the file, and it converts your classes to and from messages with the application's codec. Every example here runs in the Kest test suite.
+
+## Creating a client
+
+```kotlin
+val schema = ProtoSchema.load("src/main/proto/notes.proto")
+
+// plaintext, for a server on the same network or in development
+val client = GrpcClient("localhost", 9090, schema) { app.get(Codec::class) }
+
+// TLS, trusting your CA
+val secure = GrpcClient("api.example.com", 8443, schema,
+    GrpcClientTls(trustCerts = File("ca.crt"))) { app.get(Codec::class) }
+
+// mutual TLS: your own certificate and key as well
+val mutual = GrpcClient("api.example.com", 8443, schema,
+    GrpcClientTls(File("ca.crt"), File("client.crt"), File("client.key"))) { app.get(Codec::class) }
+```
+
+The last argument is a lambda that returns the codec, so the client uses the application's JSON codec. A `GrpcClientTls` with no arguments trusts the JDK's root certificates.
+
+A client for a name that several hosts share, or for any target grpc resolves itself:
+
+```kotlin
+GrpcNames.update("notes", "10.0.0.5:9090", "10.0.0.6:9090")
+val spread = GrpcClient.forTarget("kest:///notes", schema, { app.get(Codec::class) })
+
+val dns = GrpcClient.forTarget("dns:///api.internal:9090", schema, { app.get(Codec::class) })
+```
+
+Calls to a `kest:///` name are spread over its hosts with round-robin, and changing the hosts with `GrpcNames.update` takes effect without restarting the client. The details are in [gRPC (messaging)](/docs/messaging/grpc#names-and-load-balancing).
+
+## Headers
+
+```kotlin
+client.headers["authorization"] = "Bearer $token"      // sent with every call
+
+client.unary<Note>("Notes", "Create", NewNote("a", "b"),
+    headers = mapOf("x-owner" to "ann"))               // sent with this call too
+```
+
+## Unary
+
+```kotlin
+// the type is given as a type argument
+val note = client.unary<Note>("Notes", "Get", NoteId("n1"))
+
+// with a timeout
+val quick = client.unary<Note>("Notes", "Get", NoteId("n1"), timeout = Duration.ofSeconds(2))
+```
+
+## Server streaming
+
+`serverStream` returns an `Iterator`, which waits for the server on each `next()`.
+
+```kotlin
+val versions: List<String> = client.serverStream<Note>("Notes", "Watch", NoteId("n1"))
+    .asSequence().map { it.body }.toList()
+
+// one message at a time, stopping early when you have enough
+val notes = client.serverStream<Note>("Notes", "Watch", NoteId("n1"))
+while (notes.hasNext()) {
+    val note = notes.next()
+    println(note.body)
+}
+```
+
+## Client streaming
+
+```kotlin
+val ack = client.clientStream<Ack>("Notes", "ImportAll",
+    listOf(NewNote("a", "1"), NewNote("b", "2")))
+```
+
+## Bidirectional
+
+```kotlin
+val edit = client.bidi<Note>("Notes", "Edit")
+edit.send(note)
+edit.finish()                                  // done sending
+
+while (true) {
+    val next = edit.receive() ?: break         // null when the server has finished
+    println(next.title)
+}
+```
+
+`receive(timeout)` waits for the next reply. It throws when no reply comes within the timeout, and it throws the server's error when the call failed.
+
+## The typed stub
+
+```kotlin
+interface NotesStub {
+    fun get(req: NoteId): Note
+    fun watch(req: NoteId): Sequence<Note>
+    fun importAll(notes: Iterable<NewNote>): Ack
+}
+
+val notes = client.stub<NotesStub>("Notes")
+notes.get(NoteId("n1")).title
+notes.importAll(listOf(NewNote("only", "one"))).count      // 1
+```
+
+Stubs are described in [Call types](/docs/grpc/call-types#typed-stubs).
+
+## Errors
+
+A call the server rejects throws `RpcException`:
+
+```kotlin
+try {
+    client.unary<Note>("Notes", "Get", NoteId("zz"))
+} catch (e: RpcException) {
+    e.status    // 404: an HTTP-like status, see Errors and status codes
+    e.message   // "no note zz"
+}
+```
+
+The status is an HTTP-like number, not the gRPC code, so one table covers both transports. The mapping is on [Errors and status codes](/docs/grpc/errors).
+
+## Closing
+
+A client owns its channel. Close it when you are done, or use `use`:
+
+```kotlin
+GrpcClient("localhost", 9090, schema) { app.get(Codec::class) }.use { c ->
+    c.unary<Note>("Notes", "Get", NoteId("n1"))
+}
+```
+
+## Calling from outside Kotlin
+
+Any gRPC library can call the native port with the same `.proto` file. Browsers call [gRPC-Web](/docs/grpc/grpc-web). A tool such as `grpcurl` can call either one, given the file or reflection.

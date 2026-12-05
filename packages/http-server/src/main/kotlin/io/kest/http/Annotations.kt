@@ -20,19 +20,19 @@ annotation class Delete(val value: String = "")
 // Parameter binding. `name` defaults to the parameter's own name (Java users: pass it explicitly).
 
 /**
- * Path variable: `@Get("/{id}") fun get(@Param id: UUID)`. Checked against the route path at compile time.
+ * Path variable: `@Get("/{id}") fun get(@PathParam id: UUID)`. Checked against the route path at compile time.
  * [pipes] run on this value only, before the global pipes, as NestJS's `@Param('id', ParseIntPipe)`. They receive the raw text and return the
- * value the handler takes, so the parameter's type must be the pipe's output (`@Param("id", ParseIntPipe::class) id: Int`).
+ * value the handler takes, so the parameter's type must be the pipe's output (`@PathParam("id", ParseIntPipe::class) id: Int`).
  */
 @Target(AnnotationTarget.VALUE_PARAMETER) @Retention(AnnotationRetention.RUNTIME)
-annotation class Param(val value: String = "", vararg val pipes: kotlin.reflect.KClass<out Pipe> = [])
+annotation class PathParam(val value: String = "", vararg val pipes: kotlin.reflect.KClass<out Pipe> = [])
 
 /**
  * Query string value. A nullable parameter is optional; a non-null one is required (400 if missing). [defaultValue] is used when the value is
- * missing (NestJS `DefaultValuePipe`), and [pipes] run on the raw text like those of [Param]: `@Query("page", ParseIntPipe::class, defaultValue = "1") page: Int`.
+ * missing (NestJS `DefaultValuePipe`), and [pipes] run on the raw text like those of [PathParam]: `@QueryParam("page", ParseIntPipe::class, defaultValue = "1") page: Int`.
  */
 @Target(AnnotationTarget.VALUE_PARAMETER) @Retention(AnnotationRetention.RUNTIME)
-annotation class Query(val value: String = "", vararg val pipes: kotlin.reflect.KClass<out Pipe> = [], val defaultValue: String = NO_DEFAULT)
+annotation class QueryParam(val value: String = "", vararg val pipes: kotlin.reflect.KClass<out Pipe> = [], val defaultValue: String = NO_DEFAULT)
 
 @Target(AnnotationTarget.VALUE_PARAMETER) @Retention(AnnotationRetention.RUNTIME)
 annotation class Header(val value: String = "", val defaultValue: String = NO_DEFAULT)

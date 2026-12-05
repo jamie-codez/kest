@@ -74,9 +74,9 @@ class DocsGraphQLTest {
 @Controller("/products") class DocProducts {
     @Get fun list(): List<String> = listOf("a")
     @ApiBearerAuth @Post fun create(): String = "created"
-    @Role("ADMIN") @Delete("/{id}") fun remove(@Param("id") id: Long): String = "removed $id"
+    @Role("ADMIN") @Delete("/{id}") fun remove(@PathParam("id") id: Long): String = "removed $id"
     @Authenticated @Get("/me") fun me(): String = "me"
-    @ApiHidden @Get("/debug/{id}") fun debug(@Param("id") id: Long): String = "debug $id"
+    @ApiHidden @Get("/debug/{id}") fun debug(@PathParam("id") id: Long): String = "debug $id"
 }
 
 @Controller("/internal") @ApiHidden class DocInternal {
@@ -170,7 +170,7 @@ class DocsWebSocketTest {
     @Test fun `the interceptor example acknowledges messages and refuses the sixth in a second`() {
         val m = Testing.createModule<DocWsApp> { import(WebSocketModule.forRoot()) }
         val s = m.startHttp(NettyHttpAdapter(0)) { useWebSockets() }
-        val client = DocFrames(URI("ws://localhost:${s.port}/doc-chat?token=admin-token"))
+        val client = DocFrames(URI("ws://127.0.0.1:${s.port}/doc-chat?token=admin-token"))
         try {
             client.send("""{"event":"shout","data":"hello"}""")
             assertEquals("""{"event":"shout","data":"HELLO"}""", client.next(), "the return value is the acknowledgement")

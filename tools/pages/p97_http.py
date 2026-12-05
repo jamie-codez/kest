@@ -83,7 +83,7 @@ A **cookie** is a small value your server asks the browser to remember and **sen
 class PrefsController {
     @Get fun read(@Cookie("theme") theme: String?): String = theme ?: "light"                          // a request cookie, null if absent
 
-    @Post fun save(@Query theme: String, ctx: HttpContext) {
+    @Post fun save(@QueryParam theme: String, ctx: HttpContext) {
         ctx.setCookie(ResponseCookie("theme", theme, maxAge = Duration.ofDays(365), httpOnly = false, secure = true, sameSite = "Lax"))
     }
 }
@@ -142,7 +142,7 @@ app.http(adapter) { useSession { cookieName = "app.sid"; ttl = Duration.ofHours(
 
 @Controller("/cart")
 class CartController {
-    @Post("/add") fun add(@Query item: String, session: Session): List<String> {
+    @Post("/add") fun add(@QueryParam item: String, session: Session): List<String> {
         val items = (session["items"] as? List<*> ?: emptyList<Any>()) + item
         session["items"] = items                          // saved automatically when the response is sent
         return items.map { it.toString() }
@@ -338,7 +338,7 @@ class NotificationController(private val hub: NotificationHub) {
 
     /** One stream per open tab. The browser sends `Last-Event-ID` by itself when it reconnects. */
     @Get("/stream")
-    fun stream(@Query user: String, @Header("last-event-id", defaultValue = "0") lastId: Long): ResponseStream = SseStream { out ->
+    fun stream(@QueryParam user: String, @Header("last-event-id", defaultValue = "0") lastId: Long): ResponseStream = SseStream { out ->
         val subscription = hub.subscribe(user)
         try {
             var sent = lastId
@@ -456,7 +456,7 @@ The user is passed in the URL here. Replace it with the signed-in user from your
 
 ```kotlin
 @Get("/orders/{id}/track")
-fun track(@Param id: String) = SseStream { out ->
+fun track(@PathParam id: String) = SseStream { out ->
     var last = ""
     while (true) {
         val status = orders.statusOf(id)

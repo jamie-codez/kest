@@ -10,7 +10,7 @@ import kotlin.reflect.KClass
 import kotlin.reflect.KType
 
 // NestJS's built-in transformation pipes. Bind one to a parameter, the way NestJS binds them to `@Param('id', ParseIntPipe)`:
-//   @Get("/{id}") fun find(@Param("id", ParseIntPipe::class) id: Int) = ...
+//   @Get("/{id}") fun find(@PathParam("id", ParseIntPipe::class) id: Int) = ...
 // The pipe receives the raw text of the parameter and returns the value of the declared type. A text that does not fit answers 400, with
 // NestJS's message. Options such as `errorHttpStatusCode` have no equivalent: the status is always 400 (a missing value is answered by the binder).
 

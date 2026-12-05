@@ -52,7 +52,7 @@ class PipeController(private val greeting: Greeting) {
     @UseFilters(TeapotFilter::class) @Get("/teapot") fun teapot(): Echo = throw TeapotException("short and stout")
     @HttpCode(202) @SetHeader("x-custom", "yes") @Post("/accepted") fun accepted() = Echo("later")
     @Redirect("/pipe/wrapped", 301) @Get("/old") fun old() {}
-    @Get("/params") fun params(@Query ids: List<Int>, @Query(defaultValue = "10") limit: Int, @Header(defaultValue = "none") xtra: String) = "ids=$ids limit=$limit xtra=$xtra"
+    @Get("/params") fun params(@QueryParam ids: List<Int>, @QueryParam(defaultValue = "10") limit: Int, @Header(defaultValue = "none") xtra: String) = "ids=$ids limit=$limit xtra=$xtra"
     @Get("/ip") fun ip(@Ip ip: String) = if (ip.isNotEmpty()) "has-ip" else "no-ip"
     @Get("/cookie") fun cookie(@Cookie("seen") seen: String?, ctx: HttpContext): String {
         ctx.setCookie(ResponseCookie("seen", "yes please", httpOnly = true)); return "before=$seen"

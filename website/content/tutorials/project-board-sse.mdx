@@ -17,7 +17,7 @@ Everything is in `examples/tutorials/src/main/kotlin/tutorials/pm/`.
 
 ```kotlin
 @Get("/{id}/events")
-fun events(@Param("id") id: String, @Header("last-event-id", defaultValue = "0") lastId: Long): ResponseStream {
+fun events(@PathParam("id") id: String, @Header("last-event-id", defaultValue = "0") lastId: Long): ResponseStream {
     board.project(id)   // refuse an unknown project here, before the stream has started
     return SseStream { out ->
         val (missed, queue) = board.subscribe(id, lastId)

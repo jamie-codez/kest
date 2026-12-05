@@ -157,7 +157,7 @@ package demo
 
 @Controller("/")
 class HelloController {
-    @Get fun hello(@Query name: String?): Map<String, String> = mapOf("message" to "Hello, ${name ?: "world"}!")
+    @Get fun hello(@QueryParam name: String?): Map<String, String> = mapOf("message" to "Hello, ${name ?: "world"}!")
 }
 
 @Module(imports = [JacksonJsonModule::class], controllers = [HelloController::class])
@@ -222,7 +222,7 @@ import org.jetbrains.annotations.Nullable;
 @Controller("/")
 public class HelloController {
     @Get
-    public Map<String, String> hello(@Query("name") @Nullable String name) {      // name the parameter (Java does not keep names); @Nullable makes it optional
+    public Map<String, String> hello(@QueryParam("name") @Nullable String name) {      // name the parameter (Java does not keep names); @Nullable makes it optional
         return Map.of("message", "Hello, " + (name == null ? "world" : name) + "!");
     }
 }
@@ -295,7 +295,7 @@ Not covered on the start-up path today: the ORM and other processor-generated pa
 | | Kotlin | Java |
 |---|---|---|
 | nullable parameters are optional | `String?` | `@Nullable` |
-| parameter names in routes | automatic | write `@Param("id")` / `@Query("name")` (Java does not keep names) |
+| parameter names in routes | automatic | write `@PathParam("id")` / `@QueryParam("name")` (Java does not keep names) |
 | coroutines | yes | handlers are blocking (virtual threads make that cheap) |
 | data classes and `copy` for entities | yes | classes or records (relations are not supported on records) |
 | extra build setup | none | the Kotlin Gradle plugin as a host for KSP |
@@ -324,7 +324,7 @@ Start it with `Kest.run(AppModule.class)`: Kest finds the module's descriptor th
 
 Two rules are different from Kotlin, because Scala and Groovy do not keep parameter names:
 
-- **Name every route parameter**: `@Param("id")`, `@Query("limit")`, `@Header("x-key")`. Kest tells you which method is missing a name.
+- **Name every route parameter**: `@PathParam("id")`, `@QueryParam("limit")`, `@Header("x-key")`. Kest tells you which method is missing a name.
 - **A parameter is optional** when it is a `java.util.Optional`, or carries any annotation called `Nullable`.
 
 ## Scala
@@ -336,7 +336,7 @@ case class NewBook(@(NotBlank @field) title: String, @(Min @field)(1) pages: Int
 
 @Controller("/books")
 class BookController(library: Library) {
-  @Get("/{id}") def find(@Param("id") id: Int, @Query("verbose") verbose: java.util.Optional[java.lang.Boolean]): String = s"book $id"
+  @Get("/{id}") def find(@PathParam("id") id: Int, @QueryParam("verbose") verbose: java.util.Optional[java.lang.Boolean]): String = s"book $id"
   @Post("") @HttpCode(201) def add(@Validated(groups = Array[Class[_]]()) @Body book: NewBook): java.util.Map[String, Int] = ...
 }
 
@@ -355,7 +355,7 @@ class NewNote { @NotBlank String text; @Min(1L) int priority }
 class NoteController {
     private final Notes notes
     NoteController(Notes notes) { this.notes = notes }
-    @Get("/{id}") String find(@Param("id") int id, @Query("tag") String tag) { "note $id" }
+    @Get("/{id}") String find(@PathParam("id") int id, @QueryParam("tag") String tag) { "note $id" }
     @Post("") @HttpCode(201) Map<String, Integer> add(@Validated @Body NewNote note) { [total: notes.add(note)] }
 }
 

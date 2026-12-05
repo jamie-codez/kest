@@ -29,7 +29,7 @@ class NotesApiTest {
     @Test fun `sign up, log in, keep notes private, refresh, and refuse what must be refused`() {
         val app = notesApp()
         val server = app.serveNotes(JdkHttpAdapter(0))
-        val base = "http://localhost:${server.port}"
+        val base = "http://127.0.0.1:${server.port}"
         try {
             val signup = call(base, "POST", "/auth/signup", """{"email":"ann@example.com","password":"correct horse"}""")
             assertEquals(201, signup.status, signup.body)

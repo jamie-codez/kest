@@ -52,7 +52,7 @@ class PipelineTest {
     private fun each(check: (call: (String, String, Map<String, String>, ByteArray?) -> Res, engine: String) -> Unit) {
         servers.forEachIndexed { i, s ->
             val call = { method: String, path: String, headers: Map<String, String>, body: ByteArray? ->
-                val b = HttpRequest.newBuilder(URI("http://localhost:${s.port}$path")).method(method, if (body == null) HttpRequest.BodyPublishers.noBody() else HttpRequest.BodyPublishers.ofByteArray(body))
+                val b = HttpRequest.newBuilder(URI("http://127.0.0.1:${s.port}$path")).method(method, if (body == null) HttpRequest.BodyPublishers.noBody() else HttpRequest.BodyPublishers.ofByteArray(body))
                 headers.forEach { (k, v) -> b.header(k, v) }
                 val r = client.send(b.build(), HttpResponse.BodyHandlers.ofByteArray())
                 Res(r.statusCode(), r.body(), r.headers())
@@ -140,7 +140,7 @@ class PipelineTest {
     }
 
     @Test fun `NonBlocking routes run on the I-O thread, the rest on virtual threads when the JVM has them, and blocking middleware disables the shortcut`() {
-        fun threadOf(port: Int, path: String) = client.send(HttpRequest.newBuilder(URI("http://localhost:$port$path")).build(), HttpResponse.BodyHandlers.ofString()).body()
+        fun threadOf(port: Int, path: String) = client.send(HttpRequest.newBuilder(URI("http://127.0.0.1:$port$path")).build(), HttpResponse.BodyHandlers.ofString()).body()
         // virtual threads exist from Java 21; on Java 11 to 20 the same work runs on a platform thread
         val virtual = if (Threads.virtualThreadsAvailable) "true" else "false"
         fun app(configure: HttpConfig.() -> Unit): Pair<io.kest.core.Container, RunningServer> {
@@ -170,9 +170,9 @@ class PipelineTest {
         val c = Kest.create<PipeModule> { provide<Greeting> { Greeting("x") } }
         val s = c.http(JdkHttpAdapter(0)) { enableVersioning(Versioning(VersioningType.HEADER, defaultVersion = "1")); setGlobalPrefix("api") }
         try {
-            fun v(h: String?) = client.send(HttpRequest.newBuilder(URI("http://localhost:${s.port}/api/items")).also { if (h != null) it.header("x-api-version", h) }.build(), HttpResponse.BodyHandlers.ofString()).body()
+            fun v(h: String?) = client.send(HttpRequest.newBuilder(URI("http://127.0.0.1:${s.port}/api/items")).also { if (h != null) it.header("x-api-version", h) }.build(), HttpResponse.BodyHandlers.ofString()).body()
             assertEquals("v1", v("1")); assertEquals("v2", v("2")); assertEquals("v1", v(null), "default version")
-            assertEquals(404, client.send(HttpRequest.newBuilder(URI("http://localhost:${s.port}/items")).build(), HttpResponse.BodyHandlers.ofString()).statusCode())
+            assertEquals(404, client.send(HttpRequest.newBuilder(URI("http://127.0.0.1:${s.port}/items")).build(), HttpResponse.BodyHandlers.ofString()).statusCode())
         } finally { s.stop(); c.close() }
     }
 }

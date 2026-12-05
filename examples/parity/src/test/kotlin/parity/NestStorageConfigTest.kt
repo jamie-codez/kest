@@ -48,12 +48,12 @@ class UploadPolicyModule
 // ---- the controller that uses both -------------------------------------------------------------------------------------
 
 @Controller("/uploads") class UploadController(private val storage: StorageService, private val policy: UploadPolicy) {
-    @Post("/{name}") fun put(@Param("name") name: String, @Query("text") text: String): String {
+    @Post("/{name}") fun put(@PathParam("name") name: String, @QueryParam("text") text: String): String {
         if (!policy.accepts(text.length)) throw HttpException(413, "File too large")
         storage.put(name, text.toByteArray())
         return "stored $name"
     }
-    @Get("/{name}") fun get(@Param("name") name: String): String =
+    @Get("/{name}") fun get(@PathParam("name") name: String): String =
         storage.get(name)?.readBytes()?.toString(Charsets.UTF_8) ?: throw NotFoundException("No file $name")
 }
 

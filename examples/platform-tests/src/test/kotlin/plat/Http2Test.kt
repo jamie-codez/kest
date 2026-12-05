@@ -19,7 +19,7 @@ import kotlin.test.*
 class EchoBody(val text: String = "", val n: Int = 0)
 @Controller("/h2")
 class H2Controller {
-    @Get("/hello") fun hello(@Query(defaultValue = "world") name: String) = "hello $name"
+    @Get("/hello") fun hello(@QueryParam(defaultValue = "world") name: String) = "hello $name"
     @Post("/echo") fun echo(@Body body: EchoBody) = mapOf("text" to body.text.uppercase(), "n" to body.n + 1)
     @Get("/big") fun big(): String = "x".repeat(200_000)
     @Get("/missing") fun missing(): String = throw NotFoundException("nope")
@@ -33,22 +33,22 @@ class Http2Test {
         val m = Testing.createModule<H2App>(); val s = m.startHttp(NettyHttpAdapter(0, http2 = true))
         try {
             val h2 = HttpClient.newBuilder().version(HttpClient.Version.HTTP_2).build()
-            val first = get(h2, "http://localhost:${s.port}/h2/hello?name=Ann")
+            val first = get(h2, "http://127.0.0.1:${s.port}/h2/hello?name=Ann")
             assertEquals(200, first.statusCode()); assertEquals("hello Ann", first.body())
             // the JDK client upgrades with `Upgrade: h2c`; later requests on the connection are HTTP/2 streams
-            val second = get(h2, "http://localhost:${s.port}/h2/hello")
+            val second = get(h2, "http://127.0.0.1:${s.port}/h2/hello")
             assertEquals(HttpClient.Version.HTTP_2, second.version(), "served over HTTP/2"); assertEquals("hello world", second.body())
 
-            val post = h2.send(JReq.newBuilder(URI("http://localhost:${s.port}/h2/echo")).header("content-type", "application/json").POST(JReq.BodyPublishers.ofString("""{"text":"abc","n":41}""")).build(), JRes.BodyHandlers.ofString())
+            val post = h2.send(JReq.newBuilder(URI("http://127.0.0.1:${s.port}/h2/echo")).header("content-type", "application/json").POST(JReq.BodyPublishers.ofString("""{"text":"abc","n":41}""")).build(), JRes.BodyHandlers.ofString())
             assertEquals(201, post.statusCode()); assertTrue("\"ABC\"" in post.body() && "42" in post.body(), post.body())
-            assertEquals(404, get(h2, "http://localhost:${s.port}/h2/missing").statusCode()); assertEquals(200_000, get(h2, "http://localhost:${s.port}/h2/big").body().length, "a large body")
+            assertEquals(404, get(h2, "http://127.0.0.1:${s.port}/h2/missing").statusCode()); assertEquals(200_000, get(h2, "http://127.0.0.1:${s.port}/h2/big").body().length, "a large body")
 
-            val results = (1..50).map { i -> h2.sendAsync(JReq.newBuilder(URI("http://localhost:${s.port}/h2/hello?name=u$i")).build(), JRes.BodyHandlers.ofString()) }.map { it.join() }
+            val results = (1..50).map { i -> h2.sendAsync(JReq.newBuilder(URI("http://127.0.0.1:${s.port}/h2/hello?name=u$i")).build(), JRes.BodyHandlers.ofString()) }.map { it.join() }
             assertEquals((1..50).map { "hello u$it" }, results.map { it.body() }, "fifty concurrent streams, each answered correctly")
 
             // an HTTP/1.1 client is unaffected
             val h1 = HttpClient.newBuilder().version(HttpClient.Version.HTTP_1_1).build()
-            val r1 = get(h1, "http://localhost:${s.port}/h2/hello?name=old"); assertEquals(HttpClient.Version.HTTP_1_1, r1.version()); assertEquals("hello old", r1.body())
+            val r1 = get(h1, "http://127.0.0.1:${s.port}/h2/hello?name=old"); assertEquals(HttpClient.Version.HTTP_1_1, r1.version()); assertEquals("hello old", r1.body())
         } finally { m.close() }
     }
 

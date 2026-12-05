@@ -18,11 +18,11 @@ Kest.run<AppModule> {
 ```kotlin
 @Controller("/avatars")
 class AvatarController(private val storage: StorageService) {
-    @Post("/{id}") fun upload(@Param("id") id: String, @FormFile("file") file: UploadedFile): Map<String, Any?> {
+    @Post("/{id}") fun upload(@PathParam("id") id: String, @FormFile("file") file: UploadedFile): Map<String, Any?> {
         storage.put("avatars/$id.png", file.bytes, file.contentType)
         return mapOf("url" to storage.signedUrl("avatars/$id.png"))              // S3: a link that works for 15 minutes; local disk: null
     }
-    @Get("/{id}") fun download(@Param("id") id: String): StreamableFile {
+    @Get("/{id}") fun download(@PathParam("id") id: String): StreamableFile {
         val file = storage.get("avatars/$id.png") ?: throw NotFoundException()
         return StreamableFile(file.stream, file.info.contentType ?: "application/octet-stream")       // streamed, not read into memory
     }
@@ -417,7 +417,7 @@ class OrdersController {
     @Get fun mine(): List<Order> = ...                                 // open in the docs: no token listed
 
     @ApiBearerAuth @Get("/{id}")
-    fun one(@Param("id") id: Long): Order = ...                        // secured
+    fun one(@PathParam("id") id: Long): Order = ...                        // secured
 
     @Roles("CUSTOMER", "ADMIN") @Get("/mine/summary")
     fun summary(): Summary = ...                                       // secured: @Roles implies it
@@ -446,7 +446,7 @@ The built-in reference site's **Authorize** button sends a bearer token. The oth
 `examples/platform-tests/src/test/kotlin/plat/OpenApiSecurityTest.kt` declares every scheme, then checks that each one appears in the export and that a secured endpoint lists all of them.
 ''' + more(("Decorators", "openapi/decorators"), ("Authentication", "security/authentication")))
 
-# ------------------------------------------------------------------ Drizzle / MikroORM
+# ------------------------------------------------------------------ Drizzle
 page("data/drizzle", "Drizzle", "A typed query builder, checked by the compiler.", '''
 Drizzle is a TypeScript query builder. The Kotlin equivalent is a **typed query DSL** over your entities: conditions use property references, so a typo or a wrong type is a compile error, and values are always bound as parameters (never concatenated into SQL).
 
@@ -479,27 +479,7 @@ val slice = orders.querySlice(PageRequest.of(1, 20)) { where(Order::customerId w
 Works on PostgreSQL, MySQL and MongoDB with the same code.
 
 **Not built:** joins and projections in the DSL (use relations, `@Query` or native SQL for those) and a schema-as-code definition: entities stay annotated Kotlin classes, from which the processor generates the mapping at build time.
-''' + more(("TypeORM (ORM basics)", "data/orm"), ("Pagination", "data/pagination")))
-
-page("data/mikroorm", "MikroORM", "Collect changes, then flush them together.", '''
-MikroORM's `EntityManager` collects changes and writes them together on `flush()`. Kest has the same useful core as `UnitOfWork`:
-
-```kotlin
-val uow = UnitOfWork(transactionManagers.get("main"))
-val order = uow.persist(orders, Order(customerId = id, total = 40))        // queued, nothing written yet
-uow.persist(stock, stock.findById("A1")!!.copy(qty = 9))
-uow.remove(carts, cart)
-uow.flush()                                                              // runs everything in ONE transaction
-order.get()                                                              // the saved order, with its generated id
-```
-
-- **All or nothing.** If one write fails, none is applied and the queue is kept so you can inspect it.
-- **Identity map.** `uow.find(repo, id)` returns the same instance for the same id during the unit's life.
-- Entities are immutable data classes, so there is **no automatic change detection**: you `persist` the changed copy (`copy(qty = 9)`).
-- A unit is for one piece of work (a request) and is not thread-safe.
-
-`@Transactional` still groups writes in a method; use `UnitOfWork` when the writes are decided across several calls.
-''' + more(("Transactions", "data/transactions"), ("TypeORM (ORM basics)", "data/orm")))
+''' + more(("Persistence (ORM)", "data/orm"), ("Pagination", "data/pagination")))
 
 # ------------------------------------------------------------------ AI
 page("ai/overview", "Overview", "Call language models from your services, with tools and tests.", '''

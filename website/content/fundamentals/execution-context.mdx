@@ -35,8 +35,8 @@ class AuditGuard(private val audit: AuditLog) : Guard {
 
 @Controller("/payments") @UseGuards(AuditGuard::class)
 class PaymentsController {
-    @RequiresReason("refund requested by support") @Post("/{id}/refund") fun refund(@Param id: String) = ...
-    @Get("/{id}") fun find(@Param id: String) = ...                        // not audited
+    @RequiresReason("refund requested by support") @Post("/{id}/refund") fun refund(@PathParam id: String) = ...
+    @Get("/{id}") fun find(@PathParam id: String) = ...                        // not audited
 }
 ```
 

@@ -82,10 +82,10 @@ class UserController(private val users: UserService) { // Kest passes the servic
     @Post fun create(@Body body: CreateUserDto): UserDto = users.register(body)      // POST /users, JSON body -> object
 
     @Get("/{id}")                                       // GET /users/42
-    fun get(@Param id: String): UserDto =
+    fun get(@PathParam id: String): UserDto =
         users.find(id) ?: throw NotFoundException("user $id not found")                // becomes a 404 response
 
-    @Get fun list(@Query limit: Int?): List<UserDto> = emptyList()                      // GET /users?limit=10 (optional)
+    @Get fun list(@QueryParam limit: Int?): List<UserDto> = emptyList()                      // GET /users?limit=10 (optional)
 }
 ```
 
@@ -441,7 +441,7 @@ class ApiKeyGuard(private val keys: KeyService) : Guard {
 @Controller("/reports") @UseGuards(ApiKeyGuard::class)          // every route of the controller
 class ReportsController {
     @Get fun all() = ...                                          // needs the API key
-    @Get("/{id}") @UseGuards(AdminGuard::class) fun one(@Param id: String) = ...      // and this one also AdminGuard
+    @Get("/{id}") @UseGuards(AdminGuard::class) fun one(@PathParam id: String) = ...      // and this one also AdminGuard
 }
 
 app.http(adapter) { useGuards(ApiKeyGuard::class) }              // every route of the application
@@ -600,7 +600,7 @@ flowchart LR
 Most of what NestJS needs `ParseIntPipe`, `ParseUUIDPipe` and `DefaultValuePipe` for is done by the **parameter's type**:
 
 ```kotlin
-@Get("/{id}") fun get(@Param id: UUID, @Query limit: Int?, @Query(defaultValue = "1") page: Int) = ...
+@Get("/{id}") fun get(@PathParam id: UUID, @QueryParam limit: Int?, @QueryParam(defaultValue = "1") page: Int) = ...
 ```
 
 - `id: UUID`: anything that is not a UUID is a 400 with a message, before your code runs.
@@ -635,7 +635,7 @@ class SlugPipe : Pipe {
 
 ```kotlin
 app.http(adapter) { usePipes(TrimPipe::class, ValidationPipe::class) }                  // every parameter of every route, in this order
-@UsePipes(SlugPipe::class) @Get("/pages/{slug}") fun page(@Param slug: String) = ...     // one handler or controller
+@UsePipes(SlugPipe::class) @Get("/pages/{slug}") fun page(@PathParam slug: String) = ...     // one handler or controller
 @Post fun create(@Body @UsePipes(SlugPipe::class) dto: CreateDto) = ...                // one parameter
 ```
 

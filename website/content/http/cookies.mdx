@@ -11,7 +11,7 @@ A **cookie** is a small value your server asks the browser to remember and **sen
 class PrefsController {
     @Get fun read(@Cookie("theme") theme: String?): String = theme ?: "light"                          // a request cookie, null if absent
 
-    @Post fun save(@Query theme: String, ctx: HttpContext) {
+    @Post fun save(@QueryParam theme: String, ctx: HttpContext) {
         ctx.setCookie(ResponseCookie("theme", theme, maxAge = Duration.ofDays(365), httpOnly = false, secure = true, sameSite = "Lax"))
     }
 }
