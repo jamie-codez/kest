@@ -28,7 +28,7 @@ class GrpcRouterTest {
         val app = Kest.create<RouterModule>()
         val schema = ProtoSchema.load(proto)
         val server = app.grpc(0, schema)
-        val client = GrpcClient("localhost", server.port, schema) { app.get(Codec::class) }
+        val client = GrpcClient("127.0.0.1", server.port, schema) { app.get(Codec::class) }
         try {
             val reply = client.unary<HelloReply>("Greeter", "SayHello", HelloRequest("Ann", 1, emptyList(), Level.LOW))
             assertEquals("Ann via demo.Greeter.SayHello", reply.message, "the GrpcContext parameter names the service and the method")

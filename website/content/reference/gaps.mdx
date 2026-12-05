@@ -43,5 +43,5 @@ This is the short version of [Kest vs NestJS](/docs/reference/nestjs-comparison)
 - **Broker clusters**: a single-broker restart is tested for all five brokers, but failover inside a cluster is not.
 - **Real providers**: the social logins, the Anthropic and OpenAI APIs, a hosted OpenTelemetry backend, a real S3 or MinIO server (request signing is checked against AWS's published vectors), a real Apollo gateway, a real `next start` process behind the proxy and a real AWS Lambda were not exercised. Fake servers stand in for them in the tests.
 - **Load testing**: planned last and not done. Performance numbers are from one laptop, one run per cell, and not compared against other frameworks (see [Benchmarks](/docs/reference/benchmarks)).
-- **Publishing**: Maven Central needs signing and real javadocs; the POM metadata URL is a placeholder.
+- **Publishing**: Maven Central needs a verified group id (the packages use `io.kest.framework`), signed artifacts, and a release version (the packages are `0.1.0-SNAPSHOT`). The POM metadata and the javadoc jars are complete. Nothing has been published to Central.
 - **Skipped tests**: tests that need Docker services skip when a server is unreachable, so a run without `tools/test-infra.sh up all` proves less than the number of green tests suggests.

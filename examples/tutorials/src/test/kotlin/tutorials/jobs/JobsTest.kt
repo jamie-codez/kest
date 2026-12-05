@@ -33,7 +33,7 @@ class JobsTest {
     @Test fun `requests return at once, workers build them, and retries and the schedule run`() {
         val app = jobsApp()
         val server = app.serveJobs(JdkHttpAdapter(0))
-        val base = "http://localhost:${server.port}"
+        val base = "http://127.0.0.1:${server.port}"
         try {
             val accepted = call(base, "POST", "/reports", """{"owner":"ada"}""")
             assertEquals(202, accepted.first, accepted.second)

@@ -32,7 +32,7 @@ class PaymentsTest {
     @Test fun `a signed webhook marks the payment, a forged or stale one is refused, and a repeat is applied once`() {
         val app = paymentsApp()
         val server = app.servePayments(JdkHttpAdapter(0))
-        val base = "http://localhost:${server.port}"
+        val base = "http://127.0.0.1:${server.port}"
         try {
             val created = send(base, "/payments", """{"orderId":"o-1","amountCents":4500}""")
             assertEquals(201, created.first, created.second)

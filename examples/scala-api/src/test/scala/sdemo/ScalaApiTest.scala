@@ -13,7 +13,7 @@ class ScalaApiTest {
     val app = Kest.run(classOf[AppModule])
     val server = KestHttp.start(app, new JdkHttpAdapter(0), c => c.usePipes(classOf[io.kest.validation.ValidationPipe]))
     try {
-      val base = s"http://localhost:${server.getPort()}"
+      val base = s"http://127.0.0.1:${server.getPort()}"
       val http = HttpClient.newHttpClient()
       def call(m: String, p: String, body: String = null): HttpResponse[String] = http.send(
         HttpRequest.newBuilder(new URI(base + p)).header("Content-Type", "application/json")

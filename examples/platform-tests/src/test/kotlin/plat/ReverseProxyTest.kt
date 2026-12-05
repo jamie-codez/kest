@@ -40,7 +40,7 @@ class ReverseProxyTest {
             val page = s.get("/dashboard/settings?tab=billing&x=a%20b", mapOf("x-custom" to "yes"))
             assertEquals(200, page.status); assertEquals("yes", page.header("x-upstream"))
             assertTrue("GET /dashboard/settings?" in page.text && "tab=billing" in page.text && "x=a+b" in page.text, "path and query arrive: ${page.text}")
-            assertTrue("custom=yes" in page.text && "fwdProto=http" in page.text && "fwdHost=localhost" in page.text, "headers: ${page.text}")
+            assertTrue("custom=yes" in page.text && "fwdProto=http" in page.text && "fwdHost=127.0.0.1" in page.text, "headers: ${page.text}")
             val post = s.post("/form", "{\"a\":1}"); assertTrue("POST /form" in post.text && "body={\"a\":1}" in post.text, "a body is forwarded: ${post.text}")
             assertEquals(404, s.get("/gone").status, "the upstream's status is kept")
             val old = s.get("/old"); assertEquals(302, old.status); assertEquals("/new", old.header("location"), "redirects are passed on, not followed")

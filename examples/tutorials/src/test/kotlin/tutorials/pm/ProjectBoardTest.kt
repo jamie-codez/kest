@@ -46,7 +46,7 @@ class ProjectBoardTest {
     @Test fun `changes are pushed to the board and a reconnect replays what was missed`() {
         val app = projectBoardApp()
         val server = app.serveBoard(JdkHttpAdapter(0))
-        val base = "http://localhost:${server.port}"
+        val base = "http://127.0.0.1:${server.port}"
         try {
             val project = Regex("\"id\":\"([^\"]+)\"").find(call(base, "POST", "/projects", """{"name":"Launch"}""").second)!!.groupValues[1]
 

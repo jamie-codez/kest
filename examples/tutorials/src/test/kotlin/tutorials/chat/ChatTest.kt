@@ -40,7 +40,7 @@ class ChatTest {
     @Test fun `presence, relay to the others, and a refused connection`() {
         val app = chatApp()
         val server = app.serveChat(NettyHttpAdapter(0))
-        val base = "ws://localhost:${server.port}/chat"
+        val base = "ws://127.0.0.1:${server.port}/chat"
         try {
             val gateway = app.get(io.kest.websocket.WsServer::class)
             // the handshake returns before the server has run handleConnection, so wait until each person is in the lobby
