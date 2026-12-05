@@ -284,8 +284,11 @@ class MessageRouter(
                 meta.context != null && kind != null && kind.isInstance(meta.context) -> meta.context
                 p.annotations.any { it is Payload } -> {
                     val name = (p.annotations.first { it is Payload } as Payload).value
-                    val whole = if (dataJson == "null") null else Json.parseObject(dataJson)
-                    val part = if (name.isEmpty()) dataJson else Json.stringify(whole?.get(name))
+                    // the whole payload may be any JSON value (a list, a number, an object); only a named field needs it to be an object
+                    val part = if (name.isEmpty()) dataJson else {
+                        val whole = if (dataJson == "null") null else Json.parseObject(dataJson)
+                        Json.stringify(whole?.get(name))
+                    }
                     decodeArg(part, p, pipeCtx)
                 }
                 !payloadUsed -> { payloadUsed = true; decodeArg(dataJson, p, pipeCtx) }

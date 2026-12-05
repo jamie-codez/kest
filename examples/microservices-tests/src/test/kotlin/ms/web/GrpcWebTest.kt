@@ -18,13 +18,13 @@ import kotlin.test.assertEquals
 import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 
-// The same @Router / @GrpcMethod handlers the native gRPC server serves, reached over HTTP as gRPC-Web.
+// The same @GrpcRouter / @GrpcMethod handlers the native gRPC server serves, reached over HTTP as gRPC-Web.
 data class WebHello(val name: String)
 data class WebReply(val message: String)
 data class WebCount(val upTo: Int)
 data class WebNum(val value: Long)
 
-@Router class WebGreeter {
+@GrpcRouter class WebGreeter {
     @GrpcMethod("Greeter", "SayHello") fun sayHello(req: WebHello, meta: GrpcMetadata) = WebReply("Hello ${req.name} trace=${meta.headers["x-trace"]}")
     @GrpcMethod("Greeter", "Count") fun count(req: WebCount): Sequence<WebNum> = (1..req.upTo).asSequence().map { WebNum(it.toLong()) }
     @GrpcMethod("Greeter", "Sum") fun sum(numbers: Sequence<WebNum>): WebNum = WebNum(numbers.sumOf { it.value })

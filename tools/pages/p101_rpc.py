@@ -7,10 +7,10 @@ page("rpc/overview", "RPC", "tRPC-style procedures for Kotlin: a function is the
 **RPC** is the style tRPC made popular. You write a function, its input and output types are the contract, and the client calls it by name and gets those types back, with no schema file. tRPC does this for TypeScript on both ends. Kest does it with a Kotlin backend, and gives a TypeScript client the same types.
 
 ```kotlin
-@RpcRouter("todos")
+@Router("todos")
 class TodoRouter(private val store: TodoStore) {
-    @Procedure fun byId(input: TodoId): Todo? = store.find(input.id)                    // query: GET
-    @Procedure(mutation = true) fun add(input: NewTodo): Todo = store.add(input)        // mutation: POST
+    @Query fun byId(input: TodoId): Todo? = store.find(input.id)                    // query: GET
+    @Mutation fun add(input: NewTodo): Todo = store.add(input)        // mutation: POST
 }
 
 @Module(imports = [JacksonJsonModule::class], providers = [TodoRouter::class, TodoStore::class])
@@ -36,7 +36,7 @@ RPC is deliberately small: request and response, no streams, one input per proce
 
 ## What is in this section
 
-- [Routers and procedures](/docs/rpc/procedures): `@RpcRouter`, `@Procedure`, naming, inputs and outputs, and the options.
+- [Routers and procedures](/docs/rpc/procedures): `@Router`, `@Query`, `@Mutation`, naming, inputs and outputs, and the options.
 - [Wire format](/docs/rpc/wire-format): the exact requests and replies, batching, and the error envelope.
 - [Guards and errors](/docs/rpc/guards-and-errors): protecting procedures, and every error code.
 - [Clients](/docs/rpc/clients): the tRPC client, the generated TypeScript client, and `RpcClient` for Kotlin.
@@ -44,16 +44,16 @@ RPC is deliberately small: request and response, no streams, one input per proce
 - [Walkthrough](/docs/rpc/examples): a complete Todo API, with curl and each client.
 ''')
 
-page("rpc/procedures", "Routers and procedures", "@RpcRouter groups @Procedure functions; how each procedure is named, what its input and output are, how queries and mutations differ, and the options of useRpc.", r'''
-A **`@RpcRouter`** class groups procedures, the way a controller groups routes. Each **`@Procedure`** function is one procedure, served under its router's name.
+page("rpc/procedures", "Routers and procedures", "@Router groups @Query and @Mutation functions; how each procedure is named, what its input and output are, how queries and mutations differ, and the options of useRpc.", r'''
+A **`@Router`** class groups procedures, the way a controller groups routes. Each **`@Query`** or **`@Mutation`** function is one procedure, served under its router's name.
 
 ```kotlin
-@RpcRouter("todos")
+@Router("todos")
 class TodoRouter(private val store: TodoStore) {
-    @Procedure fun list(): List<Todo> = store.all()                              // query, no input
-    @Procedure fun byId(input: TodoId): Todo? = store.find(input.id)              // query, one input
-    @Procedure(mutation = true) fun add(input: NewTodo): Todo = store.add(input)  // mutation
-    @Procedure(mutation = true) fun complete(input: TodoId): Todo = store.complete(input.id)
+    @Query fun list(): List<Todo> = store.all()                              // query, no input
+    @Query fun byId(input: TodoId): Todo? = store.find(input.id)              // query, one input
+    @Mutation fun add(input: NewTodo): Todo = store.add(input)  // mutation
+    @Mutation fun complete(input: TodoId): Todo = store.complete(input.id)
 }
 ```
 
@@ -65,17 +65,19 @@ A procedure's full name is its router's name, a dot, and its own name.
 
 | Part | Set it with | Default |
 |---|---|---|
-| router | `@RpcRouter("todos")` | the class name with `Router`, `Controller` or `Service` removed, first letter lower-cased |
-| procedure | `@Procedure(name = "...")` | the function name |
+| router | `@Router("todos")` | the class name with `Router`, `Controller` or `Service` removed, first letter lower-cased |
+| procedure | `@Query("...")` or `@Mutation("...")` | the function name |
 
 | Class | Procedure | Full name |
 |---|---|---|
-| `@RpcRouter("todos") TodoRouter` | `list` | `todos.list` |
+| `@Router("todos") TodoRouter` | `list` | `todos.list` |
 | `UserRouter` (no name given) | `byId` | `user.byId` |
 | `TodoController` (no name given) | `count` | `todo.count` |
 | `@Injectable ReportController`, a procedure only | `total` | `report.total` |
 
-A router does not need `@RpcRouter`. Any `@Injectable` class with `@Procedure` functions is served, named from its class. Two procedures with the same full name are refused when `useRpc` is configured, with a message naming them, and so is a procedure with more than one parameter.
+**Versions.** `@Router("user", "v1")` puts the version in front of the name, so its procedures are `v1.user.byId` and `v1.user.list`. Two versions of one router can be served side by side, and a client chooses one by its path, as it chooses any procedure.
+
+A router does not need `@Router`. Any `@Injectable` class with `@Query` or `@Mutation` functions is served, named from its class. Two procedures with the same full name are refused when `useRpc` is configured, with a message naming them, and so is a procedure with more than one parameter.
 
 <Callout type="note" title="Names are used in URLs">
 The full name is the path of the request: `/trpc/todos.byId`. Use letters, digits and underscores in names so the URL is plain, and avoid two procedures that differ only in case.
@@ -100,7 +102,7 @@ A procedure that returns `null`, or `Unit`, replies with `data: null`.
 
 | | Query | Mutation |
 |---|---|---|
-| declared as | `@Procedure` | `@Procedure(mutation = true)` |
+| declared as | `@Query` (or `@Mutation`) | the annotation |
 | HTTP method | `GET` | `POST` |
 | input | the `input` query parameter, as JSON | the request body, as JSON |
 | for reading | yes | for changing state |
@@ -113,7 +115,7 @@ A query sent as `POST`, or a mutation sent as `GET`, is refused with `405`. The 
 val api = app.http(NettyHttpAdapter(8080)) {
     useRpc {
         path = "/api/rpc"                                  // default "/trpc"
-        routers = listOf(TodoRouter::class)                // default: every @Procedure in the application
+        routers = listOf(TodoRouter::class)                // default: every @Query and @Mutation in the application
         applyGlobalGuards = false                          // default false: guard the procedures, or set this
         pipeline = { useFilters(TagLimit::class) }         // guards, interceptors, filters and pipes of the procedures
         typescriptFile = "web/src/api.ts"                  // written when the app starts; default: nothing
@@ -255,10 +257,10 @@ A guard is a class with `canActivate`. It returns `true` to let the call through
         ctx.request.header("authorization") != null
 }
 
-@RpcRouter("todos")
+@Router("todos")
 class TodoRouter(private val store: TodoStore) {
     @UseGuards(SignedInRpc::class)
-    @Procedure fun mine(): List<Todo> = store.all()
+    @Query fun mine(): List<Todo> = store.all()
 }
 ```
 
@@ -291,9 +293,9 @@ Whatever a procedure throws becomes an error reply:
 The last row is deliberate. The message of an unexpected exception is replaced, so internal detail does not reach the caller, and the exception is logged on the server with its stack trace.
 
 ```kotlin
-@RpcRouter("todos")
+@Router("todos")
 class TodoRouter(private val store: TodoStore) {
-    @Procedure fun missing(input: TodoId): Todo = throw NotFoundException("no todo ${input.id}")
+    @Query fun missing(input: TodoId): Todo = throw NotFoundException("no todo ${input.id}")
 }
 ```
 
@@ -479,7 +481,7 @@ Types are declared once each, in the order they are first needed, and a class th
 For the Todo API, `RpcTypes.writeTo` produces this file. The test that generates it asserts these declarations.
 
 ```typescript
-// Generated by Kest from the @Procedure methods (RpcTypes). Do not edit: change the Kotlin types and write it again.
+// Generated by Kest from the @Query and @Mutation methods (RpcTypes). Do not edit: change the Kotlin types and write it again.
 
 export interface Todo {
   id: string;
@@ -591,18 +593,18 @@ data class NewTodo(val title: String, val priority: Priority = Priority.LOW, val
 ## 3. The router, and a router named from its class
 
 ```kotlin
-@RpcRouter("todos") class TodoRouter(private val store: TodoStore) {
-    @Procedure fun list(): List<Todo> = store.all()
-    @Procedure fun byId(input: TodoId): Todo? = store.find(input.id)
-    @Procedure(mutation = true) fun add(input: NewTodo): Todo = store.add(input)
-    @Procedure(mutation = true) fun complete(input: TodoId): Todo = store.complete(input.id)
-    @UseGuards(SignedInRpc::class) @Procedure fun mine(): List<Todo> = store.all()
-    @Procedure fun missing(input: TodoId): Todo = throw NotFoundException("no todo ${input.id}")
+@Router("todos") class TodoRouter(private val store: TodoStore) {
+    @Query fun list(): List<Todo> = store.all()
+    @Query fun byId(input: TodoId): Todo? = store.find(input.id)
+    @Mutation fun add(input: NewTodo): Todo = store.add(input)
+    @Mutation fun complete(input: TodoId): Todo = store.complete(input.id)
+    @UseGuards(SignedInRpc::class) @Query fun mine(): List<Todo> = store.all()
+    @Query fun missing(input: TodoId): Todo = throw NotFoundException("no todo ${input.id}")
 }
 
-// No @RpcRouter: the name comes from the class, so ReportController is the router `report`.
+// No @Router: the name comes from the class, so ReportController is the router `report`.
 @Injectable class ReportController {
-    @Procedure fun total(): Int = 42
+    @Query fun total(): Int = 42
 }
 ```
 

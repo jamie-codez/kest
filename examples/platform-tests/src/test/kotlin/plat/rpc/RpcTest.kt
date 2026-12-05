@@ -24,22 +24,22 @@ data class UserId(val id: String)
 data class User(val id: String, val name: String, val plan: Plan, val tags: List<String>, val nickname: String?)
 data class NewUser(val name: String, val plan: Plan = Plan.FREE)
 
-@RpcRouter("user") class UserRouter {
+@Router("user") class UserRouter {
     private val users = ConcurrentHashMap<String, User>()
-    @Procedure fun byId(input: UserId): User? = users[input.id]
-    @Procedure fun list(): List<User> = users.values.sortedBy { it.id }
-    @Procedure(mutation = true) fun create(input: NewUser): User {
+    @Query fun byId(input: UserId): User? = users[input.id]
+    @Query fun list(): List<User> = users.values.sortedBy { it.id }
+    @Mutation fun create(input: NewUser): User {
         val user = User("u${users.size + 1}", input.name, input.plan, emptyList(), null)
         users[user.id] = user
         return user
     }
-    @Procedure fun missing(input: UserId): User = throw NotFoundException("no user ${input.id}")
-    @UseGuards(RpcDeny::class) @Procedure fun secret(): String = "classified"
+    @Query fun missing(input: UserId): User = throw NotFoundException("no user ${input.id}")
+    @UseGuards(RpcDeny::class) @Query fun secret(): String = "classified"
 }
 
 // A router named from its class: TodoController is `todo`.
 @Injectable class TodoController {
-    @Procedure fun count(): Int = 3
+    @Query fun count(): Int = 3
 }
 
 @Injectable class RpcDeny : Guard {

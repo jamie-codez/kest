@@ -116,6 +116,7 @@ export const NAV: NavSection[] = [
   { title: "GraphQL", items: [
     { title: "Quick start", slug: "graphql/quick-start", status: "done" },
     { title: "Resolvers", slug: "graphql/resolvers", status: "done" },
+    { title: "Object types and fields", slug: "graphql/object-types", status: "done" },
     { title: "Mutations", slug: "graphql/mutations", status: "done" },
     { title: "Subscriptions", slug: "graphql/subscriptions", status: "done" },
     { title: "Scalars", slug: "graphql/scalars", status: "done" },

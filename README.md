@@ -50,7 +50,7 @@ dependencies {
 | `config`, `security`, `throttler`, `cache`, `schedule`, `event-emitter`, `health`, `http-client`, `testing`, `mailer`, `firebase` | `@nestjs/config`, `jwt`, `throttler`, `cache-manager`, `schedule`, `event-emitter`, `terminus`, `axios`, `testing`, mailer, `firebase-admin` | Dynamic modules (`forRoot`/`register`); see docs/nestjs-parity.md |
 | `websocket`, `queue`, `queue-redis`, `cqrs`, `graphql` | `websockets`, `bullmq`, `cqrs`, `graphql` | Gateways, queues, buses, schema-first GraphQL |
 | `microservices`, `microservices-redis`, `-nats`, `-mqtt`, `-rabbitmq`, `-kafka`, `-grpc` | `@nestjs/microservices` | `@MessagePattern`/`@EventPattern`, `ClientProxy`; TCP built in; gRPC from `.proto` files or generated from `@GrpcMethod` handlers; `useGrpc` serves them to browsers on the HTTP port |
-| `rpc` | `@trpc/server` (TypeScript only) | `@RpcRouter` and `@Procedure` functions in the tRPC wire format, so `@trpc/client` works unchanged; TypeScript types written from the Kotlin classes |
+| `rpc` | `@trpc/server` (TypeScript only) | `@Router` classes with `@Query` and `@Mutation` functions in the tRPC wire format, so `@trpc/client` works unchanged; TypeScript types written from the Kotlin classes |
 | `cache-redis`, `throttler-redis`, `session-redis`, `queue-redis`, `orm-migrations` | | Redis stores that share state across instances; SQL migrations |
 | `bom` | | Version constraints for every package |
 
@@ -85,8 +85,8 @@ Work moves through three branches, and each push does something different:
 | Branch | What a push does |
 |---|---|
 | `main` | Integration. CI builds and tests every push and pull request. Nothing is published. |
-| `dev` | The release workflow publishes a **prerelease** (`v0.4.0-dev.1`): packages to GitHub Packages, and a GitHub pre-release with the CLI attached. |
-| `prod` | The release workflow publishes a **stable** version (`v0.4.0`), writes `CHANGELOG.md`, and creates the GitHub release with the CLI attached. |
+| `dev` | The release workflow publishes a **prerelease** (`v0.7.0-dev.5`): packages to GitHub Packages, and a GitHub pre-release with the CLI attached. |
+| `prod` | The release workflow publishes a **stable** version (`v0.8.0`), writes `CHANGELOG.md`, and creates the GitHub release with the CLI attached. |
 
 Promote changes with merges: `main` → `dev` → `prod`. The version comes from the commit messages (see [CONTRIBUTING.md](CONTRIBUTING.md)). After a stable release, merge `prod` back into `dev` and `main` so the changelog comes with them. The rules live in `.releaserc.cjs` and `.github/workflows/release.yml`.
 

@@ -15,15 +15,39 @@ annotation class GqlType(val name: String = "", val description: String = "")
  * The name applies to output fields and to input fields alike; the value is still read from the Kotlin property.
  */
 @Target(AnnotationTarget.PROPERTY, AnnotationTarget.VALUE_PARAMETER, AnnotationTarget.FIELD) @Retention(AnnotationRetention.RUNTIME)
-annotation class GqlField(val description: String = "", val deprecated: String = "", val name: String = "")
+annotation class GqlField(val description: String = "", val deprecated: String = "", val name: String = "", val type: String = "", val nullable: Boolean = false)
 
 /**
  * Gives a resolver parameter a schema argument [name] other than its Kotlin name: `@Query fun customers(@GqlArg("page_size") size: Int?)` is `customers(page_size: Int)`.
  * The Kotlin parameter still receives the value. Works on `@Query`, `@Mutation`, `@Subscription` and `@ResolveField` methods.
+ * [type] writes the argument's GraphQL type instead of the inferred one: `@GqlArg("ids", type = "[ID!]!") ids: List<String>` is `ids: [ID!]!`.
  */
 @Discoverable
 @Target(AnnotationTarget.VALUE_PARAMETER) @Retention(AnnotationRetention.RUNTIME)
-annotation class GqlArg(val name: String = "")
+annotation class GqlArg(val name: String = "", val type: String = "")
+
+/**
+ * Makes a class an input type named exactly as the class (or [name]), with no `Input` suffix, as NestJS `@InputType()` does. Without it, a class used as an
+ * argument is `<Name>Input`, so it does not clash with the output type of the same name.
+ */
+@Target(AnnotationTarget.CLASS) @Retention(AnnotationRetention.RUNTIME)
+annotation class GqlInput(val name: String = "", val description: String = "")
+
+/**
+ * Makes a class a set of arguments: a resolver parameter of this type contributes the class's fields as its own arguments, as NestJS `@ArgsType()` does.
+ * `@Query fun recipes(@Args args: RecipesArgs)` takes `recipes(skip: Int, take: Int)`. A field with a default value is optional in the schema, and a
+ * field left out of the request gets its default when the object is built.
+ */
+@Target(AnnotationTarget.CLASS) @Retention(AnnotationRetention.RUNTIME)
+annotation class GqlArgs
+
+// The NestJS names, for code written the way the NestJS docs write it. Each one is the annotation it names:
+// @ObjectType = @GqlType, @InputType = @GqlInput, @ArgsType = @GqlArgs, @Field = @GqlField, @Args = @GqlArg.
+typealias ObjectType = GqlType
+typealias InputType = GqlInput
+typealias ArgsType = GqlArgs
+typealias Field = GqlField
+typealias Args = GqlArg
 
 /** Keeps a property out of the schema (a password hash, an internal flag). */
 @Target(AnnotationTarget.PROPERTY, AnnotationTarget.VALUE_PARAMETER, AnnotationTarget.FIELD) @Retention(AnnotationRetention.RUNTIME)

@@ -7,10 +7,10 @@ description: "tRPC-style procedures for Kotlin: a function is the contract, serv
 **RPC** is the style tRPC made popular. You write a function, its input and output types are the contract, and the client calls it by name and gets those types back, with no schema file. tRPC does this for TypeScript on both ends. Kest does it with a Kotlin backend, and gives a TypeScript client the same types.
 
 ```kotlin
-@RpcRouter("todos")
+@Router("todos")
 class TodoRouter(private val store: TodoStore) {
-    @Procedure fun byId(input: TodoId): Todo? = store.find(input.id)                    // query: GET
-    @Procedure(mutation = true) fun add(input: NewTodo): Todo = store.add(input)        // mutation: POST
+    @Query fun byId(input: TodoId): Todo? = store.find(input.id)                    // query: GET
+    @Mutation fun add(input: NewTodo): Todo = store.add(input)        // mutation: POST
 }
 
 @Module(imports = [JacksonJsonModule::class], providers = [TodoRouter::class, TodoStore::class])
@@ -36,7 +36,7 @@ RPC is deliberately small: request and response, no streams, one input per proce
 
 ## What is in this section
 
-- [Routers and procedures](/docs/rpc/procedures): `@RpcRouter`, `@Procedure`, naming, inputs and outputs, and the options.
+- [Routers and procedures](/docs/rpc/procedures): `@Router`, `@Query`, `@Mutation`, naming, inputs and outputs, and the options.
 - [Wire format](/docs/rpc/wire-format): the exact requests and replies, batching, and the error envelope.
 - [Guards and errors](/docs/rpc/guards-and-errors): protecting procedures, and every error code.
 - [Clients](/docs/rpc/clients): the tRPC client, the generated TypeScript client, and `RpcClient` for Kotlin.

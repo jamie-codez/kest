@@ -1,6 +1,6 @@
 ---
 title: "Handlers and contexts"
-description: "@Handler classes, transport contexts like RmqContext in the NestJS style, and @Router for gRPC entry classes."
+description: "@Handler classes, transport contexts like RmqContext in the NestJS style, and @GrpcRouter for gRPC entry classes."
 ---
 
 `@Handler` marks a class that answers messages. It is the recommended home for `@MessagePattern` and `@EventPattern` methods, and `@Controller` works the same way.
@@ -32,19 +32,39 @@ Ask for the context of the transport the message came in on, by type, or with `@
 | Redis | `RedisContext` (channel, reply channel) |
 | gRPC | `GrpcContext` (service, method, metadata) |
 
+## Payloads
+
+A handler's payload is decoded into the type of the parameter it is given to, whatever that type is:
+
+| Parameter | Receives |
+|---|---|
+| `fun f(ids: List<Int>)` | the whole payload, as a list |
+| `fun f(@Payload() query: NotificationQuery)` | the whole payload, decoded into the object (a DTO) |
+| `fun f(@Payload("limit") limit: Int)` | one field of the payload |
+
+```kotlin
+@Handler class NotificationHandler {
+    @MessagePattern("getNotifications")
+    fun getNotifications(@Payload() ids: List<Int>, @Ctx() context: MqttContext): List<Notification> =
+        ids.map { Notification("n$it", "notification $it from ${context.topic} at qos ${context.qos}") }
+}
+```
+
+The MQTT example, with an object payload and the context by type, is on the [MQTT page](/microservices/mqtt).
+
 ## Guards, interceptors and filters
 
 Guards, interceptors, exception filters, pipes and pre-request hooks work in handlers as they do in controllers. See [pipes](/microservices/pipes), [guards](/microservices/guards), [interceptors](/microservices/interceptors) and [exception filters](/microservices/exception-filters).
 
-## @Router for gRPC
+## @GrpcRouter for gRPC
 
-`@Router` is the entry class for a gRPC service. It is an `@Injectable`, and its `@GrpcMethod` methods are the service's RPCs. A method that takes a `GrpcContext` gets the service and method the call was made to.
+`@GrpcRouter` is the entry class for a gRPC service. It is an `@Injectable`, and its `@GrpcMethod` methods are the service's RPCs. A method that takes a `GrpcContext` gets the service and method the call was made to.
 
 ```kotlin
-@Router class GreetRouter {
+@GrpcRouter class GreetRouter {
     @GrpcMethod("Greeter", "SayHello")
     fun sayHello(req: HelloRequest, ctx: GrpcContext) = HelloReply("${req.name} via ${ctx.service}.${ctx.method}")
 }
 ```
 
-A `@Router` class is a gRPC entry class, not a message handler, so `@Ctx` is not used there: the `GrpcContext` parameter is enough.
+A `@GrpcRouter` class is a gRPC entry class, not a message handler, so `@Ctx` is not used there: the `GrpcContext` parameter is enough.

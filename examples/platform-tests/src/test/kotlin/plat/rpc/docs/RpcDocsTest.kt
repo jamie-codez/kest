@@ -44,18 +44,18 @@ data class NewTodo(val title: String, val priority: Priority = Priority.LOW, val
 }
 
 /** A router named `todos`: its procedures are `todos.list`, `todos.byId`, and so on. */
-@RpcRouter("todos") class TodoRouter(private val store: TodoStore) {
-    @Procedure fun list(): List<Todo> = store.all()
-    @Procedure fun byId(input: TodoId): Todo? = store.find(input.id)
-    @Procedure(mutation = true) fun add(input: NewTodo): Todo = store.add(input)
-    @Procedure(mutation = true) fun complete(input: TodoId): Todo = store.complete(input.id)
-    @UseGuards(SignedInRpc::class) @Procedure fun mine(): List<Todo> = store.all()
-    @Procedure fun missing(input: TodoId): Todo = throw NotFoundException("no todo ${input.id}")
+@Router("todos") class TodoRouter(private val store: TodoStore) {
+    @Query fun list(): List<Todo> = store.all()
+    @Query fun byId(input: TodoId): Todo? = store.find(input.id)
+    @Mutation fun add(input: NewTodo): Todo = store.add(input)
+    @Mutation fun complete(input: TodoId): Todo = store.complete(input.id)
+    @UseGuards(SignedInRpc::class) @Query fun mine(): List<Todo> = store.all()
+    @Query fun missing(input: TodoId): Todo = throw NotFoundException("no todo ${input.id}")
 }
 
-/** No @RpcRouter: the name comes from the class, `ReportController` is `report`. */
+/** No @Router: the name comes from the class, `ReportController` is `report`. */
 @Injectable class ReportController {
-    @Procedure fun total(): Int = 42
+    @Query fun total(): Int = 42
 }
 
 @Module(imports = [JacksonJsonModule::class], providers = [TodoRouter::class, TodoStore::class, SignedInRpc::class, ReportController::class])
