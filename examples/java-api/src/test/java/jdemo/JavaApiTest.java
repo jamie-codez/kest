@@ -17,7 +17,7 @@ import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.TestInstance;
 
-/** A backend written in Java, started for real and called over HTTP. Needs PostgreSQL (tools/test-databases.sh up). */
+/** A backend written in Java, started for real and called over HTTP. Needs PostgreSQL (tools/test-infra.sh up db); skipped only when it is unreachable. */
 @TestInstance(TestInstance.Lifecycle.PER_CLASS)
 class JavaApiTest {
     private Container app;
@@ -26,18 +26,15 @@ class JavaApiTest {
     private final String suffix = Long.toString(System.nanoTime());
 
     @BeforeAll
-    void start() {
-        try {
-            app = Kest.create(AppModule.class, o -> o.importModules(Application.orm()));
-            app.get(Repositories.BookRepository.class).deleteAll();
-            server = KestHttp.start(app, new JdkHttpAdapter(0), http -> {
-                http.useGuards(ApiKeyGuard.class);
-                http.usePipes(io.kest.validation.ValidationPipe.class);
-                io.kest.apidocs.Docs.use(http, d -> d.setTitle("Java test"));
-            });
-        } catch (Exception e) {
-            System.out.println("database not reachable, skipping: " + e.getMessage());
-        }
+    void start() throws Exception {
+        assumeTrue(TestDatabase.reachable(), "database not reachable: start tools/test-infra.sh up db");
+        app = Kest.create(AppModule.class, o -> o.importModules(Application.orm()));
+        app.get(Repositories.BookRepository.class).deleteAll();
+        server = KestHttp.start(app, new JdkHttpAdapter(0), http -> {
+            http.useGuards(ApiKeyGuard.class);
+            http.usePipes(io.kest.validation.ValidationPipe.class);
+            io.kest.apidocs.Docs.use(http, d -> d.setTitle("Java test"));
+        });
     }
 
     @AfterAll
@@ -49,7 +46,6 @@ class JavaApiTest {
     record Res(int status, String body, HttpResponse<String> raw) {}
 
     private Res call(String method, String path, String body, String... headers) throws Exception {
-        assumeTrue(server != null, "database not reachable");
         HttpRequest.Builder b = HttpRequest.newBuilder(URI.create("http://localhost:" + server.getPort() + path))
                 .method(method, body == null ? HttpRequest.BodyPublishers.noBody() : HttpRequest.BodyPublishers.ofString(body));
         if (body != null) b.header("content-type", "application/json");
