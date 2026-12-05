@@ -138,4 +138,28 @@ class OrmBuilderDocsTest {
         assertEquals(listOf(500L, 90L).sorted(), rows.map { (it["balance"] as Number).toLong() }.sorted())
         assertEquals(15L, accounts.query { where(Account::holder eq "cy") }.single().balance)
     }
+
+    @Test fun `bulk update, bulk delete and row locks`() {
+        need()
+        val (_, owners, accounts) = seed()
+
+        // one UPDATE: returns the rows changed; the values are parameters
+        val renamed = accounts.updateWhere { set(Account::holder, "anna"); where(Account::holder eq "ann") }
+        assertEquals(2L, renamed)
+
+        // one DELETE (a soft delete when the entity has @DeleteDate): returns the rows removed
+        val removed = accounts.deleteWhere { where(Account::balance lt 10L) }
+        assertEquals(1L, removed)
+        assertEquals(listOf("anna", "anna", "bob"), accounts.findAll().map { it.holder }.sorted())
+
+        // a row lock lasts until the transaction ends: FOR UPDATE, or FOR SHARE with RowLock.SHARE
+        val locked = orm.connection("main").transaction {
+            accounts.query { where(Account::holder eq "anna"); lock() }
+        }
+        assertEquals(2, locked.size)
+        // a locked read with a relation is locked too, not served by the single joined statement
+        val lockedOwners = orm.connection("main").transaction { owners.findWhereJoined("accounts", Query(lock = RowLock.UPDATE)) }
+        assertEquals(listOf(1, 2), lockedOwners.map { it.accounts.size }.sorted())   // bob lost cy in the delete above
+        assertFailsWith<OrmException> { accounts.query { where(Account::holder eq "anna"); lock(RowLock.SHARE) } }   // outside a transaction
+    }
 }

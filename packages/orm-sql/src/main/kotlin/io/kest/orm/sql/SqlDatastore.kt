@@ -292,11 +292,7 @@ class SqlDatastore(
         // what a SELECT reads: a column with select = false comes back as NULL; spatial columns come back as WKT text
         fun selExpr(c: ColumnMeta) = when { !c.select -> "NULL AS ${q(c.name)}"; c.sqlKind == "wkt" -> "ST_AsText(${q(c.name)}) AS ${q(c.name)}"; else -> q(c.name) }
         // what a write binds: JSON text needs a cast on PostgreSQL, WKT text is turned into a geometry
-        fun ph(c: ColumnMeta) = when {
-            c.sqlKind == "json" && dialect.name == "postgresql" -> "?::" + c.sqlType.ifBlank { "jsonb" }
-            c.sqlKind == "wkt" -> "ST_GeomFromText(?)"
-            else -> "?"
-        }
+        fun ph(c: ColumnMeta) = placeholder(c)
         val sel = cols.joinToString(", ") { selExpr(it) }
         fun pos(skip: (Int) -> Boolean): IntArray { var n = 0; return IntArray(cols.size) { if (skip(it)) 0 else ++n } }
         val insertPos = pos { !cols[it].insert }
@@ -320,6 +316,13 @@ class SqlDatastore(
             deleteAll = "DELETE FROM $t",
             insertPos = insertPos, generatedPos = generatedPos, updatePos = updatePos,
         )
+    }
+
+    /** What a write binds for [c]: JSON text needs a cast on PostgreSQL, WKT text is turned into a geometry. */
+    private fun placeholder(c: ColumnMeta): String = when {
+        c.sqlKind == "json" && dialect.name == "postgresql" -> "?::" + c.sqlType.ifBlank { "jsonb" }
+        c.sqlKind == "wkt" -> "ST_GeomFromText(?)"
+        else -> "?"
     }
 
     private fun <T : Any> writer(ps: PreparedStatement, m: EntityMeta<T>, pos: IntArray) =
@@ -409,6 +412,7 @@ class SqlDatastore(
     }
 
     override fun <T : Any> find(meta: EntityMeta<T>, query: Query, args: Array<Any?>): List<T> = withConnection { c ->
+        if (query.lock != null && !inTransaction()) throw OrmException("A row lock needs a transaction: run the read inside transaction { }")
         val built = build(meta, query, args, selectFrom = statements(meta).select)
         c.prepareStatement(built.sql).use { ps ->
             bindAll(ps, meta, built, args)
@@ -468,6 +472,18 @@ class SqlDatastore(
     override fun delete(meta: EntityMeta<*>, query: Query, args: Array<Any?>): Long = withConnection { c ->
         val built = build(meta, Query(query.where), args, selectFrom = statements(meta).deleteAll)
         c.prepareStatement(built.sql).use { ps -> bindAll(ps, meta, built, args); ps.executeUpdate().toLong() }
+    }
+
+    override fun updateWhere(meta: EntityMeta<*>, query: Query, args: Array<Any?>, set: List<Assignment>): Long = withConnection { c ->
+        if (set.isEmpty()) throw OrmException("A bulk update needs at least one set(...)")
+        val cols = set.map { meta.column(it.property) }
+        val assignments = cols.joinToString(", ") { "${dialect.quote(it.name)} = ${placeholder(it)}" }
+        val built = build(meta, Query(query.where), args, selectFrom = "UPDATE ${dialect.quote(meta.name)} SET $assignments")
+        c.prepareStatement(built.sql).use { ps ->
+            set.forEachIndexed { i, a -> bindValue(ps, i + 1, cols[i].type, a.value, dialect) }
+            bindAll(ps, meta, built, args, offset = set.size)     // the WHERE values follow the SET values
+            ps.executeUpdate().toLong()
+        }
     }
 
     override fun <T : Any> nativeQuery(meta: EntityMeta<T>, sql: String, args: Array<Any?>, window: NativeWindow): List<T> = withConnection { c ->
@@ -597,6 +613,7 @@ class SqlDatastore(
             }
             query.limit?.let { sb.append(" LIMIT ").append(it) }
             query.offset?.let { sb.append(" OFFSET ").append(it) }
+            query.lock?.let { sb.append(' ').append(dialect.lockClause(it)) }
             return Built(sb.toString(), slots)
         }
         // Shapes without IN lists never change, so translate them once and keep the result on the query.
@@ -722,7 +739,8 @@ class SqlDatastore(
 
     @Suppress("UNCHECKED_CAST")
     override fun <T : Any> findJoined(meta: EntityMeta<T>, query: Query, args: Array<Any?>, relation: Relation<T>): List<T>? {
-        if (query.limit != null || query.offset != null) return null
+        // a locked read goes through find, which adds the lock; the joined statement below does not take one
+        if (query.limit != null || query.offset != null || query.lock != null) return null
         if (relation.connection.isNotEmpty() && relation.connection != name) return null
         val target = relation.target as EntityMeta<Any>
         register(target)
@@ -769,7 +787,7 @@ class SqlDatastore(
         }
     }
 
-    private fun bindAll(ps: PreparedStatement, meta: EntityMeta<*>, built: Built, args: Array<Any?>) {
+    private fun bindAll(ps: PreparedStatement, meta: EntityMeta<*>, built: Built, args: Array<Any?>, offset: Int = 0) {
         built.slots.forEachIndexed { i, s ->
             var v: Any? = args[s.arg]
             if (s.element >= 0) v = (v as Collection<*>).elementAt(s.element)
@@ -777,7 +795,7 @@ class SqlDatastore(
                 val escaped = v.toString().replace("!", "!!").replace("%", "!%").replace("_", "!_")
                 v = when (s.mode) { Mode.STARTS -> "$escaped%"; Mode.ENDS -> "%$escaped"; else -> "%$escaped%" }
             }
-            bindValue(ps, i + 1, s.type, v, dialect)
+            bindValue(ps, i + 1 + offset, s.type, v, dialect)
         }
     }
 

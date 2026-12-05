@@ -2,6 +2,7 @@ package io.kest.orm.sql
 
 import io.kest.orm.ColumnMeta
 import io.kest.orm.ColumnType
+import io.kest.orm.RowLock
 import java.sql.PreparedStatement
 import java.sql.ResultSet
 import java.sql.SQLException
@@ -57,6 +58,9 @@ interface SqlDialect {
      * and columns in [keepIfNull] keep their stored value when the new one is null (`select = false`).
      */
     fun upsert(table: String, columns: List<String>, idColumn: String, placeholders: List<String> = columns.map { "?" }, keepOnUpdate: Set<String> = emptySet(), keepIfNull: Set<String> = emptySet()): String
+
+    /** The clause that locks the rows a SELECT reads: `FOR UPDATE` or `FOR SHARE`. */
+    fun lockClause(lock: RowLock): String = when (lock) { RowLock.UPDATE -> "FOR UPDATE"; RowLock.SHARE -> "FOR SHARE" }
 
     /** `java.sql.Types` code used to bind a typed NULL. */
     fun nullType(type: ColumnType): Int
