@@ -37,11 +37,9 @@ class ClusterFailoverTest {
     }
 
     @Test fun `when no server can be reached the call fails with the connection error`() {
-        val appA = Kest.create<ClusterNodeAModule>()
-        val serverA = TcpServer(0, "127.0.0.1")
-        val runA = appA.microservice(serverA)
-        val port = serverA.boundPort
-        runA.close(); appA.close()
+        // Nothing listens on port 1, which is below the ephemeral range the OS hands out to servers. A port the test closed could be reused
+        // by the OS (on Linux, a loopback connection to a closed ephemeral port can even connect to itself), so the refusal is not guaranteed.
+        val port = 1
         val cluster = FailoverClientTransport(listOf(TcpClient("127.0.0.1", port)))
         val client = ClientProxy(cluster, { Kest.create<ClusterNodeAModule>().get(Codec::class) }, Duration.ofSeconds(3))
         assertFailsWith<IOException> { client.send<String>("who") }
