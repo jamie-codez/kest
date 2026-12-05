@@ -73,13 +73,13 @@ class ProductController(private val service: ProductService) {
     fun create(@Body dto: CreateProductDto): ProductView = service.create(dto)
 
     @Get("/{id}")
-    fun one(@Param("id") id: String): ProductView = service.get(id)
+    fun one(@PathParam("id") id: String): ProductView = service.get(id)
 
     @Patch("/{id}")
-    fun update(@Param("id") id: String, @Body dto: UpdateProductDto): ProductView = service.update(id, dto)
+    fun update(@PathParam("id") id: String, @Body dto: UpdateProductDto): ProductView = service.update(id, dto)
 
     @Delete("/{id}")
-    fun remove(@Param("id") id: String): Map<String, Boolean> {
+    fun remove(@PathParam("id") id: String): Map<String, Boolean> {
         service.delete(id)
         return mapOf("deleted" to true)
     }

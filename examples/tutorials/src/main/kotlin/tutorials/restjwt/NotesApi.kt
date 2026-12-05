@@ -150,10 +150,10 @@ class NotesController(private val notes: NoteStore) {
     fun create(@CurrentUser user: Long, @Body dto: NoteDto): NoteView = notes.create(user, dto.title, dto.body)
 
     @Get("/{id}")
-    fun one(@CurrentUser user: Long, @Param("id") id: Long): NoteView = notes.find(user, id) ?: throw NotFoundException("No such note")
+    fun one(@CurrentUser user: Long, @PathParam("id") id: Long): NoteView = notes.find(user, id) ?: throw NotFoundException("No such note")
 
     @Delete("/{id}")
-    fun remove(@CurrentUser user: Long, @Param("id") id: Long): Map<String, Boolean> {
+    fun remove(@CurrentUser user: Long, @PathParam("id") id: Long): Map<String, Boolean> {
         if (!notes.delete(user, id)) throw NotFoundException("No such note")
         return mapOf("deleted" to true)
     }

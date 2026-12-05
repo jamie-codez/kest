@@ -22,9 +22,9 @@ open class Pricing {
 
 @Controller("/items")
 class ItemsApi(private val pricing: Pricing, private val client: HttpClientService?) {
-    @Get("/{id}") fun get(@Param id: String) = mapOf("id" to id, "price" to pricing.lookup(id), "quote" to pricing.quote(id.length))
-    @Get("/{id}/boom") fun boom(@Param id: String): String = throw IllegalStateException("kaput")
-    @Get("/relay") fun relay(@Query port: Int): String = client!!.request("GET", "http://127.0.0.1:$port/items/9").text
+    @Get("/{id}") fun get(@PathParam id: String) = mapOf("id" to id, "price" to pricing.lookup(id), "quote" to pricing.quote(id.length))
+    @Get("/{id}/boom") fun boom(@PathParam id: String): String = throw IllegalStateException("kaput")
+    @Get("/relay") fun relay(@QueryParam port: Int): String = client!!.request("GET", "http://127.0.0.1:$port/items/9").text
 }
 @Module(imports = [JacksonJsonModule::class], providers = [Pricing::class], controllers = [ItemsApi::class]) class ObsModule
 

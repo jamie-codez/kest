@@ -70,7 +70,7 @@ class PaymentController(private val ledger: PaymentLedger) {
     fun create(@Body dto: PaymentDto): PaymentView = ledger.create(dto)
 
     @Get("/{id}")
-    fun get(@Param("id") id: String): PaymentView = ledger.get(id)
+    fun get(@PathParam("id") id: String): PaymentView = ledger.get(id)
 }
 
 @Controller("/webhooks")

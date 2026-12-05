@@ -46,7 +46,7 @@ class RouteDef(
     val handler: suspend (Any, HttpContext) -> Any?,
 )
 
-/** String -> typed value conversion for @Param/@Query/@Header. Failures become 400s. */
+/** String -> typed value conversion for @PathParam/@QueryParam/@Header. Failures become 400s. */
 object Converters {
     @Suppress("UNCHECKED_CAST")
     fun <T : Any> convert(raw: String, type: KClass<T>, name: String): T {
@@ -155,7 +155,7 @@ class HttpContext(
     @Suppress("UNCHECKED_CAST")
     fun fileList(name: String, maxSize: Long = DEFAULT_MAX_FILE_SIZE): List<UploadedFile> = piped(files(name).onEach { sized(it, maxSize) }, ParamKind.FILE, name, typeOf<List<UploadedFile>>()) as List<UploadedFile>
 
-    /** Reads an `@Query` list: `?ids=1&ids=2` and `?ids=1,2` both give [1, 2]. */
+    /** Reads an `@QueryParam` list: `?ids=1&ids=2` and `?ids=1,2` both give [1, 2]. */
     @Suppress("UNCHECKED_CAST")
     inline fun <reified T : Any> queryList(name: String, default: String? = null): List<T> {
         val raw = request.query[name]?.flatMap { it.split(',') }?.filter { it.isNotEmpty() }
@@ -168,10 +168,10 @@ class HttpContext(
         return f.entries.joinToString(",", "{", "}") { (k, v) -> q(k) + ":" + if (v.size == 1) q(v[0]) else v.joinToString(",", "[", "]") { q(it) } }.toByteArray()
     }
 
-    /** `@Query dto: SearchDto`: the whole query string as one object, like NestJS `@Query() dto`. Validated by the global pipes. */
+    /** `@QueryParam dto: SearchDto`: the whole query string as one object, like NestJS `@Query() dto`. Validated by the global pipes. */
     inline fun <reified T : Any> queryObject(): T = decodeObject(request.query, ParamKind.QUERY, "query", typeOf<T>()) as T
 
-    /** `@Param dto: Ids`: all path variables as one object. */
+    /** `@PathParam dto: Ids`: all path variables as one object. */
     inline fun <reified T : Any> paramObject(): T = decodeObject(pathParams.mapValues { listOf(it.value) }, ParamKind.PARAM, "param", typeOf<T>()) as T
 
     @PublishedApi internal fun decodeObject(values: Map<String, List<String>>, kind: ParamKind, name: String, type: KType): Any? {
@@ -206,7 +206,7 @@ class HttpContext(
         return instance.resolve(annotation, this)
     }
 
-    /** `@Query(default = "20")`: like NestJS `DefaultValuePipe`. */
+    /** `@QueryParam(default = "20")`: like NestJS `DefaultValuePipe`. */
     inline fun <reified T : Any> queryDefault(name: String, default: String): T =
         queryOrNull<T>(name) ?: (piped(Converters.convert(default, T::class, name), ParamKind.QUERY, name, typeOf<T>()) as T)
 
@@ -225,14 +225,14 @@ class HttpContext(
     }
 
     private val ownPipes = java.util.concurrent.ConcurrentHashMap<KClass<*>, Pipe>()
-    /** A pipe named on a parameter (`@Param("id", ParseIntPipe::class)`): from the container when it is a provider, else created. */
+    /** A pipe named on a parameter (`@PathParam("id", ParseIntPipe::class)`): from the container when it is a provider, else created. */
     fun ownPipe(cls: KClass<out Pipe>): Pipe = ownPipes.getOrPut(cls) {
         (scope.getOrNull(cls as KClass<Any>) as? Pipe) ?: (cls.java.getDeclaredConstructor().newInstance() as Pipe)
     }
 
     /**
      * The raw text of one parameter, through the parameter's own pipes and then the global ones. The first own pipe receives the text.
-     * Used by `@Param(pipes)`, `@Query(pipes)` and `@Header(pipes)`; the handler's parameter type is the output of the last pipe.
+     * Used by `@PathParam(pipes)`, `@QueryParam(pipes)` and `@Header(pipes)`; the handler's parameter type is the output of the last pipe.
      */
     fun pipedRaw(raw: String, kind: ParamKind, name: String, type: KType, own: List<KClass<out Pipe>>): Any? {
         var v: Any? = raw

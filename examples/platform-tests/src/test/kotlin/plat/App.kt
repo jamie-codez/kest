@@ -129,7 +129,7 @@ class StreamSagas {
 // ---------------- http extras ----------------
 @Controller("/cart")
 class CartController {
-    @Post("/add") fun add(@Query item: String, session: Session): List<String> {
+    @Post("/add") fun add(@QueryParam item: String, session: Session): List<String> {
         @Suppress("UNCHECKED_CAST") val items = (session["items"] as? List<String> ?: emptyList()) + item
         session["items"] = items; return items
     }

@@ -74,14 +74,14 @@ class ProjectController(private val board: BoardStore) {
     fun create(@Body dto: ProjectDto): Project = board.createProject(dto.name)
 
     @Post("/{id}/tasks") @HttpCode(201)
-    fun addTask(@Param("id") id: String, @Body dto: TaskDto): Task = board.createTask(id, dto.title)
+    fun addTask(@PathParam("id") id: String, @Body dto: TaskDto): Task = board.createTask(id, dto.title)
 
     @Patch("/tasks/{taskId}")
-    fun move(@Param("taskId") taskId: String, @Body patch: TaskPatch): Task = board.moveTask(taskId, patch.status)
+    fun move(@PathParam("taskId") taskId: String, @Body patch: TaskPatch): Task = board.moveTask(taskId, patch.status)
 
     /** The board's live feed. `Last-Event-ID` (sent by the browser on reconnect) replays what was missed. */
     @Get("/{id}/events")
-    fun events(@Param("id") id: String, @Header("last-event-id", defaultValue = "0") lastId: Long): ResponseStream {
+    fun events(@PathParam("id") id: String, @Header("last-event-id", defaultValue = "0") lastId: Long): ResponseStream {
         board.project(id)   // refuse an unknown project here, before the stream has started
         return SseStream { out ->
             val (missed, queue) = board.subscribe(id, lastId)

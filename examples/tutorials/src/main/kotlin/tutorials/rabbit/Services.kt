@@ -65,7 +65,7 @@ class OrderController(private val clients: Clients) {
             ?: throw ServiceUnavailableException("billing returned no invoice")
 
     @Post("/{id}/cancel") @HttpCode(200)
-    fun cancel(@Param("id") id: String): Map<String, Boolean> {
+    fun cancel(@PathParam("id") id: String): Map<String, Boolean> {
         billing.emit("order.cancelled", Cancellation(id))
         return mapOf("cancelled" to true)
     }

@@ -13,7 +13,7 @@ class Library { private val books = new java.util.concurrent.CopyOnWriteArrayLis
 @Controller("/books")
 class BookController(library: Library) {
   @Get("/count") def count(): java.util.Map[String, Int] = java.util.Map.of("count", library.count)
-  @Get("/{id}") def find(@Param("id") id: Int, @Query("verbose") verbose: java.util.Optional[java.lang.Boolean]): String = s"book $id" + (if (verbose.isPresent) " (verbose)" else "")
+  @Get("/{id}") def find(@PathParam("id") id: Int, @QueryParam("verbose") verbose: java.util.Optional[java.lang.Boolean]): String = s"book $id" + (if (verbose.isPresent) " (verbose)" else "")
   @Post("") @HttpCode(201) def add(@Validated(groups = Array[Class[_]]()) @Body book: NewBook): java.util.Map[String, Int] = java.util.Map.of("total", library.add(book))
 }
 
