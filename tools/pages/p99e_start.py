@@ -31,7 +31,7 @@ While the repository is private, the script cannot download anonymously. Use `GI
 </Callout>
 */}
 <Callout type="note" title="Public repository">
-The repository is public, so the install script downloads without a token. Pin a release with `KEST_VERSION=0.4.0 bash install.sh`.
+The repository is public, so the install script downloads without a token. Pin a release with `KEST_VERSION=0.8.0 bash install.sh`.
 </Callout>
 
 ## Option 2: download by hand
@@ -86,7 +86,7 @@ You need **JDK 21** and **Gradle** (`brew install gradle`, or use a project's `.
 
 ## Where the Kest packages come from
 
-Kest packages are published to **GitHub Packages** (Maven) and **JitPack**. **JitPack needs no token**, and the setup is on the [installation page](/docs/getting-started/installation). **GitHub Packages still returns an error to anonymous requests**, so it needs a token, which is commented out below. Prereleases come from the `dev` branch (`0.4.0-dev.1`); stable versions come from `prod`. JitPack also builds tags, once the repository is public:
+Kest packages are published to **GitHub Packages** (Maven) and **JitPack**. **JitPack needs no token**, and the setup is on the [installation page](/docs/getting-started/installation). **GitHub Packages still returns an error to anonymous requests**, so it needs a token, which is commented out below. Prereleases come from the `dev` branch (`0.8.0-dev.1`); stable versions come from `prod`. JitPack also builds tags, once the repository is public:
 
 ```properties
 # gpr.user=your-github-username     (commented out: needed only for GitHub Packages)
@@ -136,13 +136,13 @@ repositories {
 kotlin { jvmToolchain(21) }
 
 dependencies {
-    implementation(platform("io.kest.framework:bom:0.4.0"))     // one version for every Kest package: use the latest release
+    implementation(platform("io.kest.framework:bom:0.8.0"))     // one version for every Kest package: use the latest release
     implementation("io.kest.framework:core")
     implementation("io.kest.framework:http-server")
     implementation("io.kest.framework:http-server-netty")        // the web server engine
     implementation("io.kest.framework:json-jackson")             // JSON
     implementation("io.kest.framework:validation")
-    ksp(platform("io.kest.framework:bom:0.4.0"))        // the BOM must be applied to ksp too
+    ksp(platform("io.kest.framework:bom:0.8.0"))        // the BOM must be applied to ksp too
     ksp("io.kest.framework:processor")                           // once; it serves every package
     testImplementation(kotlin("test"))
     testImplementation("io.kest.framework:testing")
@@ -199,12 +199,12 @@ java { toolchain { languageVersion.set(JavaLanguageVersion.of(21)) } }
 kotlin { jvmToolchain(21) }
 
 dependencies {
-    implementation(platform("io.kest.framework:bom:0.4.0"))
+    implementation(platform("io.kest.framework:bom:0.8.0"))
     implementation("io.kest.framework:core")
     implementation("io.kest.framework:http-server")
     implementation("io.kest.framework:http-server-netty")
     implementation("io.kest.framework:json-jackson")
-    ksp(platform("io.kest.framework:bom:0.4.0"))        // the BOM must be applied to ksp too
+    ksp(platform("io.kest.framework:bom:0.8.0"))        // the BOM must be applied to ksp too
     ksp("io.kest.framework:processor")
 }
 application { mainClass.set("demo.Application") }
