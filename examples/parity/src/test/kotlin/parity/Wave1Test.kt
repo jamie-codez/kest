@@ -165,7 +165,7 @@ data class SearchDto(@field:NotBlank val q: String? = null, @field:Min(1) val pa
 class DecoratorController {
     @Get("/agent") fun agent(@Agent(upper = true) ua: String?) = mapOf("ua" to ua)
     @AdminOnly @Get("/admin") fun admin() = "secret"
-    @Get("/search") fun search(@Query dto: SearchDto) = dto
+    @Get("/search") fun search(@QueryParam dto: SearchDto) = dto
     @Post("/field") fun field(@Body("name") name: String, @Body("age") age: Int?) = mapOf("name" to name, "age" to age)
 }
 

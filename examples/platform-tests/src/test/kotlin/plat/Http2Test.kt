@@ -19,7 +19,7 @@ import kotlin.test.*
 class EchoBody(val text: String = "", val n: Int = 0)
 @Controller("/h2")
 class H2Controller {
-    @Get("/hello") fun hello(@Query(defaultValue = "world") name: String) = "hello $name"
+    @Get("/hello") fun hello(@QueryParam(defaultValue = "world") name: String) = "hello $name"
     @Post("/echo") fun echo(@Body body: EchoBody) = mapOf("text" to body.text.uppercase(), "n" to body.n + 1)
     @Get("/big") fun big(): String = "x".repeat(200_000)
     @Get("/missing") fun missing(): String = throw NotFoundException("nope")

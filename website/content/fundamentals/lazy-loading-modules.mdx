@@ -11,7 +11,7 @@ By default every module is loaded when the application starts. A rarely used par
 class ReportController(private val loader: LazyModuleLoader, private val container: Container) {
 
     @Get("/reports/{id}")
-    fun report(@Param id: String): String {
+    fun report(@PathParam id: String): String {
         loader.load(ReportsModule::class)                       // registers the module and its imports, then runs their start-up hooks
         return container.get(ReportService::class).build(id)
     }

@@ -117,7 +117,7 @@ fun main() { Kest.run<AppModule>().http(JdkHttpAdapter()) { usePipes(ValidationP
 A bad body returns 400 in the NestJS shape: `{"statusCode":400,"message":["email must be an email","password must be between 8 and 72 characters long"],"error":"Bad Request"}`.
 The processor generates `CreateUserDto_Validator` (plain Kotlin calling `Constraints.*`); nothing is reflective. Null values pass every constraint except `@NotBlank`/`@NotEmpty`, so a nullable type means "optional". `message = "..."` overrides any default message. Constraints on superclasses apply.
 
-Pipes are general: implement `io.kest.http.Pipe` and register it with `usePipes(...)` to transform or reject any bound argument (body, `@Param`, `@Query`, `@Header`).
+Pipes are general: implement `io.kest.http.Pipe` and register it with `usePipes(...)` to transform or reject any bound argument (body, `@PathParam`, `@QueryParam`, `@Header`).
 
 ## Status
 

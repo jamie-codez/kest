@@ -4,7 +4,7 @@ import io.kest.core.*
 import kotlin.reflect.KProperty1
 
 /**
- * A typed query builder over property references (the part of Drizzle and Prisma that matters on the JVM): a renamed or mistyped property is a compile error.
+ * A typed query builder over property references (the part of Drizzle that matters on the JVM): a renamed or mistyped property is a compile error.
  * ```
  * val open = orders.query { where((Order::status eq "open") and (Order::total gt 100L)); orderBy(Order::createdAt.desc()); limit(10) }
  * val page = orders.queryPage(PageRequest.of(1, 20)) { where(Order::customerId eq id) }

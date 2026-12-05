@@ -29,7 +29,7 @@ class ShopPages(private val products: ProductService) {
     @Get("/") @Render("home")
     fun home() = mapOf("title" to "Shop", "items" to products.all())          // the return value is the model
 
-    @Get("/{id}") fun product(@Param id: String): View =
+    @Get("/{id}") fun product(@PathParam id: String): View =
         products.find(id)?.let { View("product", it) } ?: View("not-found", status = 404)
 }
 ```

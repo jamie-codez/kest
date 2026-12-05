@@ -11,9 +11,9 @@ import io.kest.http.Get;
 import io.kest.http.HttpCode;
 import io.kest.http.HttpContext;
 import io.kest.http.NotFoundException;
-import io.kest.http.Param;
+import io.kest.http.PathParam;
 import io.kest.http.Post;
-import io.kest.http.Query;
+import io.kest.http.QueryParam;
 import io.kest.http.Role;
 import io.kest.http.UseFilters;
 import io.kest.http.UseInterceptors;
@@ -48,33 +48,33 @@ public class BookController {
     /** List books, optionally by author */
     @Public
     @Get
-    public List<Book> list(@Query("author") @Nullable String author) {
+    public List<Book> list(@QueryParam("author") @Nullable String author) {
         return author == null ? books.findAll() : books.findByAuthorOrderByTitleAsc(author);
     }
 
     /** Get a book by id */
     @Public
     @Get("/{id}")
-    public Book get(@Param("id") long id) {
+    public Book get(@PathParam("id") long id) {
         return books.findOptional(id).orElseThrow(() -> new NotFoundException("Book " + id + " not found"));
     }
 
     /** Find a book by ISBN */
     @Public
     @Get("/isbn/{isbn}")
-    public Book byIsbn(@Param("isbn") String isbn) {
+    public Book byIsbn(@PathParam("isbn") String isbn) {
         return books.findByIsbn(isbn).orElseThrow(() -> new NotFoundException("No book with ISBN " + isbn));
     }
 
     @Public
     @Get("/long")
-    public List<Book> longBooks(@Query(value = "pages", defaultValue = "500") int pages) {
+    public List<Book> longBooks(@QueryParam(value = "pages", defaultValue = "500") int pages) {
         return books.findByPagesGreaterThan(pages);
     }
 
     @Public
     @Get("/search")
-    public List<Book> search(@Query("q") String q) {
+    public List<Book> search(@QueryParam("q") String q) {
         return books.searchTitles("%" + q + "%");
     }
 
@@ -90,7 +90,7 @@ public class BookController {
     @Role("LIBRARIAN")
     @HttpCode(204)
     @Delete("/{id}")
-    public void remove(@Param("id") long id) {
+    public void remove(@PathParam("id") long id) {
         if (!books.deleteById(id)) throw new NotFoundException("Book " + id + " not found");
     }
 

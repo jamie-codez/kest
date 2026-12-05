@@ -38,7 +38,7 @@ class ApiKeyGuard(private val keys: KeyService) : Guard {
 @Controller("/reports") @UseGuards(ApiKeyGuard::class)          // every route of the controller
 class ReportsController {
     @Get fun all() = ...                                          // needs the API key
-    @Get("/{id}") @UseGuards(AdminGuard::class) fun one(@Param id: String) = ...      // and this one also AdminGuard
+    @Get("/{id}") @UseGuards(AdminGuard::class) fun one(@PathParam id: String) = ...      // and this one also AdminGuard
 }
 
 app.http(adapter) { useGuards(ApiKeyGuard::class) }              // every route of the application

@@ -34,7 +34,7 @@ import(OrmModule.forRoot {
 
 Most applications have **one** database and never write `connection =` at all (the connection called `default` is used). Several connections are for real needs: a read replica, a reporting database, an event store.
 
-Or inject by entity and data source, with no interface (see [ORM basics](/docs/data/orm)):
+Or inject by entity and data source, with no interface (see [Persistence (ORM)](/docs/data/orm)):
 
 ```kotlin
 class Reports(@InjectRepository(Order::class, "reports") val orders: Repository<Order>, @InjectRepository(AuditEntry::class, "events") val audit: MongoRepository<AuditEntry>)
@@ -46,13 +46,13 @@ class Reports(@InjectRepository(Order::class, "reports") val orders: Repository<
 
 | You want | Read |
 |---|---|
-| define entities, save, find, derived queries | [TypeORM (ORM basics)](/docs/data/orm) |
+| define entities, save, find, derived queries | [Persistence (ORM)](/docs/data/orm) |
 | link entities (one-to-one, one-to-many, many-to-one, many-to-many) | [Relations](/docs/data/relations) |
 | several changes that succeed or fail together | [Transactions](/docs/data/transactions) |
 | change the schema safely over time | [Migrations](/docs/data/migrations) |
 | lists in pages, cursors | [Pagination](/docs/data/pagination) |
 | a typed query builder | [Ktorm](/docs/data/ktorm) for Kotlin (the DSL-typed implementation); [Drizzle](/docs/data/drizzle) for TypeScript |
-| collect changes and flush | [MikroORM](/docs/data/mikroorm) |
+| collect changes and flush | [Persistence (ORM)](/docs/data/orm), units of work |
 | a document database | [MongoDB](/docs/data/mongodb) |
 | cache expensive reads | [Caching](/docs/platform/cache) |
 
@@ -71,6 +71,6 @@ One generated mapper serves SQL and MongoDB, and the same contract test runs aga
 
 ## Read more
 
-- [TypeORM (ORM basics)](/docs/data/orm)
+- [Persistence (ORM)](/docs/data/orm)
 - [Migrations](/docs/data/migrations)
 - [Transactions](/docs/data/transactions)

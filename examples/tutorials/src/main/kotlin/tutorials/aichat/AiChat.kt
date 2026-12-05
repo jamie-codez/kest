@@ -57,7 +57,7 @@ class ChatController(private val ai: AiService, private val conversations: Conve
     private val system = "You are a shop assistant. Use the tools to look up orders; never guess an order's status."
 
     @Post("/{id}/messages")
-    fun send(@Param("id") id: String, @Body dto: ChatDto): ChatReply {
+    fun send(@PathParam("id") id: String, @Body dto: ChatDto): ChatReply {
         val result = ai.agent(system, maxSteps = 4).run(dto.message, conversations.history(id))
         conversations.save(id, result.messages)
         val tools = result.steps.flatMap { step: AgentStep -> step.toolCalls.map { it.name } }
@@ -65,7 +65,7 @@ class ChatController(private val ai: AiService, private val conversations: Conve
     }
 
     @Get("/{id}/messages")
-    fun transcript(@Param("id") id: String): List<Map<String, String>> =
+    fun transcript(@PathParam("id") id: String): List<Map<String, String>> =
         conversations.history(id).filter { it.role != Role.TOOL }.map { m: ChatMessage -> mapOf("role" to m.role.name.lowercase(), "content" to m.content) }
 }
 

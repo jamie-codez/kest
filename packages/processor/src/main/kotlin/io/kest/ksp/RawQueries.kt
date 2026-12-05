@@ -68,7 +68,7 @@ internal fun rawMethod(
 
 /**
  * Rewrites `:name` and `?N` placeholders to JDBC `?` and returns the argument names in the order the placeholders appear. Quoted text and `::`
- * casts are left alone. [aliases] are the `@Param` names, which take precedence over the Kotlin parameter names.
+ * casts are left alone. [aliases] are the `@PathParam` names, which take precedence over the Kotlin parameter names.
  */
 internal fun rewritePlaceholders(sql: String, names: List<String>, aliases: List<String?>, where: String): Pair<String, List<String>> {
     val out = StringBuilder(); val order = ArrayList<String>()

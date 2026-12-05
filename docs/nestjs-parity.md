@@ -51,8 +51,7 @@ Test modules: `examples/store-api`, `java-api`, `parity`, `microservices-tests`,
 | Database: TypeORM, `@InjectRepository` | `orm`: `@InjectRepository(Entity::class, "ds")` with `Repository<T>` (SQL) and `MongoRepository<T>`, entities, `@CreateDate`/`@UpdateDate`/soft delete, `@Column` options, `@Index`, derived queries, relations (foreign keys and junction tables), cascades, orphan removal, lazy loading, join fetch, `@Transactional`, generated migrations | Done on PostgreSQL, MySQL, MongoDB |
 | Pagination (`nestjs-paginate`, TypeORM `skip/take`) | `Page`, `Slice`, `PageRequest`, `Sort`; `findAll(pageable)`, derived finders with a `Pageable`, `@Paged` HTTP binding | Done (offset paging; no cursor paging) |
 | Mongo (Mongoose) | `orm-mongo` shares the entity model; MongoDB migrations (indexes, collections) | Partial (no schemas or middleware) |
-| Drizzle, MikroORM | typed query DSL (`query`, `queryPage`, `eq/gt/like/within`...), `UnitOfWork` (persist, remove, flush in one transaction, identity map) | Done (no joins in the DSL, no automatic change detection) |
-| Sequelize, Prisma | | N/A (Kest has its own ORM) |
+| Drizzle | typed query DSL (`query`, `queryPage`, `eq/gt/like/within`...), `UnitOfWork` (persist, remove, flush in one transaction, identity map) | Done (no joins in the DSL, no automatic change detection) |
 | Validation | `validation`: constraints, **groups**, **custom constraints**, `@Valid` | Done |
 | Caching | `cache`: service, interceptor, `@Cacheable`/`@CachePut`/`@CacheEvict`; memory, Caffeine, file, Redis, Memcached, layered | Done |
 | Serialization (`class-transformer`, `ClassSerializerInterceptor`) | `@Exclude`, `@Expose` (name, groups), `@Transform`, `@SerializeGroups`, `ClassSerializerInterceptor` | Done (Jackson codec) |
@@ -134,7 +133,6 @@ Test modules: `examples/store-api`, `java-api`, `parity`, `microservices-tests`,
 | REPL, Devtools | `Repl(container).run()`; `useDevtools { }` (module graph, routes, token) and `Devtools.graphJson` for CI | Partial (no provider-to-provider edges) |
 | HTTP/2, raw HTTPS | Netty TLS; `NettyHttpAdapter(http2 = true)`: h2c and ALPN | Partial (Netty only; WebSocket and SSE stay on HTTP/1.1; no server push) |
 | Sentry, Nest Commander | `sentry` (`SentryModule`, `ErrorReporter`), `commander` (`@Command`, `runCommand`) | Done |
-| Prisma | | N/A |
 | Serverless | `ServerlessHttp` (API Gateway v1/v2, function URLs) | Partial (no streaming; not deployed to a real Lambda) |
 | CLI scripts, workspaces, hot reload | `kest build/start/dev/test/run`, `--project`, `./gradlew -t run` | Done (no in-process reload) |
 | OpenAPI security schemes | `useDocs { security { bearer(); apiKey(...); oauth2(...) } }` | Done |

@@ -22,7 +22,7 @@ A bad body is a 400 in the NestJS shape: `{"statusCode":400,"message":["email mu
 
 `@NotBlank @NotEmpty @Email @Url @Uuid @Size @Min @Max @Positive @PositiveOrZero @Negative @NegativeOrZero @Pattern @OneOf @Valid`. `message = "..."` replaces the text. `@Valid` checks a nested object or each element of a collection. Constraints on superclasses apply. `null` passes every constraint except `@NotBlank` and `@NotEmpty`, so a nullable type means "optional".
 
-The pipe validates request **bodies**, and **whole-object** `@Query` and `@Param` bindings. For a single scalar argument write a `Pipe`.
+The pipe validates request **bodies**, and **whole-object** `@QueryParam` and `@PathParam` bindings. For a single scalar argument write a `Pipe`.
 
 ## Groups
 
@@ -97,10 +97,10 @@ class SlugPipe : Pipe {
 }
 
 app.http(adapter) { usePipes(TrimPipe::class, ValidationPipe::class) }       // global, in this order
-@UsePipes(SlugPipe::class) @Get("/pages/{slug}") fun page(@Param slug: String) = ...       // one handler or controller
+@UsePipes(SlugPipe::class) @Get("/pages/{slug}") fun page(@PathParam slug: String) = ...       // one handler or controller
 ```
 
-`kest g pipe trim` writes a skeleton. For the built-in conversions that NestJS does with `ParseIntPipe`, `ParseUUIDPipe` and `DefaultValuePipe`, the parameter's type and `@Query(defaultValue = ...)` do the work.
+`kest g pipe trim` writes a skeleton. For the built-in conversions that NestJS does with `ParseIntPipe`, `ParseUUIDPipe` and `DefaultValuePipe`, the parameter's type and `@QueryParam(defaultValue = ...)` do the work.
 
 ## More string validators, messages and regular expressions
 

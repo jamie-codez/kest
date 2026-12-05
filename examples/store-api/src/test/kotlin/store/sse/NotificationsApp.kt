@@ -51,7 +51,7 @@ class NotificationController(private val hub: NotificationHub) {
 
     /** One stream per open tab. The browser sends `Last-Event-ID` by itself when it reconnects. */
     @Get("/stream")
-    fun stream(@Query user: String, @Header("last-event-id", defaultValue = "0") lastId: Long): ResponseStream = SseStream { out ->
+    fun stream(@QueryParam user: String, @Header("last-event-id", defaultValue = "0") lastId: Long): ResponseStream = SseStream { out ->
         val subscription = hub.subscribe(user)
         try {
             var sent = lastId

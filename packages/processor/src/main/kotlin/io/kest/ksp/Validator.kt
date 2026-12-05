@@ -124,7 +124,7 @@ fun validate(graph: ModuleGraph, sourceModules: Set<String>, report: (String, KS
             val where = "${c.decl.simpleName.asString()}.${r.fn.simpleName.asString()}"
             val vars = varRegex.findAll(full).map { it.groupValues[1] }.toSet()
             r.params.filter { it.kind == "PARAM" && it.name !in vars }.forEach {
-                fail("$where: @Param '${it.name}' does not match any variable in the route path $full" +
+                fail("$where: @PathParam '${it.name}' does not match any variable in the route path $full" +
                     (if (vars.isEmpty()) "." else " (variables: ${vars.joinToString { v -> "{$v}" }})."), m.decl)
             }
             if (r.params.count { it.kind == "BODY" && it.name.isEmpty() } > 1) fail("$where: only one whole @Body parameter is allowed (use @Body(\"field\") to take single properties).", m.decl)

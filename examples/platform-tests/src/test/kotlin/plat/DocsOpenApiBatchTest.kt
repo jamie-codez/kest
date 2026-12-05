@@ -14,9 +14,9 @@ import io.kest.core.Module
 import io.kest.http.Body
 import io.kest.http.Delete
 import io.kest.http.Get
-import io.kest.http.Param
+import io.kest.http.PathParam
 import io.kest.http.Post
-import io.kest.http.Query
+import io.kest.http.QueryParam
 import io.kest.http.netty.NettyHttpAdapter
 import io.kest.json.jackson.JacksonJsonModule
 import io.kest.testing.Testing
@@ -39,7 +39,7 @@ data class DocErrorResponse(val message: String)
 class DocApiOrdersController {
 
     /** Looks an order up by id. */
-    @Get("/{id}") fun find(@Param id: String): DocPlacedOrder = DocPlacedOrder(id)
+    @Get("/{id}") fun find(@PathParam id: String): DocPlacedOrder = DocPlacedOrder(id)
 
     @ApiOperation(
         summary = "Place an order",
@@ -49,13 +49,13 @@ class DocApiOrdersController {
     )
     @ApiResponse(409, "Out of stock", DocErrorResponse::class)
     @ApiResponse(402, "Payment declined")
-    @Post fun place(@Body order: DocCreateOrder, @Query coupon: String?): DocPlacedOrder = DocPlacedOrder("new")
+    @Post fun place(@Body order: DocCreateOrder, @QueryParam coupon: String?): DocPlacedOrder = DocPlacedOrder("new")
 
     @ApiTags("Reports")
     @Get("/totals") fun totals(): Map<String, Int> = mapOf("open" to 1)
 
     @ApiOperation(summary = "Cancel (old)", deprecated = true)
-    @Delete("/{id}") fun cancel(@Param id: String): String = "cancelled $id"
+    @Delete("/{id}") fun cancel(@PathParam id: String): String = "cancelled $id"
 }
 
 @Module(imports = [JacksonJsonModule::class], controllers = [DocApiOrdersController::class])

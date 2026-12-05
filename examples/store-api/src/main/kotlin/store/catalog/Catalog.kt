@@ -28,13 +28,13 @@ class ProductsController(private val products: ProductRepository) {
     @Public
     @ApiOperation(queries = [ApiQuery("lowStock", "Only products with fewer than this many in stock", "5")])
     @Get
-    fun list(@Query lowStock: Int?): List<Product> =
+    fun list(@QueryParam lowStock: Int?): List<Product> =
         if (lowStock != null) products.findByStockLessThan(lowStock) else products.findAll()
 
     /** Get a product */
     @Public
     @Get("/{id}")
-    fun get(@Param id: UUID): Product = products.findById(id) ?: throw NotFoundException("Product $id not found")
+    fun get(@PathParam id: UUID): Product = products.findById(id) ?: throw NotFoundException("Product $id not found")
 
     /** Add a product */
     @Role("ADMIN")
@@ -47,7 +47,7 @@ class ProductsController(private val products: ProductRepository) {
     /** Delete a product */
     @Role("ADMIN")
     @Delete("/{id}")
-    fun delete(@Param id: UUID) {
+    fun delete(@PathParam id: UUID) {
         if (!products.deleteById(id)) throw NotFoundException("Product $id not found")
     }
 }

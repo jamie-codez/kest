@@ -12,7 +12,7 @@ import kotlin.test.*
 
 @Controller("/people")
 class NamedParamsController {
-    @Get("/{uid}") fun one(@Param("uid") id: String, @Query("page_size") size: Int?, @Header("x-tenant-id") tenant: String?): String =
+    @Get("/{uid}") fun one(@PathParam("uid") id: String, @QueryParam("page_size") size: Int?, @Header("x-tenant-id") tenant: String?): String =
         "$id:${size ?: 0}:${tenant ?: "-"}"
 }
 

@@ -115,7 +115,7 @@ class ShopController(private val shop: ShopService) {
     fun checkout(@Body dto: CheckoutDto): OrderView = shop.checkout(dto.items)
 
     @Get("/orders/{id}")
-    fun order(@Param("id") id: Long): OrderView = shop.order(id) ?: throw NotFoundException("No order $id")
+    fun order(@PathParam("id") id: Long): OrderView = shop.order(id) ?: throw NotFoundException("No order $id")
 }
 
 @Module(

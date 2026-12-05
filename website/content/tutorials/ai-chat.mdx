@@ -23,7 +23,7 @@ class OrderTools(private val orders: Orders) {
 }
 
 @Post("/{id}/messages")
-fun send(@Param("id") id: String, @Body dto: ChatDto): ChatReply {
+fun send(@PathParam("id") id: String, @Body dto: ChatDto): ChatReply {
     val result = ai.agent(system, maxSteps = 4).run(dto.message, conversations.history(id))
     conversations.save(id, result.messages)
     ...

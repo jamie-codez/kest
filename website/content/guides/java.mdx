@@ -40,7 +40,7 @@ application { mainClass.set("shop.Application") }
 ksp.useKSP2=true
 ```
 
-Keep sources in `src/main/java`. Name the parameter in the annotation (`@Param("id")`, `@Query("author")`): Java does not keep parameter names unless you compile with `-parameters`, so naming them is the reliable way.
+Keep sources in `src/main/java`. Name the parameter in the annotation (`@PathParam("id")`, `@QueryParam("author")`): Java does not keep parameter names unless you compile with `-parameters`, so naming them is the reliable way.
 
 ## 2. Modules and providers
 
@@ -96,12 +96,12 @@ public class BookController {
     public BookController(BookRepository books) { this.books = books; }
 
     @Get
-    public List<Book> list(@Query("author") @Nullable String author) {
+    public List<Book> list(@QueryParam("author") @Nullable String author) {
         return author == null ? books.findAll() : books.findByAuthorOrderByTitleAsc(author);
     }
 
     @Get("/{id}")
-    public Book get(@Param("id") long id) {
+    public Book get(@PathParam("id") long id) {
         return books.findOptional(id).orElseThrow(() -> new NotFoundException("Book " + id + " not found"));
     }
 
@@ -109,10 +109,10 @@ public class BookController {
     public Book create(@Body CreateBookDto dto) { return books.save(new Book(null, dto.isbn(), dto.title(), dto.author(), dto.pages(), 0)); }
 
     @Role("LIBRARIAN") @HttpCode(204) @Delete("/{id}")
-    public void remove(@Param("id") long id) { if (!books.deleteById(id)) throw new NotFoundException("Book " + id + " not found"); }
+    public void remove(@PathParam("id") long id) { if (!books.deleteById(id)) throw new NotFoundException("Book " + id + " not found"); }
 
     @Get("/long")
-    public List<Book> longBooks(@Query(value = "pages", defaultValue = "500") int pages) { return books.findByPagesGreaterThan(pages); }
+    public List<Book> longBooks(@QueryParam(value = "pages", defaultValue = "500") int pages) { return books.findByPagesGreaterThan(pages); }
 }
 ```
 
@@ -128,7 +128,7 @@ record CreateBookDto(
     @Positive int pages) { }
 ```
 
-The raw request and response, object binding and custom parameter decorators work the same way: `@Request HttpRequest req`, `@Response RawResponse res`, `@Query SearchDto dto`. The raw-object forms are written for Kotlin data classes; in Java prefer the named forms above.
+The raw request and response, object binding and custom parameter decorators work the same way: `@Request HttpRequest req`, `@Response RawResponse res`, `@QueryParam SearchDto dto`. The raw-object forms are written for Kotlin data classes; in Java prefer the named forms above.
 
 ## 5. Entities and repositories
 

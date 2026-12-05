@@ -20,7 +20,7 @@ app.get('/users/:id', async (req, res) => {
 // Kest
 @Controller("/users")
 class UsersController(private val users: UserService) {
-    @Get("/{id}") fun find(@Param id: String): User = users.find(id) ?: throw NotFoundException("not found")
+    @Get("/{id}") fun find(@PathParam id: String): User = users.find(id) ?: throw NotFoundException("not found")
 }
 ```
 

@@ -58,7 +58,7 @@ fastify.post('/orders/:sku', async (req) => fastify.orders.find(req.params.sku))
 // Kest: the store is a provider, injected where it is used
 @Injectable class OrderStore { ... }
 @Controller("/orders") class OrdersController(private val orders: OrderStore) {
-    @Get("/{sku}") fun find(@Param("sku") sku: String): String = orders.find(sku)
+    @Get("/{sku}") fun find(@PathParam("sku") sku: String): String = orders.find(sku)
 }
 ```
 

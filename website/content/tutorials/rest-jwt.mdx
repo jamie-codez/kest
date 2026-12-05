@@ -22,7 +22,7 @@ fun login(@Body dto: LoginDto): TokenPair { ... }
 @Controller("/notes")
 class NotesController(private val notes: NoteStore) {
     @Get fun list(@CurrentUser user: Long): List<NoteView> = notes.list(user)
-    @Delete("/{id}") fun remove(@CurrentUser user: Long, @Param("id") id: Long): Map<String, Boolean> { ... }
+    @Delete("/{id}") fun remove(@CurrentUser user: Long, @PathParam("id") id: Long): Map<String, Boolean> { ... }
 }
 ```
 

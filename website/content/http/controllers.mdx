@@ -6,21 +6,21 @@ description: "Routes, parameter binding, the raw request and response, object bi
 ```kotlin
 @Controller("/users")
 class UserController(private val users: UserService) {
-    @Get                 fun list(@Query limit: Int?): List<UserDto> = users.all().take(limit ?: 20)
-    @Get("/{id}")        fun get(@Param id: String): UserDto = users.find(id) ?: throw NotFoundException("no such user")
+    @Get                 fun list(@QueryParam limit: Int?): List<UserDto> = users.all().take(limit ?: 20)
+    @Get("/{id}")        fun get(@PathParam id: String): UserDto = users.find(id) ?: throw NotFoundException("no such user")
     @Post @HttpCode(201) fun create(@Body body: CreateUserDto): UserDto = users.register(body)
-    @Delete("/{id}")     fun remove(@Param id: String) { users.remove(id) }          // Unit: 204
+    @Delete("/{id}")     fun remove(@PathParam id: String) { users.remove(id) }          // Unit: 204
 }
 ```
 
-Routes are found by the processor and compiled into a segment trie; path variables are checked against `@Param` names at build time, and two routes with the same method and path are a build error.
+Routes are found by the processor and compiled into a segment trie; path variables are checked against `@PathParam` names at build time, and two routes with the same method and path are a build error.
 
 ## Binding parameters
 
 | Annotation | Reads | Notes |
 |---|---|---|
-| `@Param` | a path variable | `@Param("id") userId: String` renames it |
-| `@Query` | a query parameter | `Int?` makes it optional; `@Query(defaultValue = "20")`; `List<T>` takes repeated or comma separated values |
+| `@PathParam` | a path variable | `@PathParam("id") userId: String` renames it |
+| `@QueryParam` | a query parameter | `Int?` makes it optional; `@QueryParam(defaultValue = "20")`; `List<T>` takes repeated or comma separated values |
 | `@Header`, `@Cookie` | a header, a cookie | |
 | `@Body` | the JSON body | decoded by the registered codec |
 | `@Ip` | the caller's address | honours `X-Forwarded-For` |
@@ -34,10 +34,10 @@ Conversion follows the parameter's type: `Int`, `Long`, `Double`, `Boolean`, `UU
 ```kotlin
 data class SearchDto(@NotBlank val q: String?, @Min(1) val page: Int = 1, val tags: List<String> = emptyList())
 
-@Get("/search") fun search(@Query dto: SearchDto) = ...      // /search?q=boots&page=2&tags=a&tags=b
+@Get("/search") fun search(@QueryParam dto: SearchDto) = ...      // /search?q=boots&page=2&tags=a&tags=b
 ```
 
-`@Query` (or `@Param`) with no name on a data class binds the **whole** query string, like NestJS `@Query() dto`, and the validation pipe checks it. The codec reads the strings and converts them; use Jackson for this (kotlinx.serialization does not coerce `"2"` to an `Int`).
+`@QueryParam` (or `@PathParam`) with no name on a data class binds the **whole** query string, like NestJS `@Query() dto`, and the validation pipe checks it. The codec reads the strings and converts them; use Jackson for this (kotlinx.serialization does not coerce `"2"` to an `Int`).
 
 ### One property of the body
 
@@ -168,7 +168,7 @@ class MaskEmail : ValueTransformer { override fun transform(value: Any?) = (valu
 @Controller("/users") @UseInterceptors(ClassSerializerInterceptor::class)
 class Users {
     @Get("/me") fun me() = user                                      // no groups: internalNotes hidden
-    @SerializeGroups(AdminGroup::class) @Get("/{id}") fun one(@Param id: String) = user    // internalNotes shown
+    @SerializeGroups(AdminGroup::class) @Get("/{id}") fun one(@PathParam id: String) = user    // internalNotes shown
 }
 ```
 

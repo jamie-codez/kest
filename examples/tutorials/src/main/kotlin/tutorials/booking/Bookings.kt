@@ -93,16 +93,16 @@ class RoomController(private val bookings: BookingService) {
     @Get fun rooms(): List<RoomView> = bookings.rooms()
 
     @Get("/{id}/bookings")
-    fun list(@Param("id") id: Long): List<BookingView> = bookings.bookings(id)
+    fun list(@PathParam("id") id: Long): List<BookingView> = bookings.bookings(id)
 
     @Post("/{id}/bookings") @HttpCode(201)
-    fun book(@Param("id") id: Long, @Body dto: NewBookingDto): BookingView = bookings.book(id, dto)
+    fun book(@PathParam("id") id: Long, @Body dto: NewBookingDto): BookingView = bookings.book(id, dto)
 }
 
 @Controller("/bookings")
 class BookingController(private val service: BookingService) {
     @Delete("/{id}")
-    fun cancel(@Param("id") id: Long): Map<String, Boolean> {
+    fun cancel(@PathParam("id") id: Long): Map<String, Boolean> {
         service.cancel(id)
         return mapOf("cancelled" to true)
     }

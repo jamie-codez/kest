@@ -81,10 +81,10 @@ class UserController(private val users: UserService) { // Kest passes the servic
     @Post fun create(@Body body: CreateUserDto): UserDto = users.register(body)      // POST /users, JSON body -> object
 
     @Get("/{id}")                                       // GET /users/42
-    fun get(@Param id: String): UserDto =
+    fun get(@PathParam id: String): UserDto =
         users.find(id) ?: throw NotFoundException("user $id not found")                // becomes a 404 response
 
-    @Get fun list(@Query limit: Int?): List<UserDto> = emptyList()                      // GET /users?limit=10 (optional)
+    @Get fun list(@QueryParam limit: Int?): List<UserDto> = emptyList()                      // GET /users?limit=10 (optional)
 }
 ```
 

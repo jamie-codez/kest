@@ -93,7 +93,7 @@ class NotificationController(private val hub: NotificationHub) {
 
     /** One stream per open tab. The browser sends `Last-Event-ID` by itself when it reconnects. */
     @Get("/stream")
-    fun stream(@Query user: String, @Header("last-event-id", defaultValue = "0") lastId: Long): ResponseStream = SseStream { out ->
+    fun stream(@QueryParam user: String, @Header("last-event-id", defaultValue = "0") lastId: Long): ResponseStream = SseStream { out ->
         val subscription = hub.subscribe(user)
         try {
             var sent = lastId
@@ -211,7 +211,7 @@ The user is passed in the URL here. Replace it with the signed-in user from your
 
 ```kotlin
 @Get("/orders/{id}/track")
-fun track(@Param id: String) = SseStream { out ->
+fun track(@PathParam id: String) = SseStream { out ->
     var last = ""
     while (true) {
         val status = orders.statusOf(id)

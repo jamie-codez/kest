@@ -44,7 +44,7 @@ Filters run first, advice second, so a route-specific filter can override what t
 You do not have to write a filter to get good errors. Kest has a **built-in handler** (NestJS `BaseExceptionFilter`) that answers whenever no filter or advice does, and a family of exceptions to throw. Throw one from anywhere and the client gets the standard JSON:
 
 ```kotlin
-@Get("/{id}") fun find(@Param id: String): Order = orders.find(id) ?: throw NotFoundException("order $id not found")
+@Get("/{id}") fun find(@PathParam id: String): Order = orders.find(id) ?: throw NotFoundException("order $id not found")
 ```
 
 ```json

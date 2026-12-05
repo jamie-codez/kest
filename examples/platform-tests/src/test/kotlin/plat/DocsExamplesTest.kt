@@ -74,9 +74,9 @@ class DocsGraphQLTest {
 @Controller("/products") class DocProducts {
     @Get fun list(): List<String> = listOf("a")
     @ApiBearerAuth @Post fun create(): String = "created"
-    @Role("ADMIN") @Delete("/{id}") fun remove(@Param("id") id: Long): String = "removed $id"
+    @Role("ADMIN") @Delete("/{id}") fun remove(@PathParam("id") id: Long): String = "removed $id"
     @Authenticated @Get("/me") fun me(): String = "me"
-    @ApiHidden @Get("/debug/{id}") fun debug(@Param("id") id: Long): String = "debug $id"
+    @ApiHidden @Get("/debug/{id}") fun debug(@PathParam("id") id: Long): String = "debug $id"
 }
 
 @Controller("/internal") @ApiHidden class DocInternal {
