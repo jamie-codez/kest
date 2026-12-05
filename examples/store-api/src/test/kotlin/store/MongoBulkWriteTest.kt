@@ -15,8 +15,10 @@ import kotlin.test.*
 
 class MongoBulkWriteTest {
     @Test fun `bulk update and delete run as one Mongo command, and a row lock is refused`() {
-        val orm = try { Orm { mongo("mongo-bulk", env("MONGO_URI", "mongodb://localhost:57017/?replicaSet=rs0"), database = "kest_bulk") } }
-                  catch (e: Exception) { assumeTrue(false, "mongo not reachable"); return }
+        // The driver connects lazily, so ping inside the try: an unreachable server skips rather than failing at drop().
+        val orm = try { Orm { mongo("mongo-bulk", env("MONGO_URI", "mongodb://localhost:57017/?replicaSet=rs0"), database = "kest_bulk") }
+                            .also { it.connection("mongo-bulk").ping() } }
+                  catch (e: Exception) { assumeTrue(false, "mongo not reachable: $e"); return }
         val store = orm.connection("mongo-bulk") as MongoDatastore
         store.db.drop()
         store.register(MongoItem_Entity)
