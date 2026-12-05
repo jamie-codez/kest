@@ -55,9 +55,37 @@ object SdlGenerator {
         val implements = HashMap<String, MutableList<String>>(); val descriptions = HashMap<String, String>()
         private val pending = ArrayDeque<Triple<KClass<*>, String, String>>()     // class, type name, kind: object | input | interface | union
 
-        /** The arguments of a field: each named by its `@GqlArg` if it has one. */
-        private fun args(params: List<io.kest.core.ParamRef>): String =
-            if (params.isEmpty()) "" else "(" + params.joinToString(", ") { val n = gqlArgName(it); "$n: ${ref(it.type, input = true, name = n)}" } + ")"
+        /** The arguments of a field: each named by its `@GqlArg` if it has one; an `@ArgsType` parameter contributes the fields of its class instead. */
+        private fun args(params: List<io.kest.core.ParamRef>): String {
+            val items = params.flatMap { argItems(it) }
+            return if (items.isEmpty()) "" else "(" + items.joinToString(", ") + ")"
+        }
+
+        private fun argItems(p: io.kest.core.ParamRef): List<String> {
+            val c = p.type.classifier as? KClass<*>
+            if (c != null && c.java.isAnnotationPresent(GqlArgs::class.java)) {
+                return gqlProps(c).map { prop ->
+                    val f = prop.annotations.firstNotNullOfOrNull { it as? GqlField }
+                    "${prop.sdlName}: " + typed(prop.type, input = true, name = prop.sdlName, override = f?.type.orEmpty(), forceNullable = prop.optional || f?.nullable == true)
+                }
+            }
+            val a = p.annotations.firstNotNullOfOrNull { it as? GqlArg }
+            val n = gqlArgName(p)
+            return listOf("$n: " + typed(p.type, input = true, name = n, override = a?.type.orEmpty(), forceNullable = false))
+        }
+
+        /**
+         * The GraphQL type of a field or argument. An [override] is the named type written by the user (`Int`, `ID`, `[Post]`): it takes `!` unless the value
+         * is nullable, and a string that already has a `!` is used as written. Without one, the type is inferred from the Kotlin type.
+         */
+        private fun typed(t: KType, input: Boolean, name: String, override: String, forceNullable: Boolean): String {
+            val nullable = t.isMarkedNullable || forceNullable
+            return when {
+                override.isNotEmpty() -> if ("!" in override || nullable) override else "$override!"
+                nullable -> named(t, input, name)
+                else -> ref(t, input, name)
+            }
+        }
 
         fun field(name: String, params: List<io.kest.core.ParamRef>, ret: KType?, unwrapPublisher: Boolean): String {
             val r = ret ?: throw IllegalArgumentException("Cannot generate the schema: $name has no return type")
@@ -87,7 +115,13 @@ object SdlGenerator {
                 j.name == "io.kest.core.Page" -> pageType(t.arguments.first().type!!)
                 !input && j.isAnnotationPresent(GqlUnion::class.java) -> gqlName(c).also { need(c, it, "union", unions.containsKey(it)) }
                 !input && j.isAnnotationPresent(GqlInterface::class.java) -> gqlName(c).also { need(c, it, "interface", interfaces.containsKey(it)) }
-                else -> { val base = gqlName(c); val n = if (input && !base.endsWith("Input")) base + "Input" else base
+                else -> { val base = gqlName(c)
+                    val exact = input && j.isAnnotationPresent(GqlInput::class.java)
+                    val n = when {
+                        exact -> j.getAnnotation(GqlInput::class.java).name.ifEmpty { base }
+                        input && !base.endsWith("Input") -> base + "Input"
+                        else -> base
+                    }
                     need(c, n, if (input) "input" else "object", if (input) inputs.containsKey(n) else objects.containsKey(n)); n }
             }
         }
@@ -100,7 +134,8 @@ object SdlGenerator {
         /** One field of an object or input type, named by its `@GqlField(name)` if it has one. */
         private fun fieldSdl(p: GqlProp, input: Boolean): String {
             val f = p.annotations.firstNotNullOfOrNull { it as? GqlField }; val n = p.sdlName
-            return (f?.description?.takeIf { it.isNotEmpty() }?.let { quote(it) + " " } ?: "") + "$n: ${ref(p.type, input, n)}" + (if (!input) f?.deprecated?.takeIf { it.isNotEmpty() }?.let { " @deprecated(reason: ${quote(it)})" } ?: "" else "")
+            val t = typed(p.type, input, n, override = f?.type.orEmpty(), forceNullable = f?.nullable == true)
+            return (f?.description?.takeIf { it.isNotEmpty() }?.let { quote(it) + " " } ?: "") + "$n: $t" +(if (!input) f?.deprecated?.takeIf { it.isNotEmpty() }?.let { " @deprecated(reason: ${quote(it)})" } ?: "" else "")
         }
         private fun define(c: KClass<*>, name: String, kind: String) {
             val d = (c.java.getAnnotation(GqlType::class.java)?.description ?: c.java.getAnnotation(GqlInterface::class.java)?.description ?: c.java.getAnnotation(GqlUnion::class.java)?.description)?.takeIf { it.isNotEmpty() }

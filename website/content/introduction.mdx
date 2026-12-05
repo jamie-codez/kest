@@ -8,7 +8,7 @@ Kest is a framework for building backends on the JVM in Kotlin or Java. If you k
 The difference is *when* the wiring happens. NestJS reads decorator metadata through reflection when the process starts. Kest runs a [KSP](https://kotlinlang.org/docs/ksp-overview.html) processor during compilation, reads the same declarations, checks the module graph, and generates plain Kotlin that builds your application. A missing provider is a build error, not a startup crash.
 
 <Callout type="note" title="Status">
-Kest is at version `0.4.0`, the current release. The documentation is at https://kest.rokenite.com. The test suite has over 430 tests, and it runs against real PostgreSQL, MySQL, MongoDB, Redis, Memcached, NATS, RabbitMQ, MQTT, Kafka, RustFS (S3) and SMTP servers. Several features are partial; [What is not built yet](/docs/reference/gaps) lists them without rounding up.
+Kest is at version `0.8.0`, the current release. The documentation is at https://kest.rokenite.com. The test suite has over 430 tests, and it runs against real PostgreSQL, MySQL, MongoDB, Redis, Memcached, NATS, RabbitMQ, MQTT, Kafka, RustFS (S3) and SMTP servers. Several features are partial; [What is not built yet](/docs/reference/gaps) lists them without rounding up.
 </Callout>
 
 ## A first controller

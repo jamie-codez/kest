@@ -22,29 +22,37 @@ import kotlin.reflect.KClass
 import kotlin.reflect.full.findAnnotation
 
 /**
- * A class of procedures, the way a `@Controller` groups routes. Its procedures are named `<router>.<method>`: `@RpcRouter("user") class UserRouter`
- * serves `user.byId`. Without a name the router is the class name without `Router`, `Controller` or `Service`, lower-cased at the start (`UserRouter` is `user`).
- * It is a stereotype of `@Injectable`, so it is listed in a module's `providers`, like [io.kest.microservices.grpc.Router].
+ * A class of procedures, the way a `@Controller` groups routes: `@Router("user") class UserRouter` serves `user.byId`. Without a name the router is the
+ * class name without `Router`, `Controller` or `Service`, lower-cased at the start (`UserRouter` is `user`).
+ * [version] puts the version in front of the name, so two versions of one router can be served side by side: `@Router("user", "v1")` serves `v1.user.byId`.
+ * It is a stereotype of `@Injectable`, so it is listed in a module's `providers`, like the gRPC [io.kest.microservices.grpc.GrpcRouter].
  */
 @Injectable
 @Target(AnnotationTarget.CLASS) @Retention(AnnotationRetention.RUNTIME)
-annotation class RpcRouter(val value: String = "")
+annotation class Router(val value: String = "", val version: String = "")
 
 /**
- * A procedure: a query by default, `@Procedure(mutation = true)` for a mutation. Its first parameter is the input (read from the `input` query parameter
- * for a query, from the JSON body for a mutation); its return value is the output. Guards, pipes and filters run as on HTTP routes.
- * The name defaults to the method name: `@Procedure fun byId(input: UserId): User?` is `user.byId`.
+ * A query procedure: a GET. Its first parameter is the input, read from the `input` query parameter; its return value is the output. Guards, pipes and
+ * filters run as on HTTP routes. The name defaults to the method name: `@Query fun byId(input: UserId): User?` in `@Router("user")` is `user.byId`.
+ * [value] gives another name.
  */
 @Discoverable
 @Target(AnnotationTarget.FUNCTION) @Retention(AnnotationRetention.RUNTIME)
-annotation class Procedure(val mutation: Boolean = false, val name: String = "")
+annotation class Query(val value: String = "")
+
+/**
+ * A mutation procedure: a POST, with the input as the JSON body. The same rules as [Query] for the input, the output and the name.
+ */
+@Discoverable
+@Target(AnnotationTarget.FUNCTION) @Retention(AnnotationRetention.RUNTIME)
+annotation class Mutation(val value: String = "")
 
 class RpcOptions {
     /** Where the procedures are served: `/trpc` (the default) gives `/trpc/user.byId`. The same path a tRPC client expects. */
     var path: String = "/trpc"
     /** Apply the application's global guards to the procedures. Off by default, as for GraphQL: guard the procedures, or set this. */
     var applyGlobalGuards: Boolean = false
-    /** Serve only the procedures of these router classes. Empty (the default) serves every `@Procedure` method. */
+    /** Serve only the procedures of these router classes. Empty (the default) serves every `@Query` and `@Mutation` method. */
     var routers: List<KClass<*>> = emptyList()
     /** Pipes, filters and interceptors of the procedures, as the gRPC server takes them. */
     var pipeline: PipelineConfig.() -> Unit = {}
@@ -52,20 +60,28 @@ class RpcOptions {
     var typescriptFile: String = ""
 }
 
-/** The procedure's full name: its router's name, a dot, then the procedure's name. */
-fun procedureName(h: BoundMethod<Procedure>): String = "${routerName(h.owner)}.${h.annotation.name.ifEmpty { h.method.name }}"
+/** The procedure's full name: its router's path, a dot, then the procedure's name. */
+fun procedureName(h: BoundMethod<*>): String {
+    val method = when (val a = h.annotation) { is Query -> a.value; is Mutation -> a.value; else -> "" }
+    return "${routerName(h.owner)}.${method.ifEmpty { h.method.name }}"
+}
 
-/** The name of a router class: its [RpcRouter] name, else the class name without its suffix, with the first letter lower-cased. */
-fun routerName(owner: KClass<*>): String =
-    owner.findAnnotation<RpcRouter>()?.value?.ifEmpty { null }
-        ?: (owner.simpleName ?: "").removeSuffix("Router").removeSuffix("Controller").removeSuffix("Service").replaceFirstChar { it.lowercase() }
+/**
+ * The path of a router class: its [Router] name (else the class name without its suffix, with the first letter lower-cased), with its version in front if it has one.
+ */
+fun routerName(owner: KClass<*>): String {
+    val r = owner.findAnnotation<Router>()
+    val base = r?.value?.ifEmpty { null } ?: (owner.simpleName ?: "").removeSuffix("Router").removeSuffix("Controller").removeSuffix("Service").replaceFirstChar { it.lowercase() }
+    return if (r == null || r.version.isEmpty()) base else "${r.version}.$base"
+}
 
 /** The procedures of [container] by full name, from [routers] (empty means all). A name served twice is refused at startup. */
-fun procedures(container: Container, routers: Collection<KClass<*>> = emptyList()): Map<String, BoundMethod<Procedure>> {
-    val out = LinkedHashMap<String, BoundMethod<Procedure>>()
-    for (h in container.methodsWith<Procedure>().filter { routers.isEmpty() || it.owner in routers }) {
+fun procedures(container: Container, routers: Collection<KClass<*>> = emptyList()): Map<String, BoundMethod<*>> {
+    val out = LinkedHashMap<String, BoundMethod<*>>()
+    val all = container.methodsWith<Query>() + container.methodsWith<Mutation>()
+    for (h in all.filter { routers.isEmpty() || it.owner in routers }) {
         val name = procedureName(h)
-        require(out.put(name, h) == null) { "Two @Procedure methods are named $name" }
+        require(out.put(name, h) == null) { "Two procedures are named $name: a @Query and a @Mutation of one router, or two routers, have the same name" }
         require(h.method.params.size <= 1) { "$name takes ${h.method.params.size} parameters: a procedure has one input, its first parameter" }
     }
     return out
@@ -83,7 +99,7 @@ fun HttpConfig.useRpc(configure: RpcOptions.() -> Unit = {}) {
     val o = RpcOptions().apply(configure)
     val app: Container = container
     val procs = procedures(app, o.routers)
-    require(procs.isNotEmpty()) { "No @Procedure methods to serve" }
+    require(procs.isNotEmpty()) { "No @Query or @Mutation methods to serve" }
     if (o.typescriptFile.isNotBlank()) RpcTypes.writeTo(File(o.typescriptFile), app, o.routers)
     val rpc = Rpc(procs, app.get(Codec::class), HandlerPipeline(app, PipelineConfig().apply(o.pipeline)), Logger("RPC"))
     val route = "/" + o.path.trim('/') + "/{procedures}"
@@ -93,7 +109,7 @@ fun HttpConfig.useRpc(configure: RpcOptions.() -> Unit = {}) {
 
 /** The wire protocol: parse the request into one or more calls, run each, and frame the replies the way tRPC's HTTP link reads them. */
 private class Rpc(
-    private val procs: Map<String, BoundMethod<Procedure>>,
+    private val procs: Map<String, BoundMethod<*>>,
     private val codec: Codec,
     private val pipeline: HandlerPipeline,
     private val log: Logger,
@@ -119,7 +135,7 @@ private class Rpc(
 
     private suspend fun run(ctx: HttpContext, name: String, input: Any?): Pair<Int, String> {
         val b = procs[name] ?: return error(404, "NOT_FOUND", "No procedure named $name", name)
-        val mutation = b.annotation.mutation
+        val mutation = b.annotation is Mutation
         if (mutation != (ctx.request.method == HttpMethod.POST)) {
             return error(405, "METHOD_NOT_SUPPORTED", "$name is a ${if (mutation) "mutation (POST)" else "query (GET)"}", name)
         }

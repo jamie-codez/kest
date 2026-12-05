@@ -9,8 +9,8 @@ import org.junit.jupiter.api.Test
 import java.io.File
 import kotlin.test.assertEquals
 
-// A @Router is a gRPC entry class: its handlers are the service's methods, and a GrpcContext parameter says which call it is.
-@Router class GreetRouter {
+// A @GrpcRouter is a gRPC entry class: its handlers are the service's methods, and a GrpcContext parameter says which call it is.
+@GrpcRouter class GreetRouter {
     @GrpcMethod("Greeter", "SayHello")
     fun sayHello(req: HelloRequest, ctx: GrpcContext) = HelloReply("${req.name} via ${ctx.service}.${ctx.method}")
 

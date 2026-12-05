@@ -1,13 +1,13 @@
 ---
 title: "Routers and methods"
-description: "@Router classes and @GrpcMethod handlers: the naming rules, what each parameter binds to, what a return value becomes, and how a service is split across classes."
+description: "@GrpcRouter classes and @GrpcMethod handlers: the naming rules, what each parameter binds to, what a return value becomes, and how a service is split across classes."
 ---
 {/* gen-pages */}
 
-A **`@Router`** class is the entry point of a gRPC service, the way a controller is for HTTP. Its **`@GrpcMethod`** functions are the rpcs of that service. The router is a provider: list it in a module's `providers`, and its constructor dependencies are injected like any `@Injectable` class.
+A **`@GrpcRouter`** class is the entry point of a gRPC service, the way a controller is for HTTP. Its **`@GrpcMethod`** functions are the rpcs of that service. The router is a provider: list it in a module's `providers`, and its constructor dependencies are injected like any `@Injectable` class.
 
 ```kotlin
-@Router class NotesRouter(private val store: NoteStore) {        // constructor injection works
+@GrpcRouter class NotesRouter(private val store: NoteStore) {        // constructor injection works
     @GrpcMethod("Notes", "Get")
     fun get(req: NoteId): Note = store.find(req.id)              // unary: one message in, one out
 
@@ -20,7 +20,7 @@ A **`@Router`** class is the entry point of a gRPC service, the way a controller
 class NotesModule
 ```
 
-`@Router` itself takes no arguments. Everything that names the service and rpc is on `@GrpcMethod`.
+`@GrpcRouter` itself takes no arguments. Everything that names the service and rpc is on `@GrpcMethod`.
 
 ## Naming
 
@@ -80,11 +80,11 @@ On the native server a stream is written as the handler produces it, so a `seque
 A service can be built from several routers, one rpc per handler. Each handler is found by its service and rpc names, so the classes do not need to know about each other.
 
 ```kotlin
-@Router class NotesReadRouter(private val store: NoteStore) {
+@GrpcRouter class NotesReadRouter(private val store: NoteStore) {
     @GrpcMethod("Notes", "Get") fun get(req: NoteId): Note = store.find(req.id)
 }
 
-@Router class NotesWriteRouter(private val store: NoteStore) {
+@GrpcRouter class NotesWriteRouter(private val store: NoteStore) {
     @GrpcMethod("Notes", "Create") fun create(req: NewNote): Note = store.add(req)
 }
 ```
@@ -93,7 +93,7 @@ Two handlers for the same rpc are refused when a `.proto` file is generated (`Tw
 
 ## Handlers that are not routers
 
-Any provider with `@GrpcMethod` functions is served the same way. `@Router` marks the entry point of a service and makes the intent visible; a class without it, listed in `providers`, is served identically.
+Any provider with `@GrpcMethod` functions is served the same way. `@GrpcRouter` marks the entry point of a service and makes the intent visible; a class without it, listed in `providers`, is served identically.
 
 ## Where to go next
 
