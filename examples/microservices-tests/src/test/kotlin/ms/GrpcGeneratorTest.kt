@@ -47,7 +47,7 @@ class GrpcGeneratorTest {
         val schema = ProtoSchema.load(file.path)
         val server = app.grpc(0, schema)
         try {
-            GrpcClient("localhost", server.port, schema) { app.get(Codec::class) }.use { client ->
+            GrpcClient("127.0.0.1", server.port, schema) { app.get(Codec::class) }.use { client ->
                 val reply = client.unary<HelloReply>("demo.Greeter", "SayHello", HelloRequest("Ann", 2, listOf("a", "b"), Level.HIGH))
                 assertEquals("Hello Ann x2 [a,b] trace=null", reply.message, "the request fields arrive under their Kotlin names")
                 assertEquals(Level.HIGH, reply.level)
@@ -66,7 +66,7 @@ class GrpcGeneratorTest {
         val schema = ProtoSchema.load(file.path)
         val server = app.grpc(0, schema)
         try {
-            GrpcClient("localhost", server.port, schema) { app.get(Codec::class) }.use { client ->
+            GrpcClient("127.0.0.1", server.port, schema) { app.get(Codec::class) }.use { client ->
                 assertEquals(7, client.unary<Num>("NoArg", "Ping").value)
             }
         } finally { server.close(); app.close() }

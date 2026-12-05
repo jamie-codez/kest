@@ -33,7 +33,7 @@ class WsRedisAdapterTest {
     }
     private fun connect(port: Int): Client {
         val inbox = LinkedBlockingQueue<String>(); val buf = StringBuilder()
-        val ws = http.newWebSocketBuilder().buildAsync(URI("ws://localhost:$port/rooms"), object : WebSocket.Listener {
+        val ws = http.newWebSocketBuilder().buildAsync(URI("ws://127.0.0.1:$port/rooms"), object : WebSocket.Listener {
             override fun onOpen(w: WebSocket) { w.request(1) }
             override fun onText(w: WebSocket, data: CharSequence, last: Boolean): CompletionStage<*>? { buf.append(data); if (last) { inbox.add(buf.toString()); buf.setLength(0) }; w.request(1); return null }
         }).get(5, TimeUnit.SECONDS)

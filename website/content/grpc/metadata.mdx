@@ -1,0 +1,92 @@
+---
+title: "Metadata and deadlines"
+description: "The headers of a gRPC call, the call context, sending headers from a client, and the deadline a handler inherits from its caller."
+---
+{/* gen-pages */}
+
+Every gRPC call carries **metadata**: headers from the client, and a deadline. A handler reads them through two parameter types.
+
+## GrpcMetadata
+
+`GrpcMetadata` holds the call's headers and the caller's deadline.
+
+```kotlin
+@GrpcMethod("Notes", "Get")
+fun get(req: NoteId, meta: GrpcMetadata): Note {
+    val trace = meta.headers["x-trace"]        // header names are lower-cased
+    val left = meta.remaining()                // java.time.Duration, or null when the caller set no deadline
+    return store.find(req.id)
+}
+```
+
+- `headers` is a `Map<String, String>` with lower-cased names. On the native server, binary headers (names ending in `-bin`) are left out.
+- `remaining()` is the time left before the caller gives up, or `null` when it set none.
+- `deadline` is the underlying deadline, for when you need to compare two of them.
+
+## GrpcContext
+
+`GrpcContext` gives the service and rpc names of the call, and its metadata. It is bound to a parameter of that type, or to a parameter annotated `@Ctx` or `@Context`.
+
+```kotlin
+@GrpcMethod("Notes", "Get")
+fun get(req: NoteId, ctx: GrpcContext): Note {
+    // ctx.service == "Notes", ctx.method == "Get", ctx.metadata.headers
+    return store.find(req.id)
+}
+```
+
+## Headers from a client
+
+A client sends headers with every call, or with one call.
+
+```kotlin
+val client = GrpcClient("localhost", 9090, schema) { app.get(Codec::class) }
+
+client.headers["authorization"] = "Bearer $token"                 // on every call
+client.unary<Note>("Notes", "Create", NewNote("a", "b"),
+    headers = mapOf("x-owner" to "ann"))                          // on this call only
+```
+
+Headers set on the client are merged with the per-call ones, and the per-call value wins for the same name.
+
+Guards see the same headers. A guard that reads `ctx.request.header("authorization")` refuses a call without it, which is how the Notes example protects `Create`. See [Guards, interceptors, filters and pipes](/docs/grpc/guards-and-pipeline).
+
+## Deadlines
+
+A call's timeout is sent to the server as its deadline. The server knows how long the caller will wait, and the handler can read it with `remaining()`.
+
+```kotlin
+val reply = client.unary<Note>("Notes", "Get", NoteId("n1"), timeout = Duration.ofSeconds(2))
+```
+
+Over [gRPC-Web](/docs/grpc/grpc-web) the deadline arrives in the `grpc-timeout` header. It is a number of up to eight digits followed by a unit:
+
+| Unit | Meaning | Example |
+|---|---|---|
+| `H` | hours | `1H` |
+| `M` | minutes | `5M` |
+| `S` | seconds | `5S` |
+| `m` | milliseconds | `300m` |
+| `u` | microseconds | `250000u` |
+| `n` | nanoseconds | `1000000n` |
+
+A value that does not match is ignored, so the call has no deadline rather than failing.
+
+```text
+POST /notes.Notes/Get
+grpc-timeout: 300m
+```
+
+The handler sees `meta.remaining()` of at most 300 ms.
+
+## Deadlines through a chain of services
+
+A handler that calls another service inherits its caller's deadline. The inner call uses the earlier of its own timeout and the time left for the caller, and it is cancelled when the caller gives up. A chain of services shares one time budget.
+
+```kotlin
+@GrpcMethod("Orders", "Place")
+fun place(req: OrderRequest): OrderReply =
+    inventory.unary<Stock>("Inventory", "Reserve", req)    // waits no longer than the caller does
+```
+
+The tests cover both directions. A backend called from a handler sees the caller's deadline rather than its own default, and when the caller gives up, the backend's call is cut short at the same moment. The mechanics, and the `kest:///` names that spread calls across hosts, are in [gRPC (messaging)](/docs/messaging/grpc#deadlines).

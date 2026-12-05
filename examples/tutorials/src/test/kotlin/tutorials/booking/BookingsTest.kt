@@ -25,7 +25,7 @@ class BookingsTest {
     @Test fun `bookings may not overlap, touching is fine, and a cancelled slot frees up`() {
         val app = bookingApp()
         val server = app.serveBookings(JdkHttpAdapter(0))
-        val base = "http://localhost:${server.port}"
+        val base = "http://127.0.0.1:${server.port}"
         try {
             assertTrue(call(base, "GET", "/rooms").second.contains("Blue room"))
             val nine = 9 * 3600L

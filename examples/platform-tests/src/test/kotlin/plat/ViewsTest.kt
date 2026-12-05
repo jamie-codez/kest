@@ -96,9 +96,9 @@ class ViewsTest {
         mailer.sendView(listOf("ann@example.com"), subject, "welcome", mapOf("name" to "Ann <&>", "perks" to listOf("free shipping", "early access")))
         val http = HttpClient.newHttpClient()
         val q = java.net.URLEncoder.encode("subject:\"Welcome\" ann@example.com", "UTF-8")
-        val ids = Regex("\"ID\":\"([^\"]+)\"").findAll(http.send(HttpRequest.newBuilder(URI("http://localhost:58025/api/v1/search?query=$q")).build(), HttpResponse.BodyHandlers.ofString()).body()).map { it.groupValues[1] }.toList()
+        val ids = Regex("\"ID\":\"([^\"]+)\"").findAll(http.send(HttpRequest.newBuilder(URI("http://127.0.0.1:58025/api/v1/search?query=$q")).build(), HttpResponse.BodyHandlers.ofString()).body()).map { it.groupValues[1] }.toList()
         assertTrue(ids.isNotEmpty(), "the mail arrived")
-        val msg = http.send(HttpRequest.newBuilder(URI("http://localhost:58025/api/v1/message/${ids.first()}")).build(), HttpResponse.BodyHandlers.ofString()).body()
+        val msg = http.send(HttpRequest.newBuilder(URI("http://127.0.0.1:58025/api/v1/message/${ids.first()}")).build(), HttpResponse.BodyHandlers.ofString()).body()
         assertTrue("<b>Ann &lt;&amp;&gt;</b>" in msg.replace("\\u003c", "<").replace("\\u003e", ">").replace("\\u0026", "&").replace("\\\"", "\"") || "Ann &lt;" in msg, "the HTML part is rendered and escaped: $msg")
         assertTrue("free shipping" in msg && "early access" in msg, "sections repeat in mail too")
         assertFailsWith<TemplateException> { mailer.sendView(listOf("a@x.com"), "s", "no-such-template", emptyMap()) }
@@ -155,7 +155,7 @@ class GraphQlSubscriptionTest {
     private class Ws(port: Int) {
         val inbox = java.util.concurrent.LinkedBlockingQueue<Map<String, Any?>>()
         private val ws = java.net.http.HttpClient.newHttpClient().newWebSocketBuilder().subprotocols("graphql-transport-ws")
-            .buildAsync(java.net.URI("ws://localhost:$port/graphql"), object : java.net.http.WebSocket.Listener {
+            .buildAsync(java.net.URI("ws://127.0.0.1:$port/graphql"), object : java.net.http.WebSocket.Listener {
                 override fun onText(w: java.net.http.WebSocket, data: CharSequence, last: Boolean): java.util.concurrent.CompletionStage<*>? { inbox.add(Json.parseObject(data.toString())); w.request(1); return null }
                 override fun onOpen(w: java.net.http.WebSocket) { w.request(1) }
             }).get(5, java.util.concurrent.TimeUnit.SECONDS)

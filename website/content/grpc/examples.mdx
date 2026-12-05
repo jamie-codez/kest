@@ -1,0 +1,195 @@
+---
+title: "Walkthrough: a Notes service"
+description: "The whole Notes service end to end: the handlers, the module, both transports, and calls from curl, from Kotlin and from grpcurl, with the output each one gives."
+---
+{/* gen-pages */}
+
+This walkthrough builds one service from start to finish. The code is the code the Kest test suite runs, and the outputs shown are the ones the tests check.
+
+## 1. The data and the store
+
+```kotlin
+enum class Visibility { PRIVATE, SHARED }
+data class Note(val id: String, val title: String, val body: String, val visibility: Visibility, val tags: List<String>)
+data class NoteId(val id: String)
+data class NewNote(val title: String, val body: String, val tags: List<String> = emptyList())
+data class Ack(val count: Int)
+
+@Injectable class NoteStore {
+    private val notes = ConcurrentHashMap<String, Note>()
+    fun find(id: String): Note = notes[id] ?: throw NotFoundException("no note $id")
+    fun add(n: NewNote): Note = Note("n${notes.size + 1}", n.title, n.body, Visibility.PRIVATE, n.tags).also { notes[it.id] = it }
+}
+```
+
+## 2. The guard, interceptor, pipe and filter
+
+```kotlin
+@Injectable class SignedIn : Guard {
+    override suspend fun canActivate(ctx: ExecutionContext): Boolean = ctx.request.header("authorization") != null
+}
+
+@Injectable class Timing : Interceptor {
+    override suspend fun intercept(ctx: ExecutionContext, next: CallHandler): Any? = next.handle()
+}
+
+@Injectable class NonBlank : Pipe {
+    override fun transform(value: Any?, meta: ArgumentMetadata): Any? {
+        if (value is NewNote && value.title.isBlank()) throw BadRequestException("title is required")
+        return value
+    }
+}
+
+@Injectable @Catch(IllegalStateException::class)
+class TagLimit : ExceptionFilter {
+    override suspend fun catch(exception: Throwable, ctx: ExecutionContext): HttpResponse? =
+        HttpResponse(422, emptyMap(), "too many tags: at most 5".toByteArray())
+}
+```
+
+## 3. The router
+
+```kotlin
+@Router class NotesRouter(private val store: NoteStore) {
+    @GrpcMethod("Notes", "Get")
+    fun get(req: NoteId): Note = store.find(req.id)
+
+    @UseGuards(SignedIn::class) @UseInterceptors(Timing::class) @UseFilters(TagLimit::class) @UsePipes(NonBlank::class)
+    @GrpcMethod("Notes", "Create")
+    fun create(req: NewNote, meta: GrpcMetadata): Note {
+        if (req.tags.size > 5) throw IllegalStateException("too many tags")
+        return store.add(req.copy(tags = req.tags + "owner:${meta.headers["x-owner"] ?: "none"}"))
+    }
+
+    @GrpcMethod("Notes", "Watch")
+    fun watch(req: NoteId): Sequence<Note> {
+        val note = store.find(req.id)
+        return (1..3).asSequence().map { note.copy(body = "version $it") }
+    }
+
+    @GrpcMethod("Notes", "ImportAll")
+    fun importAll(notes: Sequence<NewNote>): Ack = Ack(notes.count())
+
+    @GrpcMethod("Notes", "Edit")
+    fun edit(notes: Iterator<Note>): Sequence<Note> = sequence { for (n in notes) yield(n.copy(title = n.title.uppercase())) }
+}
+```
+
+## 4. The module
+
+```kotlin
+@Module(
+    imports = [JacksonJsonModule::class],
+    providers = [NotesRouter::class, NoteStore::class, SignedIn::class, Timing::class, NonBlank::class, TagLimit::class],
+)
+class NotesModule
+```
+
+Every class the router and its annotations name is in `providers`. Leave one out and the call that needs it fails with a message naming it.
+
+## 5. Both transports
+
+```kotlin
+fun main() {
+    val app = Kest.create<NotesModule>()
+
+    // The .proto for the service, from the handlers. Commit it: it is the contract.
+    ProtoGenerator.writeTo(File("src/main/proto/notes.proto"), app, packageName = "notes")
+    val schema = ProtoSchema.load("src/main/proto/notes.proto")
+
+    val web = app.http(NettyHttpAdapter(8080)) {
+        enableCors(CorsOptions(
+            allowedHeaders = listOf("content-type", "x-grpc-web", "grpc-timeout", "authorization", "x-owner"),
+            exposedHeaders = listOf("grpc-status", "grpc-message"),
+        ))
+        useGrpc { packageName = "notes"; protoPath = "/notes.proto" }
+    }
+    val native = app.grpc(9090, schema)
+}
+```
+
+## 6. Calling it from a Kotlin service
+
+```kotlin
+val client = GrpcClient("localhost", 9090, schema) { app.get(Codec::class) }
+client.headers["authorization"] = "Bearer demo"
+
+val note = client.unary<Note>("Notes", "Create", NewNote("First", "hello", listOf("a")), headers = mapOf("x-owner" to "ann"))
+// note.tags == ["a", "owner:ann"]
+
+client.unary<Note>("Notes", "Get", NoteId(note.id))
+// Note(id = "n1", title = "First", body = "hello", visibility = PRIVATE, tags = ["a", "owner:ann"])
+
+client.serverStream<Note>("Notes", "Watch", NoteId(note.id)).asSequence().map { it.body }.toList()
+// ["version 1", "version 2", "version 3"]
+
+client.clientStream<Ack>("Notes", "ImportAll", listOf(NewNote("a", "1"), NewNote("b", "2")))
+// Ack(count = 2)
+
+val edit = client.bidi<Note>("Notes", "Edit")
+edit.send(note); edit.finish()
+edit.receive()?.title      // "FIRST"
+edit.receive()             // null
+
+client.unary<Note>("Notes", "Get", NoteId("zz"))
+// throws RpcException: status 404, message "no note zz"
+```
+
+The same calls through the typed stub:
+
+```kotlin
+interface NotesStub {
+    fun get(req: NoteId): Note
+    fun watch(req: NoteId): Sequence<Note>
+    fun importAll(notes: Iterable<NewNote>): Ack
+}
+
+val stub = client.stub<NotesStub>("Notes")
+stub.get(NoteId("n1")).title       // "First"
+```
+
+## 7. Calling it from curl (gRPC-Web)
+
+The request body for `Get(NoteId { id: "n1" })` is one frame: a `0` flag, the four-byte length `4`, and the protobuf bytes `0a 02 6e 31`.
+
+```bash
+printf '\x00\x00\x00\x00\x04\x0a\x02n1' \
+  | curl -s -X POST http://localhost:8080/notes.Notes/Get \
+      -H 'content-type: application/grpc-web+proto' \
+      --data-binary @- -o reply.bin -D headers.txt
+
+grep -i content-type headers.txt   # content-type: application/grpc-web+proto
+```
+
+The reply file holds the `Note` as a data frame, then a trailer. A missing note is the same HTTP `200` with `grpc-status: 5` in the trailer:
+
+```bash
+printf '\x00\x00\x00\x00\x04\x0a\x02zz' \
+  | curl -s -X POST http://localhost:8080/notes.Notes/Get \
+      -H 'content-type: application/grpc-web+proto' --data-binary @- | strings
+# grpc-status: 5
+# grpc-message: no note zz
+```
+
+A call to `Create` without an authorization header is refused by its guard, and the trailer carries `grpc-status: 7` (PERMISSION_DENIED) on an HTTP `200`. Get the `.proto` for a browser or any other client to generate from:
+
+```bash
+curl -s http://localhost:8080/notes.proto -o notes.proto
+```
+
+## 8. Calling it from grpcurl (native)
+
+With reflection on, the native port needs no file:
+
+```bash
+grpcurl -plaintext localhost:9090 list
+grpcurl -plaintext -H 'authorization: Bearer demo' \
+  -d '{"title":"From grpcurl","body":"hi"}' localhost:9090 notes.Notes/Create
+```
+
+## What to read next
+
+- [Routers and methods](/docs/grpc/routers) for each convention used here, in full.
+- [Guards, interceptors, filters and pipes](/docs/grpc/guards-and-pipeline) for the order they run in.
+- [Errors and status codes](/docs/grpc/errors) for every mapping.
+- [gRPC (messaging)](/docs/messaging/grpc) for TLS, health checks, names and deadlines.

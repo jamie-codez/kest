@@ -8,11 +8,11 @@ import io.kest.core.Kest;
 import java.util.List;
 import org.junit.jupiter.api.Test;
 
-/** Cascade, orphan removal and lazy relations on plain Java classes. Needs PostgreSQL (tools/test-infra.sh up). */
+/** Cascade, orphan removal and lazy relations on plain Java classes. Needs PostgreSQL (tools/test-infra.sh up db); skipped only when it is unreachable. */
 class JavaRelationsTest {
     private Container start() {
-        try { return Kest.create(AppModule.class, o -> o.importModules(Application.orm())); }
-        catch (Exception e) { assumeTrue(false, "database not reachable: " + e.getMessage()); return null; }
+        assumeTrue(TestDatabase.reachable(), "database not reachable: start tools/test-infra.sh up db");
+        return Kest.create(AppModule.class, o -> o.importModules(Application.orm()));
     }
 
     @Test

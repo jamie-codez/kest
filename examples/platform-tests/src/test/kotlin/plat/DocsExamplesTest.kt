@@ -170,7 +170,7 @@ class DocsWebSocketTest {
     @Test fun `the interceptor example acknowledges messages and refuses the sixth in a second`() {
         val m = Testing.createModule<DocWsApp> { import(WebSocketModule.forRoot()) }
         val s = m.startHttp(NettyHttpAdapter(0)) { useWebSockets() }
-        val client = DocFrames(URI("ws://localhost:${s.port}/doc-chat?token=admin-token"))
+        val client = DocFrames(URI("ws://127.0.0.1:${s.port}/doc-chat?token=admin-token"))
         try {
             client.send("""{"event":"shout","data":"hello"}""")
             assertEquals("""{"event":"shout","data":"HELLO"}""", client.next(), "the return value is the acknowledgement")

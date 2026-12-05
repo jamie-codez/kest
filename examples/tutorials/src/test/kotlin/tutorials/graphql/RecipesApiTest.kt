@@ -37,7 +37,7 @@ class RecipesApiTest {
     @Test fun `queries, nested fields, mutations and errors`() {
         val app = recipesApp()
         val server = app.serveRecipes(JdkHttpAdapter(0))
-        val base = "http://localhost:${server.port}"
+        val base = "http://127.0.0.1:${server.port}"
         try {
             val dinner = gql(base, """{ recipes(tag: "dinner") { id title author { name } } }""")
             assertTrue("\"title\":\"Shakshuka\"" in dinner && "\"name\":\"Ada Lovelace\"" in dinner, dinner)

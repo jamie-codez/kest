@@ -16,6 +16,7 @@ import com.mongodb.client.model.CountOptions
 import com.mongodb.client.model.Filters
 import com.mongodb.client.model.ReplaceOptions
 import com.mongodb.client.model.Sorts
+import com.mongodb.client.model.Updates
 import io.kest.orm.*
 import org.bson.Document
 import org.bson.conversions.Bson
@@ -322,6 +323,7 @@ class MongoDatastore(
     }
 
     override fun <T : Any> find(meta: EntityMeta<T>, query: Query, args: Array<Any?>): List<T> = guard {
+        if (query.lock != null) throw OrmException("MongoDB has no row locks: lock() is for SQL datastores")
         val s = current.get()
         var it = if (s != null) col(meta).find(s, filter(meta, query.where, args)) else col(meta).find(filter(meta, query.where, args))
         if (query.order.isNotEmpty()) {
@@ -349,6 +351,14 @@ class MongoDatastore(
         val s = current.get()
         val f = filter(meta, query.where, args)
         (if (s != null) col(meta).deleteMany(s, f) else col(meta).deleteMany(f)).deletedCount
+    }
+
+    override fun updateWhere(meta: EntityMeta<*>, query: Query, args: Array<Any?>, set: List<Assignment>): Long = guard {
+        if (set.isEmpty()) throw OrmException("A bulk update needs at least one set(...)")
+        val s = current.get()
+        val f = filter(meta, query.where, args)
+        val u = Updates.combine(set.map { Updates.set(fieldOf(meta.column(it.property)), it.value) })
+        (if (s != null) col(meta).updateMany(s, f, u) else col(meta).updateMany(f, u)).modifiedCount
     }
 
     override fun ping() { database.runCommand(Document("ping", 1)) }

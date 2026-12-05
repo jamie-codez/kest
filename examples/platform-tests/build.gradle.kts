@@ -26,6 +26,7 @@ dependencies {
     implementation(project(":views-freemarker"))
     implementation(project(":views-thymeleaf"))
     implementation(project(":graphql"))
+    implementation(project(":rpc"))
     implementation(project(":resilience"))
     implementation(project(":idempotency"))
     implementation(project(":locks"))

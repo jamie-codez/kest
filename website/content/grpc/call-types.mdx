@@ -1,0 +1,117 @@
+---
+title: "Call types"
+description: "The four gRPC call types: unary, server streaming, client streaming and bidirectional, written as handlers and called from each client."
+---
+{/* gen-pages */}
+
+gRPC has four call types. Kest picks the type from the signature of the handler, and the `.proto` file records the same choice with the `stream` keyword.
+
+| Call type | Handler signature | `.proto` | Client call |
+|---|---|---|---|
+| unary | `fun f(req: Req): Res` | `rpc F(Req) returns (Res)` | `unary` |
+| server streaming | `fun f(req: Req): Sequence<Res>` | `rpc F(Req) returns (stream Res)` | `serverStream` |
+| client streaming | `fun f(reqs: Sequence<Req>): Res` | `rpc F(stream Req) returns (Res)` | `clientStream` |
+| bidirectional | `fun f(reqs: Iterator<Req>): Sequence<Res>` | `rpc F(stream Req) returns (stream Res)` | `bidi` |
+
+A parameter of type `Sequence`, `Iterable`, `Iterator` or `List` marks a client stream. A return type of `Sequence`, `Iterable`, `Iterator`, `List` or a Java `Stream` marks a server stream. Both together is bidirectional.
+
+## Unary
+
+```kotlin
+@GrpcMethod("Notes", "Get")
+fun get(req: NoteId): Note = store.find(req.id)
+```
+
+```kotlin
+val note = client.unary<Note>("Notes", "Get", NoteId("n1"))
+```
+
+## Server streaming
+
+The handler returns a lazy sequence. On the native server each element is written as it is produced.
+
+```kotlin
+@GrpcMethod("Notes", "Watch")
+fun watch(req: NoteId): Sequence<Note> {
+    val note = store.find(req.id)
+    return (1..3).asSequence().map { note.copy(body = "version $it") }
+}
+```
+
+```kotlin
+val versions: List<String> = client.serverStream<Note>("Notes", "Watch", NoteId("n1"))
+    .asSequence().map { it.body }.toList()          // ["version 1", "version 2", "version 3"]
+```
+
+`serverStream` returns an `Iterator`. Each `next()` waits for the server, so a client can stop reading early. The call's timeout (30 seconds by default) covers the whole stream.
+
+## Client streaming
+
+The handler's parameter is a sequence of the messages the client sends. Each message is decoded, and goes through the pipes before the handler reads it.
+
+```kotlin
+@GrpcMethod("Notes", "ImportAll")
+fun importAll(notes: Sequence<NewNote>): Ack = Ack(notes.count())
+```
+
+```kotlin
+val ack = client.clientStream<Ack>("Notes", "ImportAll", listOf(NewNote("a", "1"), NewNote("b", "2")))
+// Ack(count = 2)
+```
+
+`clientStream` takes an `Iterable` of messages, sends them, and waits for the one reply. A parameter typed `List` is read in full before the handler runs. A `Sequence` is read as the messages arrive, and can be consumed once.
+
+## Bidirectional
+
+Both sides stream. The handler reads an `Iterator` and returns a `Sequence` that it produces as it goes.
+
+```kotlin
+@GrpcMethod("Notes", "Edit")
+fun edit(notes: Iterator<Note>): Sequence<Note> =
+    sequence { for (n in notes) yield(n.copy(title = n.title.uppercase())) }
+```
+
+```kotlin
+val edit = client.bidi<Note>("Notes", "Edit")
+edit.send(note)                             // one message
+edit.send(note.copy(title = "second"))
+edit.finish()                               // no more messages from this side
+edit.receive()?.title                       // "FIRST"
+edit.receive()?.title                       // "SECOND"
+edit.receive()                              // null: the server has finished
+```
+
+`receive(timeout)` waits up to the timeout (10 seconds by default) for the next reply. It throws if none comes, and it throws the server's error if the call failed.
+
+<Callout type="note" title="Bidirectional over gRPC-Web">
+The native server runs a bidirectional handler as its messages arrive, so the handler can reply while the client is still sending. Over [gRPC-Web](/docs/grpc/grpc-web) the request is read in full before the handler runs, so the handler sees every message at once and its replies follow.
+</Callout>
+
+## Typed stubs
+
+Instead of calling by name, describe the service as a Kotlin interface and call its methods. A method returning a `Sequence` is a server stream, a method taking an `Iterable` is a client stream, and any other is unary. The method calls the rpc whose name is the method name with its first letter capitalised: `importAll` calls `ImportAll`.
+
+```kotlin
+interface NotesStub {
+    fun get(req: NoteId): Note                       // unary
+    fun watch(req: NoteId): Sequence<Note>           // server stream
+    fun importAll(notes: Iterable<NewNote>): Ack     // client stream
+}
+
+val notes = client.stub<NotesStub>("Notes")
+notes.get(NoteId("n1")).title
+notes.importAll(listOf(NewNote("only", "one"))).count      // 1
+```
+
+Stubs are covered in more detail in [Typed gRPC stubs](/docs/microservices/grpc-stubs). Bidirectional calls are not part of a stub; use `bidi` on the client.
+
+## The client's default timeouts
+
+| Call | Default timeout |
+|---|---|
+| `unary` | 10 seconds |
+| `serverStream` | 30 seconds, for the whole stream |
+| `clientStream` | 30 seconds |
+| `bidi` | 30 seconds for the call; `receive` waits 10 seconds for each message |
+
+Pass `timeout = Duration.ofSeconds(2)` to any of them. The timeout is sent to the server as the call's deadline, see [Metadata and deadlines](/docs/grpc/metadata).

@@ -41,7 +41,7 @@ class SseDocsTest {
         val container = Kest.create<NotificationsModule>()
         val server = container.http(adapter)
         try {
-            return block("http://localhost:${server.port}", container)
+            return block("http://127.0.0.1:${server.port}", container)
         } finally {
             server.stop(); container.close()
         }
@@ -141,7 +141,7 @@ class SseDocsTest {
         val container = Kest.create<ProbeModule>()
         val server = container.http(adapter)
         try {
-            val response = client.send(HttpRequest.newBuilder(URI("http://localhost:${server.port}/probe/thread")).build(), HttpResponse.BodyHandlers.ofString())
+            val response = client.send(HttpRequest.newBuilder(URI("http://127.0.0.1:${server.port}/probe/thread")).build(), HttpResponse.BodyHandlers.ofString())
             assertEquals(if (Threads.virtualThreadsAvailable) "data: virtual\n\n" else "data: platform\n\n", response.body(), name)
         } finally { server.stop(); container.close() }
     }

@@ -1,0 +1,102 @@
+---
+title: "Routers and methods"
+description: "@Router classes and @GrpcMethod handlers: the naming rules, what each parameter binds to, what a return value becomes, and how a service is split across classes."
+---
+{/* gen-pages */}
+
+A **`@Router`** class is the entry point of a gRPC service, the way a controller is for HTTP. Its **`@GrpcMethod`** functions are the rpcs of that service. The router is a provider: list it in a module's `providers`, and its constructor dependencies are injected like any `@Injectable` class.
+
+```kotlin
+@Router class NotesRouter(private val store: NoteStore) {        // constructor injection works
+    @GrpcMethod("Notes", "Get")
+    fun get(req: NoteId): Note = store.find(req.id)              // unary: one message in, one out
+
+    @GrpcMethod("Notes", "Watch")
+    fun watch(req: NoteId): Sequence<Note> =                     // server stream: a Sequence out
+        (1..3).asSequence().map { store.find(req.id).copy(body = "version $it") }
+}
+
+@Module(imports = [JacksonJsonModule::class], providers = [NotesRouter::class, NoteStore::class])
+class NotesModule
+```
+
+`@Router` itself takes no arguments. Everything that names the service and rpc is on `@GrpcMethod`.
+
+## Naming
+
+The service and rpc names come from two arguments on `@GrpcMethod`. Both have defaults.
+
+| Part | Set it with | Default |
+|---|---|---|
+| service | `@GrpcMethod(service = "...")` | the class name, with a trailing `Service` or `Controller` removed |
+| rpc | `@GrpcMethod(method = "...")` | the function name, with its first letter capitalised |
+
+| Class | Function | Default service | Default rpc |
+|---|---|---|---|
+| `NotesService` | `get` | `Notes` | `Get` |
+| `NotesController` | `importAll` | `Notes` | `ImportAll` |
+| `Notes` | `get` | `Notes` | `Get` |
+| `NotesRouter` | `get` | **`NotesRouter`** | `Get` |
+
+<Callout type="warning" title="The Router suffix is not removed">
+Only `Service` and `Controller` are stripped from the default service name. A router named `NotesRouter` without an explicit service serves a service called `NotesRouter`. Either name the class `NotesService` or `NotesController`, or set the service on the annotation, as the examples here do: `@GrpcMethod("Notes", "Get")`.
+</Callout>
+
+The names matter in two places. The `.proto` file that [ProtoGenerator](/docs/grpc/proto) writes uses them, and the server matches an incoming call to a handler by them. If a schema names `Notes/Get`, a handler must produce `Notes` and `Get`. An rpc in the schema with no matching handler is not served, and the server logs a warning naming it.
+
+## What the parameters bind to
+
+Each parameter of a handler is bound from the call, by its type:
+
+| Parameter | Receives |
+|---|---|
+| the request message (the first parameter that is none of the rows below) | the decoded message: a class, or a `Sequence`, `Iterable`, `Iterator` or `List` of messages for a client stream |
+| `GrpcMetadata` | the call's headers and deadline, see [Metadata and deadlines](/docs/grpc/metadata) |
+| `GrpcContext` (or any parameter annotated `@Ctx` or `@Context`) | the service and rpc names of the call, and its metadata |
+
+```kotlin
+@GrpcMethod("Notes", "Create")
+fun create(req: NewNote, meta: GrpcMetadata, ctx: GrpcContext): Note {
+    // meta.headers["x-owner"], meta.remaining(), ctx.service == "Notes", ctx.method == "Create"
+    return store.add(req)
+}
+```
+
+Parameter order does not matter. A handler takes **one message**: a second parameter that is neither metadata nor context receives `null`, so give a handler one request message and use metadata for everything else.
+
+## What the return value becomes
+
+| Return type | Sent as |
+|---|---|
+| a class | one message |
+| `null` | an empty message (every field at its default) |
+| `Unit` | `google.protobuf.Empty` |
+| `Sequence`, `Iterable`, `Iterator`, `List` or a Java `Stream` | a stream of messages, one per element |
+
+On the native server a stream is written as the handler produces it, so a `sequence { }` that yields as it reads is sent message by message. The gRPC-Web routes write the whole reply before sending it, see [gRPC-Web over HTTP](/docs/grpc/grpc-web).
+
+## Several classes for one service
+
+A service can be built from several routers, one rpc per handler. Each handler is found by its service and rpc names, so the classes do not need to know about each other.
+
+```kotlin
+@Router class NotesReadRouter(private val store: NoteStore) {
+    @GrpcMethod("Notes", "Get") fun get(req: NoteId): Note = store.find(req.id)
+}
+
+@Router class NotesWriteRouter(private val store: NoteStore) {
+    @GrpcMethod("Notes", "Create") fun create(req: NewNote): Note = store.add(req)
+}
+```
+
+Two handlers for the same rpc are refused when a `.proto` file is generated (`Two @GrpcMethod handlers serve Notes/Get`).
+
+## Handlers that are not routers
+
+Any provider with `@GrpcMethod` functions is served the same way. `@Router` marks the entry point of a service and makes the intent visible; a class without it, listed in `providers`, is served identically.
+
+## Where to go next
+
+- [Call types](/docs/grpc/call-types) for each call shape, with a client for each.
+- [Metadata and deadlines](/docs/grpc/metadata) for the headers and the time budget of a call.
+- [The .proto file](/docs/grpc/proto) for how each Kotlin type becomes a protobuf message.

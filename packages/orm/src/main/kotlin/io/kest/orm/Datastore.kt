@@ -51,6 +51,13 @@ interface Datastore : AutoCloseable {
     fun delete(meta: EntityMeta<*>, query: Query, args: Array<Any?>): Long
 
     /**
+     * Bulk `UPDATE ... SET ... WHERE`: [set] applied to every row matching [query]; returns the rows changed. A `@Version` is neither checked nor
+     * bumped. Only SQL and MongoDB datastores implement it.
+     */
+    fun updateWhere(meta: EntityMeta<*>, query: Query, args: Array<Any?>, set: List<Assignment>): Long =
+        throw OrmException("Datastore '$name' does not support bulk updates: use update(entity) instead")
+
+    /**
      * Loads parents WITH one relation in a single joined query (`LEFT JOIN`), or returns null when this datastore (or this relation / query shape) cannot,
      * in which case the repository falls back to batched loading. Only SQL datastores implement it.
      */

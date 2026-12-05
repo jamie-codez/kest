@@ -22,7 +22,7 @@ internal object Soft {
         val d = meta.deleteColumn ?: return q
         return q.cached("soft-scope:${meta.type.qualifiedName}") {
             val alive = Cmp(d.property, Op.IS_NULL)
-            Query(if (q.where == null) alive else And(listOf(q.where, alive)), q.order, q.limit, q.offset)
+            Query(if (q.where == null) alive else And(listOf(q.where, alive)), q.order, q.limit, q.offset, lock = q.lock)
         }
     }
 
@@ -35,7 +35,7 @@ internal object Soft {
         val d = meta.discriminator ?: return base to args
         val scoped = base.cached("kind:${meta.type.qualifiedName}:${args.size}") {
             val kind = Cmp(d.column.property, Op.EQ, args.size)
-            Query(base.where?.let { And(listOf(it, kind)) } ?: kind, base.order, base.limit, base.offset)
+            Query(base.where?.let { And(listOf(it, kind)) } ?: kind, base.order, base.limit, base.offset, lock = base.lock)
         }
         return scoped to (args + d.value)
     }

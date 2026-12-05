@@ -34,9 +34,15 @@ class TestingModule(val container: Container) : AutoCloseable {
     /** Starts the HTTP layer on a free port (`app.init()` + supertest). The server stops when this module closes. */
     @JvmOverloads
     fun startHttp(adapter: HttpAdapter = JdkHttpAdapter(0), configure: HttpConfig.() -> Unit = {}): TestServer {
-        val server = container.http(adapter, null, configure)
-        servers += server
-        return TestServer(server)
+        repeat(START_ATTEMPTS) {
+            val server = container.http(adapter, null, configure)
+            if (isOwnLoopbackPort(server.port)) {
+                servers += server
+                return TestServer(server)
+            }
+            server.stop()     // the port is held by another process: a request to it would never reach this server
+        }
+        error("no test server could be started on a loopback port that is free: another process keeps answering on the ports the OS picked")
     }
 
     private val servers = ArrayList<RunningServer>()
@@ -53,10 +59,32 @@ class TestResponse(val status: Int, val headers: Map<String, List<String>>, val 
 }
 
 /** A tiny HTTP client for tests: `server.get("/users").expectStatus(200)`. */
+/**
+ * False when another process answers on 127.0.0.1:[port] (a `false` means the harness should pick another port). On macOS a wildcard
+ * listener, which is what the servers bind, can share its port with a listener another process holds on a loopback address, such as
+ * the Android emulator's, and then loopback requests reach that process. The probe sends `OPTIONS *`, which no route matches, and looks at the
+ * first byte of the answer: an HTTP status line (`H`) or a TLS record (for a TLS server) is ours. Other bytes are not. A connection closed
+ * without an answer is not evidence either way, so the server is kept.
+ */
+fun isOwnLoopbackPort(port: Int): Boolean = try {
+    java.net.Socket().use { socket ->
+        socket.connect(java.net.InetSocketAddress("127.0.0.1", port), 2000)
+        socket.soTimeout = 2000
+        socket.getOutputStream().write("OPTIONS * HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n".toByteArray())
+        val first = socket.getInputStream().read()
+        first < 0 || first == 'H'.code || first == 0x15 || first == 0x16     // closed, HTTP, or a TLS alert or handshake record
+    }
+} catch (e: java.io.IOException) {
+    false
+}
+
+private const val START_ATTEMPTS = 5
+
 class TestServer(private val server: RunningServer) {
     private val client = HttpClient.newBuilder().followRedirects(HttpClient.Redirect.NEVER).build()
     val port: Int get() = server.port
-    val baseUrl: String get() = "http://localhost:${server.port}"
+    // 127.0.0.1, not localhost: localhost resolves to ::1 first, where another process may hold the same port (see isOwnLoopbackPort)
+    val baseUrl: String get() = "http://127.0.0.1:${server.port}"
 
     @JvmOverloads fun get(path: String, headers: Map<String, String> = emptyMap()) = send("GET", path, null, headers)
     @JvmOverloads fun delete(path: String, headers: Map<String, String> = emptyMap()) = send("DELETE", path, null, headers)

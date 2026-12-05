@@ -1,0 +1,79 @@
+---
+title: "Guards and errors"
+description: "Protecting procedures with guards, what a refused call returns, and how an exception picks the status and code of its error."
+---
+{/* gen-pages */}
+
+A procedure runs inside the same guard machinery as an HTTP route. Guards decide whether it runs, and the errors a procedure throws decide what the caller sees.
+
+## Guards
+
+A guard is a class with `canActivate`. It returns `true` to let the call through, or `false` to refuse it.
+
+```kotlin
+@Injectable class SignedInRpc : Guard {
+    override suspend fun canActivate(ctx: ExecutionContext): Boolean =
+        ctx.request.header("authorization") != null
+}
+
+@RpcRouter("todos")
+class TodoRouter(private val store: TodoStore) {
+    @UseGuards(SignedInRpc::class)
+    @Procedure fun mine(): List<Todo> = store.all()
+}
+```
+
+`ctx.request` is the request, so a guard can read its headers, its path and its query. Guards named in `@UseGuards` must be providers.
+
+A refused call replies `403 FORBIDDEN`, with the message `Forbidden resource`:
+
+```bash
+curl -s http://localhost:8080/trpc/todos.mine
+# {"error":{"message":"Forbidden resource","code":-32003,"data":{"code":"FORBIDDEN","httpStatus":403,"path":"todos.mine"}}}
+
+curl -s http://localhost:8080/trpc/todos.mine -H 'authorization: Bearer demo'
+# {"result":{"data":[...]}}
+```
+
+To guard every procedure, set `applyGlobalGuards = true` in `useRpc`. It is off by default, as it is for GraphQL and gRPC-Web.
+
+## Errors from a procedure
+
+Whatever a procedure throws becomes an error reply:
+
+| Thrown | Reply | `data.code` |
+|---|---|---|
+| an `HttpException` subclass, such as `NotFoundException` | its status, and its message | the name for that status, from the table in [Wire format](/docs/rpc/wire-format) |
+| `NotFoundException("no todo t9")` | 404, `no todo t9` | `NOT_FOUND` |
+| `BadRequestException("title is required")` | 400, `title is required` | `BAD_REQUEST` |
+| `ForbiddenException` (or a refused guard) | 403, `Forbidden resource` | `FORBIDDEN` |
+| any other exception | 500, `Internal server error` | `INTERNAL_SERVER_ERROR` |
+
+The last row is deliberate. The message of an unexpected exception is replaced, so internal detail does not reach the caller, and the exception is logged on the server with its stack trace.
+
+```kotlin
+@RpcRouter("todos")
+class TodoRouter(private val store: TodoStore) {
+    @Procedure fun missing(input: TodoId): Todo = throw NotFoundException("no todo ${input.id}")
+}
+```
+
+```bash
+curl -s -G 'http://localhost:8080/trpc/todos.missing' --data-urlencode 'input={"id":"t9"}'
+# {"error":{"message":"no todo t9","code":-32004,"data":{"code":"NOT_FOUND","httpStatus":404,"path":"todos.missing"}}}
+```
+
+## Input errors
+
+The input is decoded into the procedure's parameter type. When it does not match, the call is refused before the procedure runs:
+
+```bash
+curl -s -G 'http://localhost:8080/trpc/todos.byId' --data-urlencode 'input=not json'
+# {"error":{"message":"The input must be JSON","code":-32600,"data":{"code":"BAD_REQUEST","httpStatus":400,"path":"todos.byId"}}}
+```
+
+An input that is JSON but does not fit the type is `400 BAD_REQUEST` with a message that names the procedure and the reason.
+
+## Pipes and filters
+
+`pipeline` in `useRpc` takes the same guards, interceptors, filters and pipes as gRPC. A filter that returns a response turns the exception into an error with that response's status and body as its message, which then maps through the same table. The RPC tests cover guards and error codes, and do not exercise filters on procedures.

@@ -60,7 +60,7 @@ class GoogleLoginTest {
     @Test fun `a Google ID token is verified, and the account is linked to one app user`() {
         val app = googleLoginApp(publicPem, audience)
         val server = app.http(JdkHttpAdapter(0)) { useGuards(JwtAuthGuard::class) }
-        val base = "http://localhost:${server.port}"
+        val base = "http://127.0.0.1:${server.port}"
         try {
             assertEquals(401, post(base, "/auth/google", """{"idToken":"${idToken("1", "ann@gmail.com", key = impostor)}"}""").first, "signed by someone else")
             assertEquals(401, post(base, "/auth/google", """{"idToken":"${idToken("1", "ann@gmail.com", aud = "another-app")}"}""").first, "issued to another app")

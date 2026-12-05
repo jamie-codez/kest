@@ -10,7 +10,7 @@ This is the short version of [Kest vs NestJS](/docs/reference/nestjs-comparison)
 | Area | NestJS has | Kest |
 |---|---|---|
 | Realtime | Socket.IO over HTTP long polling, binary attachments | Socket.IO v4 over the WebSocket transport only (`transports: ["websocket"]`). Broadcasts across instances work through the [Redis adapter](/docs/websockets/adapters) |
-| ORM | table inheritance (single-table, base-class columns) | not built; Sequelize and Prisma integrations are not applicable (Kest has its own ORM) |
+| ORM | Sequelize and Prisma integrations | not applicable: Kest has its own ORM, with the same features under its own names |
 | HTTP | all-headers parameter (`@Headers()` with no name) | read headers one by one with `@Header("name")` or `ctx.request.headers` |
 | Observability | spans for ORM and messaging; trace context through queues and brokers | HTTP and method tracing; metrics and logs over OTLP, Loki, Prometheus; no trace propagation through queues |
 | Files | streaming uploads and large-object storage | uploads and `StorageService.put` hold the whole file in memory |
@@ -23,7 +23,7 @@ This is the short version of [Kest vs NestJS](/docs/reference/nestjs-comparison)
 - **Modules**: `exports` is checked at build time for `@Module` classes and at start-up for dynamic modules, but it does not hide providers at run time. `ConfigModule.forRoot` may be imported once per application, where NestJS allows several imports.
 - **Scopes**: request scope for HTTP only; guards and interceptors stay singletons. A type has one provider across the application, not one per module.
 - **ORM**: relations are not supported on Java records. A junction table has its own surrogate key, not a composite primary key. Deleting the target side of a junction leaves links that reads ignore. Migrations report a renamed column as a drop plus an add. Column flags and transformers are verified on PostgreSQL and MySQL; MongoDB support for the flags is not built; spatial types are tested as text on PostgreSQL and MySQL, not against PostGIS.
-- **Typed queries**: the DSL covers conditions, ordering and paging; joins and projections are not in it.
+- **Typed queries**: the DSL covers conditions, ordering, paging, joins (`innerJoin`, `leftJoinAndSelect`) and grouped queries (`queryRaw`). Entity queries return whole entities, so a custom column list goes through `queryRaw` or `@SqlQuery`.
 - **Messaging**: broker transports give one reply per request (no streaming replies); gRPC has no reflection or health service, and its Wire dependency is pinned.
 - **CQRS sagas**: a small push stream (no backpressure, `switchMap`, `combineLatest`, `retry`).
 - **Queues**: no flows or job dependencies, pausing, or progress reporting.
@@ -43,5 +43,5 @@ This is the short version of [Kest vs NestJS](/docs/reference/nestjs-comparison)
 - **Broker clusters**: a single-broker restart is tested for all five brokers, but failover inside a cluster is not.
 - **Real providers**: the social logins, the Anthropic and OpenAI APIs, a hosted OpenTelemetry backend, a real S3 or MinIO server (request signing is checked against AWS's published vectors), a real Apollo gateway, a real `next start` process behind the proxy and a real AWS Lambda were not exercised. Fake servers stand in for them in the tests.
 - **Load testing**: planned last and not done. Performance numbers are from one laptop, one run per cell, and not compared against other frameworks (see [Benchmarks](/docs/reference/benchmarks)).
-- **Publishing**: Maven Central needs signing and real javadocs; the POM metadata URL is a placeholder.
+- **Publishing**: Maven Central needs a verified group id (the packages use `io.kest.framework`), signed artifacts, and a release version (the packages are `0.1.0-SNAPSHOT`). The POM metadata and the javadoc jars are complete. Nothing has been published to Central.
 - **Skipped tests**: tests that need Docker services skip when a server is unreachable, so a run without `tools/test-infra.sh up all` proves less than the number of green tests suggests.

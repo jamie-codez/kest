@@ -25,7 +25,7 @@ class GrpcDocsTest {
         val grpc = app.grpc(0, schema) { }
         val web = app.http(NettyHttpAdapter(0)) { useGrpcDocs(schema) { title = "Greeter API"; targetHost = "localhost"; targetPort = grpc.port } }
         try {
-            val base = "http://localhost:${web.port}/grpc-docs"
+            val base = "http://127.0.0.1:${web.port}/grpc-docs"
             val page = get(base); assertEquals(200, page.statusCode()); assertTrue("Greeter API" in page.body() && "<script>" in page.body())
 
             @Suppress("UNCHECKED_CAST") val model = Json.parseObject(get("$base/schema.json").body())
@@ -61,8 +61,8 @@ class GrpcDocsTest {
         val app = Kest.create<GrpcModule>(); val schema = ProtoSchema.load(proto)
         val web = app.http(NettyHttpAdapter(0)) { useGrpcDocs(schema) { path = "/rpc-docs" } }
         try {
-            assertEquals(200, get("http://localhost:${web.port}/rpc-docs").statusCode()); assertEquals(200, get("http://localhost:${web.port}/rpc-docs/schema.json").statusCode())
-            assertEquals(404, post("http://localhost:${web.port}/rpc-docs/call", "{}").statusCode(), "no proxy endpoint exists")
+            assertEquals(200, get("http://127.0.0.1:${web.port}/rpc-docs").statusCode()); assertEquals(200, get("http://127.0.0.1:${web.port}/rpc-docs/schema.json").statusCode())
+            assertEquals(404, post("http://127.0.0.1:${web.port}/rpc-docs/call", "{}").statusCode(), "no proxy endpoint exists")
         } finally { web.stop(); app.close() }
     }
 }

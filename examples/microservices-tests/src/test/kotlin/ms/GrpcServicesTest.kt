@@ -34,10 +34,10 @@ import kotlin.test.assertTrue
 @Module(imports = [JacksonJsonModule::class], providers = [NodeA::class]) class NodeAModule
 @Module(imports = [JacksonJsonModule::class], providers = [NodeB::class]) class NodeBModule
 
-// A call chain: Front forwards to Backend. Backend reports the deadline it was given; "slow" makes it take two seconds.
+// A call chain: Front forwards to Backend. Backend reports the deadline it was given; "slow" takes six seconds, far longer than any deadline the tests set.
 @Injectable class Backend {
     @GrpcMethod("Greeter", "SayHello") fun sayHello(req: HelloRequest, meta: GrpcMetadata): HelloReply {
-        if (req.name == "slow") Thread.sleep(2000)
+        if (req.name == "slow") Thread.sleep(6000)
         return HelloReply("left=${meta.remaining()?.toMillis() ?: -1}")
     }
 }
@@ -127,7 +127,7 @@ class GrpcServicesTest {
         val nodeA = a.grpc(0, schema); val nodeB = b.grpc(0, schema)
         val client = GrpcClient.forTarget("kest:///greeter-hosts", schema, { a.get(Codec::class) })
         try {
-            GrpcNames.update("greeter-hosts", "localhost:${nodeA.port}", "localhost:${nodeB.port}")
+            GrpcNames.update("greeter-hosts", "127.0.0.1:${nodeA.port}", "127.0.0.1:${nodeB.port}")
             // until both connections are ready, the calls go to whichever is up; then they alternate
             val warm = System.nanoTime() + TimeUnit.SECONDS.toNanos(5)
             while (System.nanoTime() < warm) {
@@ -138,7 +138,7 @@ class GrpcServicesTest {
             assertEquals(3, answers.count { it == "A" }, "round-robin: each host gets half the calls: $answers")
             assertEquals(3, answers.count { it == "B" }, "round-robin: each host gets half the calls: $answers")
 
-            GrpcNames.update("greeter-hosts", "localhost:${nodeB.port}")
+            GrpcNames.update("greeter-hosts", "127.0.0.1:${nodeB.port}")
             val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5)
             var last: List<String> = emptyList()
             while (System.nanoTime() < deadline) {
@@ -153,8 +153,8 @@ class GrpcServicesTest {
     @Test fun `a deadline set by the caller reaches the handlers it calls`() {
         val backendApp = Kest.create<BackendModule>(); val backend = backendApp.grpc(0, schema)
         val frontApp = Kest.create<FrontModule>(); val front = frontApp.grpc(0, schema)
-        Upstream.client = GrpcClient("localhost", backend.port, schema) { backendApp.get(Codec::class) }
-        val caller = GrpcClient("localhost", front.port, schema) { frontApp.get(Codec::class) }
+        Upstream.client = GrpcClient("127.0.0.1", backend.port, schema) { backendApp.get(Codec::class) }
+        val caller = GrpcClient("127.0.0.1", front.port, schema) { frontApp.get(Codec::class) }
         try {
             val seen = caller.unary<HelloReply>("Greeter", "SayHello", HelloRequest("quick"), timeout = Duration.ofSeconds(2)).message
             val left = seen.removePrefix("left=").toLong()
@@ -166,17 +166,22 @@ class GrpcServicesTest {
         val backendApp = Kest.create<BackendModule>(); val backend = backendApp.grpc(0, schema)
         val frontApp = Kest.create<FrontModule>(); val front = frontApp.grpc(0, schema)
         Upstream.outcome = null
-        Upstream.client = GrpcClient("localhost", backend.port, schema) { backendApp.get(Codec::class) }
-        val caller = GrpcClient("localhost", front.port, schema) { frontApp.get(Codec::class) }
+        Upstream.client = GrpcClient("127.0.0.1", backend.port, schema) { backendApp.get(Codec::class) }
+        val caller = GrpcClient("127.0.0.1", front.port, schema) { frontApp.get(Codec::class) }
         try {
+            // The caller's deadline is two seconds: long enough that the front has started its upstream call before it expires, so the
+            // test does not depend on how fast the front starts under load.
             assertFailsWith<RpcException>("the caller's own deadline") {
-                caller.unary<HelloReply>("Greeter", "SayHello", HelloRequest("slow"), timeout = Duration.ofMillis(400))
+                caller.unary<HelloReply>("Greeter", "SayHello", HelloRequest("slow"), timeout = Duration.ofSeconds(2))
             }
             val until = System.nanoTime() + TimeUnit.SECONDS.toNanos(5)
             while (Upstream.outcome == null && System.nanoTime() < until) Thread.sleep(20)
             val outcome = Upstream.outcome
-            assertTrue(outcome != null && outcome.startsWith("status 408") && outcome.removeSuffix(" ms").substringAfter("after ").toLong() < 1500,
-                "the upstream call ends at the caller's 400 ms deadline, not after the backend's 2 s: $outcome")
+            // Cut short either by its own deadline (408), or, when the caller's cancellation reaches the front first, as CANCELLED (500).
+            // Which one wins is a race, and both mean the call stopped early.
+            assertTrue(outcome != null && (outcome.startsWith("status 408") || outcome.startsWith("status 500")) &&
+                outcome.removeSuffix(" ms").substringAfter("after ").toLong() < 4000,
+                "the upstream call ends at the caller's 2 s deadline, not after the backend's 6 s: $outcome")
         } finally { caller.close(); front.close(); backend.close(); frontApp.close(); backendApp.close() }
     }
 }
