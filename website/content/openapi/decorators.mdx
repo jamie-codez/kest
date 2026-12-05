@@ -23,7 +23,7 @@ class ProductsController {
     fun create(@Body dto: ProductDto): Product = ...                    // secured in the docs; a guard you wrote enforces it
 
     @Role("ADMIN") @Delete("/{id}")
-    fun delete(@Param("id") id: Long) = ...                             // secured: @Role marks it too
+    fun delete(@PathParam("id") id: Long) = ...                             // secured: @Role marks it too
 }
 ```
 
@@ -40,7 +40,7 @@ class InternalController {
 @Controller("/orders")
 class OrdersController {
     @ApiHidden @Get("/debug/{id}")
-    fun debug(@Param("id") id: Long): Map<String, Any?> = ...          // hidden from the docs, still served
+    fun debug(@PathParam("id") id: Long): Map<String, Any?> = ...          // hidden from the docs, still served
 }
 ```
 

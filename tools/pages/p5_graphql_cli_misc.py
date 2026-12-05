@@ -370,7 +370,7 @@ Both classes must be listed in a module (`providers` and `controllers`) before t
 - [Compression](/docs/http/compression)''')
 
 # ---- Data
-page("data/pagination", "Pagination", "Page, slice and sort results safely.", ext("data/orm", "Pagination") + more(("TypeORM (ORM basics)", "data/orm"), ("Going to production", "reference/production")))
+page("data/pagination", "Pagination", "Page, slice and sort results safely.", ext("data/orm", "Pagination") + more(("Persistence (ORM)", "data/orm"), ("Going to production", "reference/production")))
 
 # ---- MCP
 M = "platform/reliability"

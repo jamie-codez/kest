@@ -20,11 +20,11 @@ Kest.run<AppModule> {
 ```kotlin
 @Controller("/avatars")
 class AvatarController(private val storage: StorageService) {
-    @Post("/{id}") fun upload(@Param("id") id: String, @FormFile("file") file: UploadedFile): Map<String, Any?> {
+    @Post("/{id}") fun upload(@PathParam("id") id: String, @FormFile("file") file: UploadedFile): Map<String, Any?> {
         storage.put("avatars/$id.png", file.bytes, file.contentType)
         return mapOf("url" to storage.signedUrl("avatars/$id.png"))              // S3: a link that works for 15 minutes; local disk: null
     }
-    @Get("/{id}") fun download(@Param("id") id: String): StreamableFile {
+    @Get("/{id}") fun download(@PathParam("id") id: String): StreamableFile {
         val file = storage.get("avatars/$id.png") ?: throw NotFoundException()
         return StreamableFile(file.stream, file.info.contentType ?: "application/octet-stream")       // streamed, not read into memory
     }

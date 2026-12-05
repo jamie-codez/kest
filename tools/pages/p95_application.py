@@ -25,7 +25,7 @@ class MaskEmail : ValueTransformer {
 @Controller("/users") @UseInterceptors(ClassSerializerInterceptor::class)
 class Users {
     @Get("/me") fun me() = user                                                              // no group named: internalNotes is hidden
-    @SerializeGroups(AdminGroup::class) @Get("/{id}") fun one(@Param id: String) = user      // internalNotes is shown
+    @SerializeGroups(AdminGroup::class) @Get("/{id}") fun one(@PathParam id: String) = user      // internalNotes is shown
 }
 ```
 

@@ -35,7 +35,7 @@ import(OrmModule.forRoot {
 
 Most applications have **one** database and never write `connection =` at all (the connection called `default` is used). Several connections are for real needs: a read replica, a reporting database, an event store.
 
-Or inject by entity and data source, with no interface (see [ORM basics](/docs/data/orm)):
+Or inject by entity and data source, with no interface (see [Persistence (ORM)](/docs/data/orm)):
 
 ```kotlin
 class Reports(@InjectRepository(Order::class, "reports") val orders: Repository<Order>, @InjectRepository(AuditEntry::class, "events") val audit: MongoRepository<AuditEntry>)
@@ -47,13 +47,13 @@ class Reports(@InjectRepository(Order::class, "reports") val orders: Repository<
 
 | You want | Read |
 |---|---|
-| define entities, save, find, derived queries | [TypeORM (ORM basics)](/docs/data/orm) |
+| define entities, save, find, derived queries | [Persistence (ORM)](/docs/data/orm) |
 | link entities (one-to-one, one-to-many, many-to-one, many-to-many) | [Relations](/docs/data/relations) |
 | several changes that succeed or fail together | [Transactions](/docs/data/transactions) |
 | change the schema safely over time | [Migrations](/docs/data/migrations) |
 | lists in pages, cursors | [Pagination](/docs/data/pagination) |
 | a typed query builder | [Ktorm](/docs/data/ktorm) for Kotlin (the DSL-typed implementation); [Drizzle](/docs/data/drizzle) for TypeScript |
-| collect changes and flush | [MikroORM](/docs/data/mikroorm) |
+| collect changes and flush | [Persistence (ORM)](/docs/data/orm), units of work |
 | a document database | [MongoDB](/docs/data/mongodb) |
 | cache expensive reads | [Caching](/docs/platform/cache) |
 
@@ -68,7 +68,7 @@ One generated mapper serves SQL and MongoDB, and the same contract test runs aga
 - Keep database settings (URL, user, password) in [configuration](/docs/core/configuration) and secrets in the environment.
 - Close connections on shutdown (the module does) and avoid creating the ORM in tests without `module.close()`: leaked pools make later tests fail.
 - Use migrations, not automatic schema changes, in production.
-''' + more(("TypeORM (ORM basics)", "data/orm"), ("Migrations", "data/migrations"), ("Transactions", "data/transactions")))
+''' + more(("Persistence (ORM)", "data/orm"), ("Migrations", "data/migrations"), ("Transactions", "data/transactions")))
 
 page("data/mongodb", "MongoDB", "Use a document database with the same entities and repositories.", '''
 **MongoDB** stores **documents** (JSON-like objects) in **collections**, instead of rows in tables. It suits data that is naturally nested or has varying shape: event logs, content, catalogues. In Kest it is a datastore plugin behind the **same entity model** as PostgreSQL and MySQL: the annotations, the repository interface, derived finders, relations, soft delete and pagination work the same way. Add `orm-mongo` and name a connection:
@@ -121,7 +121,7 @@ The same code against PostgreSQL would differ only in the connection line.
 | you want powerful reporting queries | you read a whole document at a time |
 
 When unsure, start with PostgreSQL: it also stores JSON (`@Column(type = "jsonb")`) for the flexible parts.
-''' + more(("TypeORM (ORM basics)", "data/orm"), ("Several databases", "data/databases"), ("Migrations", "data/migrations")))
+''' + more(("Persistence (ORM)", "data/orm"), ("Several databases", "data/databases"), ("Migrations", "data/migrations")))
 
 page("websockets/gateways", "Gateways", "Two-way, real-time messaging between a browser (or app) and your server.", '''
 With HTTP the client asks and the server answers, once. A **WebSocket** is a connection that **stays open**, and either side can send a message at any time. Use it for chat, live dashboards, collaborative editing, games, notifications. In Kest the class that handles WebSocket connections is a **gateway**.

@@ -20,7 +20,7 @@ Everything is in `examples/tutorials/src/main/kotlin/tutorials/tenants/`.
 annotation class CurrentTenant
 
 @Get("/{id}")
-fun one(@CurrentTenant tenant: String, @Param("id") id: Long): WidgetView = widgets.get(tenant, id)
+fun one(@CurrentTenant tenant: String, @PathParam("id") id: Long): WidgetView = widgets.get(tenant, id)
 ```
 
 `get` filters by tenant and id together, so a foreign id produces the same 404 as an unknown one.

@@ -22,7 +22,7 @@ app.http(adapter) { useSession { cookieName = "app.sid"; ttl = Duration.ofHours(
 
 @Controller("/cart")
 class CartController {
-    @Post("/add") fun add(@Query item: String, session: Session): List<String> {
+    @Post("/add") fun add(@QueryParam item: String, session: Session): List<String> {
         val items = (session["items"] as? List<*> ?: emptyList<Any>()) + item
         session["items"] = items                          // saved automatically when the response is sent
         return items.map { it.toString() }

@@ -72,7 +72,7 @@ fun login(@Body dto: LoginDto): TokenPair { ... }
 @Controller("/notes")
 class NotesController(private val notes: NoteStore) {
     @Get fun list(@CurrentUser user: Long): List<NoteView> = notes.list(user)
-    @Delete("/{id}") fun remove(@CurrentUser user: Long, @Param("id") id: Long): Map<String, Boolean> { ... }
+    @Delete("/{id}") fun remove(@CurrentUser user: Long, @PathParam("id") id: Long): Map<String, Boolean> { ... }
 }
 ```
 
@@ -132,8 +132,8 @@ tutorial("graphql-api", "GraphQL API", "A GraphQL API built from plain resolver 
  """```kotlin
 @Resolver
 class RecipeResolver(private val store: RecipeStore) {
-    @Query fun recipes(tag: String?): List<Recipe> = store.all(tag)
-    @Query fun recipe(id: String): Recipe? = store.find(id)
+    @QueryParam fun recipes(tag: String?): List<Recipe> = store.all(tag)
+    @QueryParam fun recipe(id: String): Recipe? = store.find(id)
     @Mutation fun addRecipe(input: NewRecipeInput): Recipe = store.add(input)
     @ResolveField("Recipe") fun author(recipe: Recipe): Author? = store.author(recipe.authorId)
 }
@@ -179,7 +179,7 @@ tutorial("multi-tenant", "Multi-tenant SaaS", "One application for many customer
 annotation class CurrentTenant
 
 @Get("/{id}")
-fun one(@CurrentTenant tenant: String, @Param("id") id: Long): WidgetView = widgets.get(tenant, id)
+fun one(@CurrentTenant tenant: String, @PathParam("id") id: Long): WidgetView = widgets.get(tenant, id)
 ```
 
 `get` filters by tenant and id together, so a foreign id produces the same 404 as an unknown one.""",
@@ -195,7 +195,7 @@ tutorial("project-board-sse", "Project board with live updates", "A project boar
 - `src/test/kotlin/tutorials/pm/ProjectBoardTest.kt`: a client that reads the event stream.""",
  """```kotlin
 @Get("/{id}/events")
-fun events(@Param("id") id: String, @Header("last-event-id", defaultValue = "0") lastId: Long): ResponseStream {
+fun events(@PathParam("id") id: String, @Header("last-event-id", defaultValue = "0") lastId: Long): ResponseStream {
     board.project(id)   // refuse an unknown project here, before the stream has started
     return SseStream { out ->
         val (missed, queue) = board.subscribe(id, lastId)
@@ -297,7 +297,7 @@ tutorial("file-uploads", "File uploads", "Upload a file with a size limit and a 
 fun upload(@FormFile("file", maxSize = 1024 * 1024) file: UploadedFile): FileInfo = uploads.save(file)
 
 @Get("/{id}/content")
-fun download(@Param("id") id: String): HttpResponse { ... }
+fun download(@PathParam("id") id: String): HttpResponse { ... }
 ```
 
 The driver is `LocalStorage` here. Switching to `S3Storage` changes the module, not the service.""",
@@ -343,7 +343,7 @@ class OrderTools(private val orders: Orders) {
 }
 
 @Post("/{id}/messages")
-fun send(@Param("id") id: String, @Body dto: ChatDto): ChatReply {
+fun send(@PathParam("id") id: String, @Body dto: ChatDto): ChatReply {
     val result = ai.agent(system, maxSteps = 4).run(dto.message, conversations.history(id))
     conversations.save(id, result.messages)
     ...

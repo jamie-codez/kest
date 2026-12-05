@@ -49,13 +49,13 @@ Any Kest method can be a `suspend` function: route handlers, guards, interceptor
 class OrderController(private val orders: OrderService) {
 
     @Get("/{id}")
-    suspend fun find(@Param id: String): Order {
+    suspend fun find(@PathParam id: String): Order {
         val order = orders.find(id)                                  // suspends, the thread is free meanwhile
         return order ?: throw NotFoundException("No order $id")
     }
 
     @Get("/{id}/summary")
-    suspend fun summary(@Param id: String): Summary = coroutineScope {
+    suspend fun summary(@PathParam id: String): Summary = coroutineScope {
         val order = async { orders.find(id) }                        // two calls in parallel, inside the request
         val customer = async { customers.forOrder(id) }
         Summary(order.await(), customer.await())

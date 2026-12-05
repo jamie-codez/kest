@@ -81,7 +81,7 @@ An exception turns into an error response. Headers set with `ctx.setHeader` or `
 fun old() = Unit
 
 @Get("/login-then")
-fun then(@Query next: String): RedirectTo = RedirectTo(next, 303)
+fun then(@QueryParam next: String): RedirectTo = RedirectTo(next, 303)
 
 @Post("/accept")
 @HttpCode(202)

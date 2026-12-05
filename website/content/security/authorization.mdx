@@ -33,7 +33,7 @@ class ReportsController {
 @UseGuards(JwtAuthGuard::class) @Controller("admin")     // the guard checks every method ...
 class AdminController {
     @Public @Get("status") fun status() = "ok"          // ... except this one
-    @Role("admin") @Delete("{id}") fun remove(@Param id: String) = ...
+    @Role("admin") @Delete("{id}") fun remove(@PathParam id: String) = ...
 }
 ```
 
@@ -53,7 +53,7 @@ class OrdersController {
 @Controller("/admin")
 class AdminController {
     @Get("/stats") fun stats() = ...                   // open
-    @Authenticated @Roles("admin") @Delete("/{id}") fun remove(@Param id: String) = ...   // only this one is protected
+    @Authenticated @Roles("admin") @Delete("/{id}") fun remove(@PathParam id: String) = ...   // only this one is protected
 }
 ```
 
@@ -86,7 +86,7 @@ class OwnerGuard(private val orders: OrderRepository) : Guard {
     }
 }
 
-@Get("/{id}") @UseGuards(OwnerGuard::class) fun one(@Param id: String) = ...
+@Get("/{id}") @UseGuards(OwnerGuard::class) fun one(@PathParam id: String) = ...
 ```
 
 Prefer to check ownership **in the query** when you can: `orders.findByIdAndOwner(id, user.id)` returns nothing for someone else's order, so the rule cannot be forgotten and no extra read is needed.

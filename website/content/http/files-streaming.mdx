@@ -17,7 +17,7 @@ An upload is a `multipart/form-data` request. Each file part is bound to a param
 class AvatarController(private val storage: StorageService) {
 
     @Post("/{id}")
-    fun upload(@Param("id") id: String, @FormFile("file") file: UploadedFile): Map<String, Any> {       // limit: 2 MB, the default
+    fun upload(@PathParam("id") id: String, @FormFile("file") file: UploadedFile): Map<String, Any> {       // limit: 2 MB, the default
         storage.put("avatars/$id", file.bytes, file.contentType)
         return mapOf("size" to file.size)
     }

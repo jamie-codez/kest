@@ -176,7 +176,7 @@ By default every module is loaded when the application starts. A rarely used par
 class ReportController(private val loader: LazyModuleLoader, private val container: Container) {
 
     @Get("/reports/{id}")
-    fun report(@Param id: String): String {
+    fun report(@PathParam id: String): String {
         loader.load(ReportsModule::class)                       // registers the module and its imports, then runs their start-up hooks
         return container.get(ReportService::class).build(id)
     }
@@ -385,7 +385,7 @@ for (b in container.methodsWith<OnOrderEvent>()) {
 }
 ```
 
-`methodsWith` returns the provider instance, the method (name, parameter names and types, all its annotations) and the matching annotation; `classesWith` does the same for class-level annotations. This is how `@Cron`, `@OnEvent`, `@MessagePattern`, `@Processor`, `@Query` and `@McpTool` are wired.
+`methodsWith` returns the provider instance, the method (name, parameter names and types, all its annotations) and the matching annotation; `classesWith` does the same for class-level annotations. This is how `@Cron`, `@OnEvent`, `@MessagePattern`, `@Processor`, `@QueryParam` and `@McpTool` are wired.
 ''' + more(("Custom decorators", "core/decorators"), ("Module reference", "fundamentals/module-reference")))
 
 page("fundamentals/platform-agnosticism", "Platform agnosticism", "The same application on Netty or the JDK server.", '''

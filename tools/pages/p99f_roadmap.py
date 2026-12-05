@@ -10,7 +10,7 @@ if "## Built in: the default handler" not in body:
 You do not have to write a filter to get good errors. Kest has a **built-in handler** (NestJS `BaseExceptionFilter`) that answers whenever no filter or advice does, and a family of exceptions to throw. Throw one from anywhere and the client gets the standard JSON:
 
 ```kotlin
-@Get("/{id}") fun find(@Param id: String): Order = orders.find(id) ?: throw NotFoundException("order $id not found")
+@Get("/{id}") fun find(@PathParam id: String): Order = orders.find(id) ?: throw NotFoundException("order $id not found")
 ```
 
 ```json
@@ -108,7 +108,7 @@ Done recently: **Scala, Groovy and Clojure** applications (wired at start-up; th
 
 ## Not planned
 
-Prisma and Sequelize integrations (Kest has its own ORM), Cloudflare Workers (not the JVM), systemd socket activation (the JVM cannot adopt the descriptor), SWC (a TypeScript tool).
+Cloudflare Workers (not the JVM), systemd socket activation (the JVM cannot adopt the descriptor), SWC (a TypeScript tool).
 
 ## How releases work
 

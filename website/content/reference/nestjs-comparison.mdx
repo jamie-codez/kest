@@ -50,7 +50,6 @@ Test modules: `examples/store-api`, `java-api`, `parity`, `microservices-tests`,
 | Configuration (`.env`, schema validation, namespaces, `registerAs`, `forRootAsync` with `ConfigService`) | `config`: env, `.env`, `.properties`, YAML, JSON, loaders, `validate`, `getOrThrow`, typed `getAs`, `registerAs`; `forRootAsync { config: ConfigService -> }` on the ORM, JWT, cache, queue, mailer, throttler, metrics and tracing modules | Done |
 | Database: TypeORM, `@InjectRepository` | `orm`: `@InjectRepository(Entity::class, "ds")` with `Repository<T>` (SQL) and `MongoRepository<T>`, entities, `@CreateDate`/`@UpdateDate`/soft delete, `@Column` options, `@Index`, derived queries, relations (foreign keys and junction tables), cascades, orphan removal, lazy loading, join fetch, `@Transactional`, generated migrations | Done on PostgreSQL, MySQL, MongoDB |
 | Mongo (Mongoose) | `orm-mongo` shares the entity model; MongoDB migrations (indexes, collections) | Partial (no schemas or middleware) |
-| Sequelize, MikroORM, Prisma | | Missing |
 | Validation | `validation`: constraints, **groups**, **custom constraints**, `@Valid` | Done |
 | Caching | `cache`: service, interceptor, `@Cacheable`/`@CachePut`/`@CacheEvict`; memory, Caffeine, file, Redis, Memcached, layered | Done |
 | Serialization (`class-transformer`, `ClassSerializerInterceptor`) | `@Exclude`, `@Expose` (name, groups), `@Transform`, `@SerializeGroups`, `ClassSerializerInterceptor` | Done (Jackson codec) |
@@ -104,7 +103,7 @@ Test modules: `examples/store-api`, `java-api`, `parity`, `microservices-tests`,
 | Nest CLI: `new`, `generate`, library | `kest new`, `kest generate` (19 schematics), `library`, Gradle tasks | Partial (no `build`/`start --watch`, no monorepo `app` mode) |
 | REPL, Devtools | | Missing |
 | HTTP/2, raw HTTPS | Netty TLS | Partial (no HTTP/2) |
-| Prisma, Sentry, Nest Commander | | Missing |
+| Sentry, Nest Commander | | Missing |
 
 ## Side by side
 

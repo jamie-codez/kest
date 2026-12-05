@@ -12,7 +12,7 @@ class UserController(private val users: UserService) {
     fun create(@Body body: CreateUserDto): UserDto = users.register(body)
 
     @Get("/{id}")
-    fun get(@Param id: String): UserDto =
+    fun get(@PathParam id: String): UserDto =
         users.find(id) ?: throw NotFoundException("user $id not found")
 }
 
@@ -33,7 +33,7 @@ public class UserController {
     public UserDto create(@Body CreateUserDto body) { return users.register(body); }
 
     @Get("/{id}")
-    public UserDto get(@Param("id") String id) {
+    public UserDto get(@PathParam("id") String id) {
         var user = users.find(id);
         if (user == null) throw new NotFoundException("user " + id + " not found");
         return user;
@@ -57,7 +57,7 @@ class UserController {
     UserDto create(@Validated @Body CreateUserDto body) { users.register(body) }
 
     @Get("/{id}")
-    UserDto get(@Param("id") String id) {
+    UserDto get(@PathParam("id") String id) {
         users.find(id) ?: { throw new NotFoundException("user $id not found") }()
     }
 }
@@ -77,7 +77,7 @@ class UserController(users: UserService) {
     users.register(body)
 
   @Get("/{id}")
-  def get(@Param("id") id: String): UserDto =
+  def get(@PathParam("id") id: String): UserDto =
     Option(users.find(id)).getOrElse(throw new NotFoundException(s"user $id not found"))
 }
 
