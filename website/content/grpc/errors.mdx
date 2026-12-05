@@ -1,0 +1,97 @@
+---
+title: "Errors and status codes"
+description: "What a handler's exception becomes on the wire, what a gRPC-Web trailer carries, and the status a Kest client sees, with the mapping tables."
+---
+{/* gen-pages */}
+
+A gRPC call ends with a **status**: a code and a message. Kest maps a handler's exception to one, and maps the status back to an HTTP-like number on the client, so one table covers both transports.
+
+## From a handler to a status
+
+| The handler throws | Status sent | Client `RpcException.status` |
+|---|---|---|
+| `BadRequestException` (400), or any `HttpException` with 422 | `INVALID_ARGUMENT` | 400 |
+| `UnauthorizedException` (401) | `UNAUTHENTICATED` | 401 |
+| `ForbiddenException` (403), and a refused guard | `PERMISSION_DENIED` | 403 |
+| `NotFoundException` (404) | `NOT_FOUND` | 404 |
+| `RequestTimeoutException` (408), or 504 | `DEADLINE_EXCEEDED` | 408 |
+| `ConflictException` (409) | `ALREADY_EXISTS` | 409 |
+| `TooManyRequestsException` (429) | `RESOURCE_EXHAUSTED` | 429 |
+| `NotImplementedException` (501) | `UNIMPLEMENTED` | 501 |
+| `ServiceUnavailableException` (503) | `UNAVAILABLE` | 503 |
+| any other `HttpException` | `INTERNAL`, with the exception's message | 500 |
+| `StatusRuntimeException` | the status you threw, as it is | from its code |
+| any other exception | `INTERNAL`, with the message `Internal server error` | 500 |
+
+The last row matters: the message of an unexpected exception is replaced, so internal detail does not reach the caller. The exception is logged on the server with its stack trace.
+
+To send a specific gRPC status, throw it yourself:
+
+```kotlin
+@GrpcMethod("Notes", "Create")
+fun create(req: NewNote): Note {
+    if (store.hasTitled(req.title)) {       // your own check
+        throw Status.ALREADY_EXISTS.withDescription("a note called ${req.title} exists").asRuntimeException()
+    }
+    return store.add(req)
+}
+```
+
+## What a filter's response becomes
+
+A filter that returns an `HttpResponse` turns the exception into an error with that response's status, and its body as the message. A blank body gets the standard reason phrase. The mapping above then applies to the status.
+
+## Over gRPC-Web
+
+The trailer carries the same code and message. The message is percent-encoded where it has bytes outside printable ASCII, as the protocol asks, so a message with accents or newlines arrives intact. The HTTP status stays `200`.
+
+```text
+grpc-status: 5
+grpc-message: no note zz
+```
+
+The status numbers are gRPC's own: `0` OK, `3` INVALID_ARGUMENT, `4` DEADLINE_EXCEEDED, `5` NOT_FOUND, `6` ALREADY_EXISTS, `7` PERMISSION_DENIED, `8` RESOURCE_EXHAUSTED, `12` UNIMPLEMENTED, `13` INTERNAL, `14` UNAVAILABLE, `16` UNAUTHENTICATED.
+
+## What a client sees
+
+The client's `RpcException` carries the message and an HTTP-like status:
+
+```kotlin
+try {
+    client.unary<Note>("Notes", "Create", NewNote("", "x"))
+} catch (e: RpcException) {
+    when (e.status) {
+        400 -> println("bad request: ${e.message}")       // INVALID_ARGUMENT
+        403 -> println("not allowed")                     // PERMISSION_DENIED
+        404 -> println("missing")                         // NOT_FOUND
+        408 -> println("timed out")                       // DEADLINE_EXCEEDED
+        else -> println("failed (${e.status}): ${e.message}")
+    }
+}
+```
+
+A client-side timeout arrives as `DEADLINE_EXCEEDED`, so `RpcException.status` is `408`. A stream that fails part way throws from the iterator's `next()`, with the same mapping.
+
+The gRPC codes map back to HTTP the other way:
+
+| gRPC code | HTTP |
+|---|---|
+| `INVALID_ARGUMENT` | 400 |
+| `UNAUTHENTICATED` | 401 |
+| `PERMISSION_DENIED` | 403 |
+| `NOT_FOUND` | 404 |
+| `DEADLINE_EXCEEDED` | 408 |
+| `ALREADY_EXISTS`, `ABORTED` | 409 |
+| `RESOURCE_EXHAUSTED` | 429 |
+| `UNIMPLEMENTED` | 501 |
+| `UNAVAILABLE` | 503 |
+| anything else | 500 |
+
+## Errors that never reach a handler
+
+| Situation | Native gRPC | gRPC-Web |
+|---|---|---|
+| rpc not in the schema | `UNIMPLEMENTED` | `404` |
+| a body that is not a gRPC message | `INVALID_ARGUMENT` | `INVALID_ARGUMENT` in the trailer |
+| wrong content type | not applicable | `415` |
+| a stream cut short | `INVALID_ARGUMENT` | `INVALID_ARGUMENT` in the trailer |
