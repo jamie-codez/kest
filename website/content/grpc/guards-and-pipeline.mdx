@@ -31,7 +31,7 @@ For one call:
         ctx.request.header("authorization") != null
 }
 
-@Router class NotesRouter(private val store: NoteStore) {
+@GrpcRouter class NotesRouter(private val store: NoteStore) {
     @UseGuards(SignedIn::class)
     @GrpcMethod("Notes", "Create")
     fun create(req: NewNote, meta: GrpcMetadata): Note = store.add(req)
@@ -56,7 +56,7 @@ A guard's `ExecutionContext` gives it the request (`ctx.request`, with the call'
     }
 }
 
-@Router class NotesRouter(private val store: NoteStore) {
+@GrpcRouter class NotesRouter(private val store: NoteStore) {
     @UseInterceptors(Timing::class)
     @GrpcMethod("Notes", "Get")
     fun get(req: NoteId): Note = store.find(req.id)
@@ -75,7 +75,7 @@ An interceptor can return something other than `next.handle()`'s result, which i
     }
 }
 
-@Router class NotesRouter(private val store: NoteStore) {
+@GrpcRouter class NotesRouter(private val store: NoteStore) {
     @UsePipes(NonBlank::class)
     @GrpcMethod("Notes", "Create")
     fun create(req: NewNote): Note = store.add(req)
@@ -93,7 +93,7 @@ class TagLimit : ExceptionFilter {
         HttpResponse(422, emptyMap(), "too many tags: at most 5".toByteArray())
 }
 
-@Router class NotesRouter(private val store: NoteStore) {
+@GrpcRouter class NotesRouter(private val store: NoteStore) {
     @UseFilters(TagLimit::class)
     @GrpcMethod("Notes", "Create")
     fun create(req: NewNote, meta: GrpcMetadata): Note {
