@@ -30,8 +30,8 @@ class ApiErrors {
 
 @Controller("/shop")
 class ShopController {
-    @Get("/orders/{id}") fun order(@Param id: String): String = if (id == "9") throw OrderNotFound(id) else "order $id"
-    @Get("/stock/{sku}") fun stock(@Param sku: String): String = throw OutOfStock(sku)
+    @Get("/orders/{id}") fun order(@PathParam id: String): String = if (id == "9") throw OrderNotFound(id) else "order $id"
+    @Get("/stock/{sku}") fun stock(@PathParam sku: String): String = throw OutOfStock(sku)
     @Get("/tea") fun tea(): String = throw Teapot()
     @Get("/arg") fun arg(): String = throw IllegalArgumentException("nope")
     @Get("/forbidden") fun forbidden(): String = throw ForbiddenException("not yours")

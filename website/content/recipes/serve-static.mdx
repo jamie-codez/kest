@@ -52,7 +52,7 @@ class ShopPages(private val catalog: CatalogService, private val config: ConfigS
     )
 
     @Get("/{slug}")
-    fun product(@Param slug: String): View {
+    fun product(@PathParam slug: String): View {
         val product = catalog.find(slug)
             ?: return View("not-found", mapOf("title" to "Not found", "slug" to slug), status = 404)
         return View("product", mapOf("title" to product.name, "product" to product, "currency" to config.get("shop.currency", "GBP")))

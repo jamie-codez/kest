@@ -22,7 +22,7 @@ class Audit(@InjectRepository(AuditEntry::class, "events") private val log: Mong
 - Transactions (`@Transactional`) need a **replica set**, which is MongoDB's own rule.
 - `@Column(select/insert/update)` and transformers are SQL-only: MongoDB stores the converted value but ignores those three flags.
 - Relations to entities in another database work with batched loading ([Several databases](/docs/data/databases)).
-''' + more(("TypeORM (ORM basics)", "data/orm"), ("Several databases", "data/databases"), ("Migrations", "data/migrations")))
+''' + more(("Persistence (ORM)", "data/orm"), ("Several databases", "data/databases"), ("Migrations", "data/migrations")))
 
 # ---- Security
 page("security/authentication", "Authentication", "Know who is calling: JWT, API keys, Basic, and social login.", ext("http/security", "JWT") + '''
@@ -69,7 +69,7 @@ class ReportsController {
 @UseGuards(JwtAuthGuard::class) @Controller("admin")     // the guard checks every method ...
 class AdminController {
     @Public @Get("status") fun status() = "ok"          // ... except this one
-    @Role("admin") @Delete("{id}") fun remove(@Param id: String) = ...
+    @Role("admin") @Delete("{id}") fun remove(@PathParam id: String) = ...
 }
 ```
 
@@ -89,7 +89,7 @@ class OrdersController {
 @Controller("/admin")
 class AdminController {
     @Get("/stats") fun stats() = ...                   // open
-    @Authenticated @Roles("admin") @Delete("/{id}") fun remove(@Param id: String) = ...   // only this one is protected
+    @Authenticated @Roles("admin") @Delete("/{id}") fun remove(@PathParam id: String) = ...   // only this one is protected
 }
 ```
 
@@ -122,7 +122,7 @@ class OwnerGuard(private val orders: OrderRepository) : Guard {
     }
 }
 
-@Get("/{id}") @UseGuards(OwnerGuard::class) fun one(@Param id: String) = ...
+@Get("/{id}") @UseGuards(OwnerGuard::class) fun one(@PathParam id: String) = ...
 ```
 
 Prefer to check ownership **in the query** when you can: `orders.findByIdAndOwner(id, user.id)` returns nothing for someone else's order, so the rule cannot be forgotten and no extra read is needed.
@@ -316,7 +316,7 @@ page("http/cookies", "Cookies", "Read request cookies and set response cookies."
 class PrefsController {
     @Get fun read(@Cookie("theme") theme: String?): String = theme ?: "light"                          // a request cookie, null if absent
 
-    @Post fun save(@Query theme: String, ctx: HttpContext) {
+    @Post fun save(@QueryParam theme: String, ctx: HttpContext) {
         ctx.setCookie(ResponseCookie("theme", theme, maxAge = Duration.ofDays(365), httpOnly = false, secure = true, sameSite = "Lax"))
     }
 }
@@ -333,7 +333,7 @@ app.http(adapter) { useSession { cookieName = "app.sid"; ttl = Duration.ofHours(
 
 @Controller("/cart")
 class CartController {
-    @Post("/add") fun add(@Query item: String, session: Session): List<String> {
+    @Post("/add") fun add(@QueryParam item: String, session: Session): List<String> {
         val items = (session["items"] as? List<*> ?: emptyList<Any>()) + item
         session["items"] = items                          // saved automatically when the response is sent
         return items.map { it.toString() }

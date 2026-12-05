@@ -7,9 +7,9 @@ import io.kest.core.OnInit
 import io.kest.http.Body
 import io.kest.http.Get
 import io.kest.http.NotFoundException
-import io.kest.http.Param
+import io.kest.http.PathParam
 import io.kest.http.Post
-import io.kest.http.Query
+import io.kest.http.QueryParam
 import io.kest.core.inject
 import example.auth.AuthModule
 import example.auth.TokenService
@@ -64,11 +64,11 @@ class UserController(private val users: UserService) {
         users.register(body.email).first.toDto()
 
     @Get("/{id}")
-    fun get(@Param id: String): UserDto =
+    fun get(@PathParam id: String): UserDto =
         users.find(id)?.toDto() ?: throw NotFoundException("user $id not found")
 
     @Get
-    fun list(@Query limit: Int?): List<UserDto> =
+    fun list(@QueryParam limit: Int?): List<UserDto> =
         users.all().take(limit ?: 20).map { it.toDto() }
 
     private fun User.toDto() = UserDto(id, email)

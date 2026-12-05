@@ -91,11 +91,11 @@ class AdminController(private val audit: AuditRepository, private val events: Ev
 
     /** Audit log (MySQL), optionally filtered by action */
     @Get("/audit")
-    fun audit(@Query action: String?): List<AuditEntry> = if (action != null) audit.search("%$action%") else audit.findAll()
+    fun audit(@QueryParam action: String?): List<AuditEntry> = if (action != null) audit.search("%$action%") else audit.findAll()
 
     /** Events (MongoDB), optionally filtered by type */
     @Get("/events")
-    fun events(@Query type: String?): List<Event> = if (type != null) events.findByTypeOrderByAtDesc(type) else events.findAll()
+    fun events(@QueryParam type: String?): List<Event> = if (type != null) events.findByTypeOrderByAtDesc(type) else events.findAll()
 }
 
 @Module(providers = [OrderService::class], controllers = [OrdersController::class, AdminController::class])

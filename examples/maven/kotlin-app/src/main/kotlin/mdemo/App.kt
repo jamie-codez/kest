@@ -17,7 +17,7 @@ class Notes { private val all = java.util.concurrent.CopyOnWriteArrayList<NewNot
 @Controller("/notes")
 class NoteController(private val notes: Notes) {
     @Get("/count") fun count(): Map<String, Int> = mapOf("count" to notes.count())
-    @Get("/{id}") fun find(@Param id: Int, @Query tag: String?): String = "note $id" + (tag?.let { " #$it" } ?: "")
+    @Get("/{id}") fun find(@PathParam id: Int, @QueryParam tag: String?): String = "note $id" + (tag?.let { " #$it" } ?: "")
     @Post @HttpCode(201) fun add(@Validated @Body note: NewNote): Map<String, Int> = mapOf("total" to notes.add(note))
 }
 

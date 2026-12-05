@@ -53,7 +53,7 @@ class OrdersController {
     @Get fun mine(): List<Order> = ...                                 // open in the docs: no token listed
 
     @ApiBearerAuth @Get("/{id}")
-    fun one(@Param("id") id: Long): Order = ...                        // secured
+    fun one(@PathParam("id") id: Long): Order = ...                        // secured
 
     @Roles("CUSTOMER", "ADMIN") @Get("/mine/summary")
     fun summary(): Summary = ...                                       // secured: @Roles implies it

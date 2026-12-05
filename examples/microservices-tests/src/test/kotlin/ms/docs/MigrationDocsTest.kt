@@ -9,7 +9,7 @@ import io.kest.http.Get
 import io.kest.http.Guard
 import io.kest.http.Interceptor
 import io.kest.http.NotFoundException
-import io.kest.http.Param
+import io.kest.http.PathParam
 import io.kest.http.Post
 import io.kest.http.UseGuards
 import io.kest.http.UseInterceptors
@@ -58,7 +58,7 @@ class DocOrdersController(private val orders: DocOrders) {
     @UsePipes(ValidationPipe::class)
     @Post fun place(@Body input: DocNewOrder): String = orders.place(input)
 
-    @Get("/{sku}") fun find(@Param("sku") sku: String): String = orders.find(sku)
+    @Get("/{sku}") fun find(@PathParam("sku") sku: String): String = orders.find(sku)
 }
 
 @Module(imports = [JacksonJsonModule::class, ValidationModule::class], providers = [DocOrders::class, DocApiKeyGuard::class, DocTiming::class], controllers = [DocOrdersController::class])

@@ -271,7 +271,7 @@ data class CreateOrder(
     body = ApiBody("The order to place", example = "{\\"sku\\":\\"A1\\",\\"quantity\\":2}"),
     queries = [ApiQuery("coupon", "Coupon code", example = "SPRING")],
 )
-@Post fun place(@Body order: CreateOrder, @Query coupon: String?): Order = orders.place(order, coupon)
+@Post fun place(@Body order: CreateOrder, @QueryParam coupon: String?): Order = orders.place(order, coupon)
 ```
 
 The parameters and the body are described in the `@ApiOperation` above the route, not on each argument, so the handler's signature stays as it is.
@@ -318,7 +318,7 @@ An **operation** is one endpoint (`POST /orders`). By default Kest groups endpoi
 class OrdersController {
 
     /** Looks an order up by id. */                                         // a KDoc comment: its first sentence is the summary
-    @Get("/{id}") fun find(@Param id: String): Order = ...
+    @Get("/{id}") fun find(@PathParam id: String): Order = ...
 
     @ApiOperation(summary = "Place an order", description = "Reserves stock and charges the card.")
     @ApiResponse(409, "Out of stock", ErrorResponse::class)
@@ -328,7 +328,7 @@ class OrdersController {
     @ApiTags("Reports")                                                     // listed under Orders and under Reports
     @Get("/totals") fun totals(): Map<String, Int> = ...
 
-    @ApiOperation(summary = "Cancel (old)", deprecated = true) @Delete("/{id}") fun cancel(@Param id: String) = ...
+    @ApiOperation(summary = "Cancel (old)", deprecated = true) @Delete("/{id}") fun cancel(@PathParam id: String) = ...
 }
 ```
 
@@ -363,7 +363,7 @@ class ProductsController {
     fun create(@Body dto: ProductDto): Product = ...                    // secured in the docs; a guard you wrote enforces it
 
     @Role("ADMIN") @Delete("/{id}")
-    fun delete(@Param("id") id: Long) = ...                             // secured: @Role marks it too
+    fun delete(@PathParam("id") id: Long) = ...                             // secured: @Role marks it too
 }
 ```
 
@@ -380,7 +380,7 @@ class InternalController {
 @Controller("/orders")
 class OrdersController {
     @ApiHidden @Get("/debug/{id}")
-    fun debug(@Param("id") id: Long): Map<String, Any?> = ...          // hidden from the docs, still served
+    fun debug(@PathParam("id") id: Long): Map<String, Any?> = ...          // hidden from the docs, still served
 }
 ```
 

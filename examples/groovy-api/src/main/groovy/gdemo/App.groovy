@@ -21,7 +21,7 @@ class NoteController {
     NoteController(Notes notes) { this.notes = notes }
 
     @Get("/count") Map<String, Integer> count() { [count: notes.all.size()] }
-    @Get("/{id}") String find(@Param("id") int id, @Query(value = "tag") String tag) { "note $id" + (tag ? " #$tag" : "") }
+    @Get("/{id}") String find(@PathParam("id") int id, @QueryParam(value = "tag") String tag) { "note $id" + (tag ? " #$tag" : "") }
     @Post("") @HttpCode(201) Map<String, Integer> add(@Validated @Body NewNote note) { [total: notes.add(note)] }
 }
 

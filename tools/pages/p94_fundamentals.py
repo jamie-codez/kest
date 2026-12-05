@@ -427,7 +427,7 @@ By default every module is loaded when the application starts. A rarely used par
 class ReportController(private val loader: LazyModuleLoader, private val container: Container) {
 
     @Get("/reports/{id}")
-    fun report(@Param id: String): String {
+    fun report(@PathParam id: String): String {
         loader.load(ReportsModule::class)                        // registers the module and its imports, runs their lifecycle hooks
         return container.get(ReportService::class).build(id)
     }
@@ -494,8 +494,8 @@ class AuditGuard(private val audit: AuditLog) : Guard {
 
 @Controller("/payments") @UseGuards(AuditGuard::class)
 class PaymentsController {
-    @RequiresReason("refund requested by support") @Post("/{id}/refund") fun refund(@Param id: String) = ...
-    @Get("/{id}") fun find(@Param id: String) = ...                        // not audited
+    @RequiresReason("refund requested by support") @Post("/{id}/refund") fun refund(@PathParam id: String) = ...
+    @Get("/{id}") fun find(@PathParam id: String) = ...                        // not audited
 }
 ```
 
@@ -696,7 +696,7 @@ flowchart LR
   M --> L[your code: subscribe, schedule, register]
 ```
 
-This is exactly how `@Cron`, `@OnEvent`, `@MessagePattern`, `@Processor`, `@Query`, `@McpTool` and `@AiTool` work: each package asks for its own annotation and wires the methods. You can add such features to your application, or publish them as your own package.
+This is exactly how `@Cron`, `@OnEvent`, `@MessagePattern`, `@Processor`, `@QueryParam`, `@McpTool` and `@AiTool` work: each package asks for its own annotation and wires the methods. You can add such features to your application, or publish them as your own package.
 
 ## Notes
 

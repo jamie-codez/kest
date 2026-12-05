@@ -23,7 +23,7 @@ private fun where(m: Method) = "${m.declaringClass.simpleName}.${m.name}"
 
 private fun nameOf(m: Method, p: Parameter, written: String): String = written.ifEmpty {
     if (p.isNamePresent) p.name
-    else throw KestException("${where(m)}: name the parameter, for example @Query(\"limit\") or @Param(\"id\"): Scala and Groovy do not keep parameter names. (In Java, compile with -parameters.)")
+    else throw KestException("${where(m)}: name the parameter, for example @QueryParam(\"limit\") or @PathParam(\"id\"): Scala and Groovy do not keep parameter names. (In Java, compile with -parameters.)")
 }
 
 private fun isNullable(p: Parameter, kotlinNullable: Boolean) = kotlinNullable || p.annotations.any { it.annotationClass.java.simpleName.equals("Nullable", true) }
@@ -36,8 +36,8 @@ private fun binderOf(m: Method, p: Parameter, kotlinNullable: Boolean): Binder {
     val optional = wrapped || isNullable(p, kotlinNullable)
     fun out(v: Any?): Any? = if (wrapped) Optional.ofNullable(v) else v
 
-    p.getAnnotation(Param::class.java)?.let { a -> val n = nameOf(m, p, a.value); return { ctx -> out(ctx.bindParam(n, type)) } }
-    p.getAnnotation(Query::class.java)?.let { a ->
+    p.getAnnotation(PathParam::class.java)?.let { a -> val n = nameOf(m, p, a.value); return { ctx -> out(ctx.bindParam(n, type)) } }
+    p.getAnnotation(QueryParam::class.java)?.let { a ->
         val n = nameOf(m, p, a.value); val dflt = a.defaultValue.takeIf { it != NO_DEFAULT_VALUE }
         if (Collection::class.java.isAssignableFrom(raw) || Iterable::class.java == raw) {
             val element = (javaType as? java.lang.reflect.ParameterizedType)?.actualTypeArguments?.firstOrNull()?.toKType() ?: String::class.java.toKType()
@@ -76,6 +76,6 @@ private fun binderOf(m: Method, p: Parameter, kotlinNullable: Boolean): Binder {
             if (who == null) { if (optional) null else throw UnauthorizedException("Authentication required") }
             else if (raw.isInstance(who)) who else if (optional) null else throw ForbiddenException("Forbidden")
         }
-        else -> throw KestException("${where(m)}: parameter '${if (p.isNamePresent) p.name else p.type.simpleName}' needs @Param, @Query, @Header, @Cookie, @Body, @Ip or @FormFile, or must be an HttpContext, HttpRequest, Session or Principal")
+        else -> throw KestException("${where(m)}: parameter '${if (p.isNamePresent) p.name else p.type.simpleName}' needs @PathParam, @QueryParam, @Header, @Cookie, @Body, @Ip or @FormFile, or must be an HttpContext, HttpRequest, Session or Principal")
     }
 }

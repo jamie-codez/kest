@@ -84,7 +84,7 @@ class ReportController(private val reports: ReportService) {
     fun request(@Body dto: ReportRequest): ReportQueued = reports.request(dto.owner, dto.attempts)
 
     @Get("/{id}")
-    fun status(@Param("id") id: String): Map<String, String> =
+    fun status(@PathParam("id") id: String): Map<String, String> =
         mapOf("id" to id, "status" to (reports.status(id) ?: throw NotFoundException("No report $id")))
 }
 

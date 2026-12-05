@@ -34,7 +34,7 @@ class Dep(
 }
 
 /** How one handler parameter is filled: PARAM | QUERY | HEADER | BODY | REQUEST | CONTEXT. */
-class ParamInfo(val kind: String, val name: String, val type: KSType, val default: String? = null, val optional: Boolean = type.isMarkedNullable, val groups: List<String> = emptyList(), val objectBinding: Boolean = false, /** Pipe classes named on the parameter (`@Param("id", ParseIntPipe::class)`). */ val pipes: List<String> = emptyList())
+class ParamInfo(val kind: String, val name: String, val type: KSType, val default: String? = null, val optional: Boolean = type.isMarkedNullable, val groups: List<String> = emptyList(), val objectBinding: Boolean = false, /** Pipe classes named on the parameter (`@PathParam("id", ParseIntPipe::class)`). */ val pipes: List<String> = emptyList())
 
 class RouteInfo(
     val fn: KSFunctionDeclaration,
@@ -131,7 +131,7 @@ fun joinPaths(base: String, path: String): String =
 private const val HTTP = "io.kest.http."
 private val HTTP_METHODS = mapOf(HTTP + "Get" to "GET", HTTP + "Post" to "POST", HTTP + "Put" to "PUT", HTTP + "Patch" to "PATCH", HTTP + "Delete" to "DELETE")
 private val PARAM_KINDS = mapOf(
-    HTTP + "Param" to "PARAM", HTTP + "Query" to "QUERY", HTTP + "Header" to "HEADER", HTTP + "Body" to "BODY",
+    HTTP + "PathParam" to "PARAM", HTTP + "QueryParam" to "QUERY", HTTP + "Header" to "HEADER", HTTP + "Body" to "BODY",
     HTTP + "Cookie" to "COOKIE", HTTP + "FormFile" to "FILE", HTTP + "FormFiles" to "FILES",
 )
 
@@ -184,7 +184,7 @@ fun buildRoutes(decl: KSClassDeclaration, report: (String) -> Unit): List<RouteI
                 typeName == HTTP + "Session" -> ParamInfo("SESSION", "", t)
                 typeName == HTTP + "HttpRequest" -> ParamInfo("REQUEST", "", t)
                 typeName == HTTP + "HttpContext" -> ParamInfo("CONTEXT", "", t)
-                else -> { report("$where: parameter '${p.name?.asString()}' needs @Param, @Query, @Header, @Cookie, @Ip, @FormFile or @Body"); null }
+                else -> { report("$where: parameter '${p.name?.asString()}' needs @PathParam, @QueryParam, @Header, @Cookie, @Ip, @FormFile or @Body"); null }
             }
         }
         val ret = fn.returnType?.resolve()

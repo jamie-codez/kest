@@ -20,7 +20,7 @@ Everything is in `examples/tutorials/src/main/kotlin/tutorials/uploads/`.
 fun upload(@FormFile("file", maxSize = 1024 * 1024) file: UploadedFile): FileInfo = uploads.save(file)
 
 @Get("/{id}/content")
-fun download(@Param("id") id: String): HttpResponse { ... }
+fun download(@PathParam("id") id: String): HttpResponse { ... }
 ```
 
 The driver is `LocalStorage` here. Switching to `S3Storage` changes the module, not the service.

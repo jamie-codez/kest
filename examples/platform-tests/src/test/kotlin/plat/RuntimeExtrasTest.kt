@@ -44,7 +44,7 @@ class SumCommand : CommandRunner {
 // ================================================================ serverless
 @Controller("/fn")
 class FnController {
-    @Get("/hello") fun hello(@Query(defaultValue = "world") name: String) = "hello $name"
+    @Get("/hello") fun hello(@QueryParam(defaultValue = "world") name: String) = "hello $name"
     @Post("/echo") fun echo(@Body body: Map<String, Any?>) = mapOf("got" to body["x"])
     @Get("/cookie") fun cookie(ctx: HttpContext): String { ctx.setCookie(ResponseCookie("sid", "abc")); return ctx.request.header("cookie") ?: "none" }
     @Get("/missing") fun missing(): String = throw NotFoundException("nope")

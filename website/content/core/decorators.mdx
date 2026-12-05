@@ -43,7 +43,7 @@ An annotation may carry other decorators. Everything written on it applies where
 @Target(AnnotationTarget.CLASS, AnnotationTarget.FUNCTION)
 annotation class AdminOnly
 
-@AdminOnly @Delete("/{id}") fun remove(@Param id: String) = ...
+@AdminOnly @Delete("/{id}") fun remove(@PathParam id: String) = ...
 ```
 
 `@UseGuards`, `@UseInterceptors`, `@UseFilters`, `@UsePipes`, `@Version`, `@Role` and `@Roles` can sit on an annotation, and so can your own `@Guarded` and `@Metadata` ones, to any depth.
@@ -88,10 +88,10 @@ class GetUserResolver : ParamResolver<GetUser> {
 
 The guard that fills it must run after the authentication guard and before the handler. See [Request context](/docs/concepts/request-context) for which map to use for a value.
 
-Built in, all of them ordinary parameter binders: `@Param`, `@Query`, `@Header`, `@Cookie`, `@Ip`, `@Body`, `@Request`, `@Response`, `@FormFile`, `@Validated`.
+Built in, all of them ordinary parameter binders: `@PathParam`, `@QueryParam`, `@Header`, `@Cookie`, `@Ip`, `@Body`, `@Request`, `@Response`, `@FormFile`, `@Validated`.
 
 ```kotlin
-@Get("/search") fun search(@Query dto: SearchDto)               // the whole query string as one validated object
+@Get("/search") fun search(@QueryParam dto: SearchDto)               // the whole query string as one validated object
 @Post("/rename") fun rename(@Body("name") name: String)        // one property of a JSON body
 ```
 

@@ -23,7 +23,7 @@ class GreetingService {
 
 @Controller("/greetings")
 class GreetingController(private val greetings: GreetingService) {
-    @Get("/{name}") fun greet(@Param("name") name: String): String = greetings.greet(name)
+    @Get("/{name}") fun greet(@PathParam("name") name: String): String = greetings.greet(name)
 }
 
 @Module(providers = [GreetingService::class], controllers = [GreetingController::class])

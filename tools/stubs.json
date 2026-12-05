@@ -7,18 +7,6 @@
   "todo",
   "Drizzle is a TypeScript query builder, so there is no one-to-one port. The JVM equivalent would be a typed query DSL over the same entity metadata (`Orm`), with joins and projections checked at compile time. Today: derived finders, `@Query`-style native SQL and the repository API in [ORM basics](/docs/data/orm)."
  ],
- "data/prisma": [
-  "todo",
-  "Prisma generates a client from a schema file. Kest already generates entity mappers and repositories at build time from annotated classes (KSP); a `.prisma` schema importer would be a thin layer on top. Not built."
- ],
- "data/mikroorm": [
-  "todo",
-  "MikroORM's unit of work and identity map (change tracking, flush) are not in Kest: repositories write immediately and `@Transactional` groups writes. A unit-of-work layer is planned."
- ],
- "data/sequelize": [
-  "na",
-  "Sequelize is a JavaScript ORM; Kest's own ORM covers the same ground (models, associations, migrations, transactions, hooks via `@CreateDate` and friends). See [ORM basics](/docs/data/orm) and [Relations](/docs/data/relations)."
- ],
  "observability/overview": [
   "partial",
   "Observability in Kest today: [Metrics](/docs/platform/metrics) (Prometheus), [OpenTelemetry tracing](/docs/platform/opentelemetry), [health checks](/docs/platform/health) and a structured [logger](/docs/core/lifecycle). What is missing is an error-monitoring client and a dashboard, listed on the other pages in this section."
