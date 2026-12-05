@@ -1,37 +1,84 @@
 ---
 title: "Wire format"
-description: "The HTTP shape of RPC calls: GET for queries, POST for mutations, batching, the result envelope and error codes."
+description: "The exact HTTP requests and replies of RPC procedures: queries, mutations, batching, the result and error envelopes, and the codes, with curl examples and the output each one gives."
 ---
 {/* gen-pages */}
 
-This is the tRPC HTTP wire format, so a client built for tRPC reads the replies, and you can call the procedures with any HTTP client.
+RPC speaks the tRPC HTTP wire format. A client built for tRPC reads these replies, and you can call the procedures with any HTTP client. The examples here run in the Kest test suite.
 
 ## Requests
 
 | Call | Request |
 |---|---|
-| query | `GET /trpc/user.byId?input=<url-encoded JSON>` |
-| query with no input | `GET /trpc/todo.count` |
-| mutation | `POST /trpc/user.create` with the JSON input as the body |
-| batch | `GET /trpc/user.byId,todo.count?batch=1&input={"0":{"id":"u1"},"1":null}` |
+| query | `GET /trpc/todos.byId?input=<url-encoded JSON>` |
+| query with no input | `GET /trpc/todos.list` |
+| mutation | `POST /trpc/todos.add` with the input as the JSON body |
+| batch | `GET /trpc/todos.byId,report.total?batch=1&input=<url-encoded JSON>` |
 
-A batch names its procedures separated by commas, and its input is an object keyed by position, `"0"`, `"1"` and so on. Several procedures without `batch=1` are a `400`.
+For a batch, `input` is an object keyed by the position of each procedure: `"0"`, `"1"`, and so on. A procedure with no input takes `null` there.
+
+Several procedures without `batch=1` are a `400`.
+
+## curl examples
+
+Query by id, sending the input as a URL-encoded parameter. `-G` with `--data-urlencode` does the encoding:
+
+```bash
+curl -s -G 'http://localhost:8080/trpc/todos.byId' --data-urlencode 'input={"id":"t1"}'
+# {"result":{"data":{"id":"t1","title":"Write docs","done":false,"priority":"HIGH","labels":["docs"],"createdAt":"2026-01-01T00:00:00Z"}}}
+```
+
+Mutation, with the input as the body:
+
+```bash
+curl -s -X POST http://localhost:8080/trpc/todos.add \
+  -H 'content-type: application/json' \
+  -d '{"title":"Write docs","priority":"HIGH","labels":["docs"]}'
+# {"result":{"data":{"id":"t1","title":"Write docs","done":false,"priority":"HIGH","labels":["docs"],"createdAt":"2026-01-01T00:00:00Z"}}}
+```
+
+A query with no input, and a batch of two:
+
+```bash
+curl -s http://localhost:8080/trpc/todos.list
+# {"result":{"data":[{"id":"t1", ...}]}}
+
+curl -s -G 'http://localhost:8080/trpc/todos.byId,report.total' --data-urlencode 'batch=1' \
+  --data-urlencode 'input={"0":{"id":"t1"},"1":null}'
+# [{"result":{"data":{"id":"t1", ...}}},{"result":{"data":42}}]
+```
 
 ## Replies
 
-A successful call is `{"result":{"data": ...}}`. A batch is an array of these, one per procedure, in the order asked. The HTTP status of a batch is `200`, or the status of its first failed call.
+A successful call is `{"result":{"data": ...}}`. A batch is an array with one such object per procedure, in the order they were asked for. The HTTP status of a batch is `200`, unless one of its procedures failed, in which case it is that procedure's status.
 
-A failed call is:
+A procedure that returns nothing replies with `data` set to `null`:
 
 ```json
-{"error":{"message":"no user x","code":-32004,"data":{"code":"NOT_FOUND","httpStatus":404,"path":"user.byId"}}}
+{"result":{"data":null}}
 ```
 
-The `data.code` is the name a client branches on, and `httpStatus` is the HTTP status.
+## Errors
+
+A failed call is an error envelope, with the HTTP status of the failure:
+
+```bash
+curl -s -G 'http://localhost:8080/trpc/todos.missing' --data-urlencode 'input={"id":"t9"}' -w '\n%{http_code}\n'
+# {"error":{"message":"no todo t9","code":-32004,"data":{"code":"NOT_FOUND","httpStatus":404,"path":"todos.missing"}}}
+# 404
+```
+
+| Field | Meaning |
+|---|---|
+| `message` | the text of the error: the exception's message |
+| `code` | the JSON-RPC code tRPC uses for this error (table below) |
+| `data.code` | the name of the error, which clients branch on |
+| `data.httpStatus` | the HTTP status of the reply |
+| `data.path` | the procedure the error came from |
 
 ## Error names
 
-| HTTP | `data.code` | JSON-RPC code |
+| HTTP | `data.code` | `code` |
 |---|---|---|
 | 400 | `BAD_REQUEST` | -32600 |
 | 401 | `UNAUTHORIZED` | -32001 |
@@ -46,4 +93,17 @@ The `data.code` is the name a client branches on, and `httpStatus` is the HTTP s
 | 429 | `TOO_MANY_REQUESTS` | -32029 |
 | 500 | `INTERNAL_SERVER_ERROR` | -32603 |
 
-The path is configurable with `useRpc { path = "/api/rpc" }`. Everything else in this page holds for any path.
+Any other status is `INTERNAL_SERVER_ERROR`. How an exception picks its status is in [Guards and errors](/docs/rpc/guards-and-errors).
+
+## Errors that never reach a procedure
+
+| Request | Reply |
+|---|---|
+| several procedures without `batch=1`| `400 BAD_REQUEST`: "Several procedures need ?batch=1" |
+| `input` that is not JSON | `400 BAD_REQUEST`: "The input must be JSON" |
+| a procedure name that does not exist | `404 NOT_FOUND`: "No procedure named ..." |
+| a query sent as `POST`, or a mutation as `GET` | `405 METHOD_NOT_SUPPORTED` |
+
+## Calling it from the tRPC client
+
+The official tRPC client calls these procedures with the same requests. See [Clients](/docs/rpc/clients#the-trpc-client).

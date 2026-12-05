@@ -1,39 +1,156 @@
 ---
 title: "The .proto file"
-description: "Generate the .proto from the @GrpcMethod handlers, write it to disk, serve it, or load one you wrote."
+description: "Generate the .proto from the @GrpcMethod handlers or load one you wrote; the type mapping, the rules that keep the wire format stable, and serving the file to clients."
 ---
 {/* gen-pages */}
 
-gRPC needs a `.proto` description of the services. Kest works from either direction.
+gRPC describes a service with a `.proto` file. Kest works from either end.
 
-## Code-first: from the handlers
+- **Code first.** `ProtoGenerator` writes the file from your `@GrpcMethod` handlers, so the Kotlin classes are the source of truth. This is how `useGrpc` works when you give it no schema.
+- **Schema first.** `ProtoSchema.load` reads a file you wrote, and `ProtoSchema.parse` reads text you already hold. Use this when the file is the contract, and the handlers must match it.
 
-With no schema given, `useGrpc` generates the `.proto` from the `@GrpcMethod` handlers, the way GraphQL generates its SDL from `@Query` methods. Each handler's parameter and return types become messages.
+Both forms serve the same handlers. The native server and the gRPC-Web routes take a `ProtoSchema`, so the choice does not change behaviour.
+
+## Generating the file
+
+```kotlin
+val app = Kest.create<NotesModule>()
+ProtoGenerator.writeTo(File("src/main/proto/notes.proto"), app, packageName = "notes")
+```
+
+Run this from a build task or a test, and commit the file. For the Notes service it writes the following, which is the output the tests assert:
+
+```protobuf
+syntax = "proto3";
+package notes;
+
+message NoteId {
+  string id = 1;
+}
+
+message Note {
+  string id = 1;
+  string title = 2;
+  string body = 3;
+  Visibility visibility = 4;
+  repeated string tags = 5;
+}
+
+enum Visibility {
+  PRIVATE = 0;
+  SHARED = 1;
+}
+
+message NewNote {
+  string title = 1;
+  string body = 2;
+  repeated string tags = 3;
+}
+
+message Ack {
+  int32 count = 1;
+}
+
+service Notes {
+  rpc Get(NoteId) returns (Note);
+  rpc Create(NewNote) returns (Note);
+  rpc Watch(NoteId) returns (stream Note);
+  rpc ImportAll(stream NewNote) returns (Ack);
+  rpc Edit(stream Note) returns (stream Note);
+}
+```
+
+`generate` returns the same text as a `String`, and `writeTo` writes it to a file, creating folders. Both take:
+
+| Argument | Meaning | Default |
+|---|---|---|
+| `resolvers` | generate only from these classes | every `@GrpcMethod` handler |
+| `packageName` | the proto `package` | none |
+
+## Generating it when the server starts
+
+`useGrpc` generates the file itself when you give it no schema, and it can write and serve it:
 
 ```kotlin
 val web = app.http(NettyHttpAdapter(8080)) {
     useGrpc {
-        packageName = "web"                         // the proto package: web.Greeter
-        autoProtoFile = "src/main/proto/greeter.proto"   // written at startup, so you can commit it
-        protoPath = "/grpc/greeter.proto"            // served as text for clients that generate stubs
+        packageName = "notes"
+        autoProtoFile = "src/main/proto/notes.proto"    // written at startup, so you can review and commit it
+        protoPath = "/notes.proto"                      // served as text, see below
     }
 }
 ```
 
-`ProtoGenerator` does the same without a server, for a build task or a test:
+## Loading a file you wrote
 
 ```kotlin
-ProtoGenerator.writeTo(File("src/main/proto/greeter.proto"), app, packageName = "web")
+val schema = ProtoSchema.load("src/main/proto/notes.proto")     // reads the file
+val native = app.grpc(9090, schema)
+
+val web = app.http(NettyHttpAdapter(8080)) { useGrpc { schema = ProtoSchema.load("src/main/proto/notes.proto") } }
 ```
 
-Mapping: `String` is `string`, `Int`, `Short` and `Byte` are `int32`, `Long` is `int64`, `Float` is `float`, `Double` is `double`, `Boolean` is `bool`, and `ByteArray` is `bytes`. A list is `repeated`, a map is `map<K, V>`, and a nullable scalar or enum is `optional`. A class becomes a message with its primary-constructor properties in order, and an enum becomes an `enum`.
+`ProtoSchema.load` accepts several files. `ProtoSchema.parse(text, fileName = "service.proto")` takes the text directly, which is how the code-first path works: it writes the text to a temporary folder and loads it, so imports resolve the same way.
 
-## Schema-first: from a file
+When a schema has an rpc with no matching handler, that rpc is not served, and the server logs a warning naming it.
 
-Pass a schema when the `.proto` is the source of truth:
+## The type mapping
+
+| Kotlin | Protobuf | Notes |
+|---|---|---|
+| `String` | `string` | |
+| `Int`, `Short`, `Byte` | `int32` | |
+| `Long` | `int64` | JSON numbers above 2^53 lose precision in JavaScript |
+| `Float` | `float` | |
+| `Double` | `double` | |
+| `Boolean` | `bool` | |
+| `ByteArray` | `bytes` | base64 in JSON |
+| `UUID`, `BigDecimal`, `Instant`, `LocalDate`, `LocalDateTime`, `OffsetDateTime` | `string` | the text form |
+| `List<T>`, `Iterable<T>`, an array | `repeated T` | |
+| `Map<K, V>` | `map<K, V>` | `K` must be a scalar |
+| a nullable scalar or enum | `optional` | |
+| an `enum class` | `enum` | constants numbered by position, from 0 |
+| a class | `message` | its primary-constructor properties, in order, numbered from 1 |
+| `Unit` result, or an rpc with no request | `google.protobuf.Empty` | |
+
+Field names are the Kotlin property names: `upTo` stays `upTo`, not `up_to`. That keeps the JSON names identical on both sides.
+
+## Rules that keep the wire format stable
+
+Field numbers are assigned by position. The first property is 1, the second 2, and so on, so the order of the properties is part of the wire format.
+
+<Callout type="warning" title="Append new fields, do not insert them">
+Adding a property in the middle of a class renumbers every property after it, and a client built against the old file reads the wrong values. Add new properties at the end of a class. The same holds for enum constants: append them, and do not reorder.
+</Callout>
+
+## Shapes the generator refuses
+
+The generator stops with a message rather than writing a file that would be wrong:
+
+- `Any`, which has no protobuf form
+- a plain value as an rpc's request or result, such as `String`: an rpc takes and returns a class
+- two different classes with the same simple name, which would collide in one file
+- two handlers for the same rpc
+- a request or result that is itself a collection or a map
+
+## Keeping the file and the code in step
+
+Generate the file in a test and compare it with the committed one. The Kest examples do this, so a change to a handler without a regenerated file fails the build:
 
 ```kotlin
-val web = app.http(NettyHttpAdapter(8080)) { useGrpc { schema = ProtoSchema.load("src/main/proto/greeter.proto") } }
+@Test fun `the committed notes proto matches the handlers`() {
+    val app = Kest.create<NotesModule>()
+    assertEquals(File("src/main/proto/notes.proto").readText().trim(),
+                 ProtoGenerator.generate(app, emptyList(), "notes").trim())
+}
 ```
 
-`ProtoSchema.load` reads the file, and `ProtoSchema.parse` reads text you already hold. Both forms serve the same handlers, and a handler's `service` and `method` names must match the file.
+## Serving the file to clients
+
+A client that generates its stubs at build time needs the file. Give `useGrpc` a `protoPath` and it answers `GET` on that path with the text:
+
+```bash
+curl -s http://localhost:8080/notes.proto -o notes.proto
+```
+
+The file is standard proto3, so a tool that reads `.proto` files can generate a client from it in any language.

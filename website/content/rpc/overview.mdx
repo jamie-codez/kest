@@ -1,28 +1,44 @@
 ---
-title: "Overview"
-description: "tRPC-style procedures for Kotlin: typed functions served as JSON, with TypeScript types for the web client."
+title: "RPC"
+description: "tRPC-style procedures for Kotlin: a function is the contract, served as JSON in the tRPC wire format, with TypeScript types and a typed client for the web app."
 ---
 {/* gen-pages */}
 
-**RPC** is the style tRPC popularised: you write a function, and its input and output types are the contract. The client calls the function by name and gets the types back, with no schema file. tRPC does this for TypeScript. Kest does it for Kotlin on the server, and gives TypeScript clients the same types.
+**RPC** is the style tRPC made popular. You write a function, its input and output types are the contract, and the client calls it by name and gets those types back, with no schema file. tRPC does this for TypeScript on both ends. Kest does it with a Kotlin backend, and gives a TypeScript client the same types.
 
 ```kotlin
-@RpcRouter("user")
-class UserRouter {
-    @Procedure fun byId(input: UserId): User? = users[input.id]
-    @Procedure(mutation = true) fun create(input: NewUser): User = save(input)
+@RpcRouter("todos")
+class TodoRouter(private val store: TodoStore) {
+    @Procedure fun byId(input: TodoId): Todo? = store.find(input.id)                    // query: GET
+    @Procedure(mutation = true) fun add(input: NewTodo): Todo = store.add(input)        // mutation: POST
 }
 
+@Module(imports = [JacksonJsonModule::class], providers = [TodoRouter::class, TodoStore::class])
+class TodoModule
+
+val app = Kest.create<TodoModule>()
 val api = app.http(NettyHttpAdapter(8080)) { useRpc { typescriptFile = "web/src/api.ts" } }
 ```
 
-The procedures are served at `/trpc/user.byId` and `/trpc/user.create`, in the **tRPC HTTP wire format**. The official `@trpc/client` calls them unchanged. The check was run against `@trpc/client` 10.45: queries, mutations, batched calls and error codes all worked.
+Those two procedures are served at `/trpc/todos.byId` and `/trpc/todos.add`, in the tRPC HTTP wire format. The TypeScript file at `web/src/api.ts` is written when the application starts, so the web app's calls are typed by the Kotlin classes.
 
 ## When to use which
 
-- **REST**: resources that many kinds of client read, with caching and HTTP tooling.
-- **GraphQL**: clients that choose the fields they need from one graph.
-- **gRPC**: typed contracts between services, and clients generated from a `.proto` file.
-- **RPC**: a TypeScript web app and a Kotlin backend that you want to change together, with no schema to maintain.
+| | REST | GraphQL | gRPC | RPC |
+|---|---|---|---|---|
+| Good for | resources many kinds of client read | clients that choose their fields | typed contracts between services | a TypeScript app and a Kotlin backend changed together |
+| Contract | routes and bodies | SDL | `.proto` file | Kotlin signatures, read by `RpcTypes` |
+| Schema file to keep | no | yes | yes | no |
+| Streams | SSE, WebSocket | subscriptions | yes | no |
+| Other languages | any HTTP client | any GraphQL client | any gRPC client | any HTTP client; typed client for TypeScript |
 
-See [Routers and procedures](/docs/rpc/procedures), [Clients](/docs/rpc/clients), [TypeScript types](/docs/rpc/typescript) and the [wire format](/docs/rpc/wire-format).
+RPC is deliberately small: request and response, no streams, one input per procedure. For streams or many languages, use [gRPC](/docs/grpc/overview).
+
+## What is in this section
+
+- [Routers and procedures](/docs/rpc/procedures): `@RpcRouter`, `@Procedure`, naming, inputs and outputs, and the options.
+- [Wire format](/docs/rpc/wire-format): the exact requests and replies, batching, and the error envelope.
+- [Guards and errors](/docs/rpc/guards-and-errors): protecting procedures, and every error code.
+- [Clients](/docs/rpc/clients): the tRPC client, the generated TypeScript client, and `RpcClient` for Kotlin.
+- [TypeScript types](/docs/rpc/typescript): the mapping from Kotlin to TypeScript, and what is written.
+- [Walkthrough](/docs/rpc/examples): a complete Todo API, with curl and each client.

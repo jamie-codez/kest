@@ -1,28 +1,113 @@
 ---
 title: "Native gRPC"
-description: "The gRPC server on its own port for services and native clients, its clients, TLS, health and reflection."
+description: "The gRPC server on its own port for services and native clients: its parameters, the pipeline it runs, shutdown, and how it sits beside the HTTP server."
 ---
 {/* gen-pages */}
 
-`app.grpc(port, schema)` serves gRPC over HTTP/2 on a port of its own. Use it when the callers are other services, or native gRPC clients in any language, which need HTTP/2 trailers. Browsers use [gRPC-Web over HTTP](/docs/grpc/grpc-web) instead.
+`app.grpc(port, schema)` serves the same handlers over native gRPC: HTTP/2, with the trailers every gRPC library expects. Use it when the caller is a service, or a native client in any language, such as a mobile app with a gRPC library. Browsers use [gRPC-Web over HTTP](/docs/grpc/grpc-web), which shares the HTTP port.
 
 ```kotlin
-val server = app.grpc(9090, ProtoSchema.load("src/main/proto/greeter.proto"), reflection = true)
+val schema = ProtoSchema.load("src/main/proto/notes.proto")
+val server = app.grpc(9090, schema)
 ```
 
-`reflection = true` lets tools such as `grpcurl` read the schema from the port. Leave it off in production unless you want the schema public. TLS is `tls = GrpcTls(certChain, privateKey, trustCerts, requireClientCert = true)` for mutual TLS.
-
-It runs the same `@Router` and `@GrpcMethod` handlers, with all four call types, streams in both directions, metadata, deadlines, TLS and mutual TLS, health checks, and optional reflection.
-
-## Clients
+## The parameters
 
 ```kotlin
-val client = GrpcClient("localhost", 9090, schema) { app.get(Codec::class) }
-val reply = client.unary<HelloReply>("Greeter", "SayHello", HelloRequest("Ann"))
+fun Container.grpc(
+    port: Int,                                  // 0 picks a free port; read it back from server.port
+    schema: ProtoSchema,                        // the services to serve
+    tls: GrpcTls? = null,                       // a certificate makes it TLS, see below
+    reflection: Boolean = false,                // answer reflection queries; off by default
+    configure: PipelineConfig.() -> Unit = {},  // guards, interceptors, filters and pipes of every handler
+): RunningGrpc
 ```
 
-The full client surface, streams, deadlines and load balancing, is in [gRPC](/docs/messaging/grpc), which covers the native server in detail.
+`RunningGrpc` is what it returns:
 
-## Choosing between the two
+| Member | Meaning |
+|---|---|
+| `port` | the port it is listening on |
+| `health` | the health status manager, to change a service's status |
+| `close()` | stops the server: statuses go to `NOT_SERVING` first, then it shuts down |
 
-Use gRPC-Web when a browser or a web-facing client calls you, so it shares the HTTP port, its CORS, and its authentication with REST and GraphQL. Use the native port for service-to-service calls and for live bidirectional streams.
+## The pipeline
+
+`configure` applies to every handler the server serves, and takes the same four registrations as the rest of the framework.
+
+```kotlin
+val server = app.grpc(9090, schema) {
+    useGuards(SignedIn::class)                  // runs before every handler
+    useInterceptors(Timing::class)              // wraps every handler
+    useFilters(TagLimit::class)                 // turns exceptions into responses, for every handler
+    usePipes(NonBlank::class)                   // checks every request argument
+}
+```
+
+These run in addition to the ones on each handler. The order and the rules are on [Guards, interceptors, filters and pipes](/docs/grpc/guards-and-pipeline).
+
+## Running it beside HTTP
+
+One application can serve both. They share the container, so a handler is one object whichever way the call arrives.
+
+```kotlin
+fun main() {
+    val app = Kest.create<NotesModule>()
+    val schema = ProtoSchema.load("src/main/proto/notes.proto")
+
+    val web = app.http(NettyHttpAdapter(8080)) { useGrpc { packageName = "notes" } }
+    val native = app.grpc(9090, schema)
+
+    Runtime.getRuntime().addShutdownHook(Thread {
+        native.close()
+        web.stop()
+        app.close()
+    })
+}
+```
+
+## Reflection
+
+Reflection lets tools describe the server without a `.proto` file. It is off by default because it publishes the whole schema to anyone who can reach the port. Turn it on for development or a private port:
+
+```kotlin
+val server = app.grpc(9090, schema, reflection = true)
+```
+
+With it on, `grpcurl -plaintext localhost:9090 list` lists the services, and `grpcurl -plaintext -d '{"id":"n1"}' localhost:9090 notes.Notes/Get` calls one.
+
+## Health
+
+Every server answers the standard health protocol, `grpc.health.v1.Health`. Each served service starts `SERVING`, and the application can change it:
+
+```kotlin
+server.health.setStatus("notes.Notes", HealthCheckResponse.ServingStatus.NOT_SERVING)   // while a migration runs
+```
+
+Closing the server sets every status to `NOT_SERVING` before it stops, so a load balancer stops sending traffic first.
+
+## TLS and mutual TLS
+
+```kotlin
+val server = app.grpc(8443, schema, GrpcTls(File("server.crt"), File("server.key")))
+
+// mutual TLS: the server also demands a client certificate signed by your CA
+val strict = app.grpc(8443, schema,
+    GrpcTls(File("server.crt"), File("server.key"), trustCerts = File("ca.crt"), requireClientCert = true))
+```
+
+The certificate and key are PEM files, with the key in PKCS#8. Clients use `GrpcClientTls`, described in [Clients](/docs/grpc/clients). Certificates and the tests that cover them are in [gRPC (messaging)](/docs/messaging/grpc#tls-and-mutual-tls).
+
+## Ports and lifetime
+
+- `port = 0` picks a free port. Read it from `server.port`, which is how the tests run.
+- `close()` waits up to three seconds for calls in progress, then stops the server.
+
+## Choosing between the two transports
+
+| | gRPC-Web over HTTP | Native gRPC |
+|---|---|---|
+| Callers | browsers, gRPC-Web clients | gRPC libraries in any language, services, mobile apps |
+| Port | the HTTP port, shared | a port of its own |
+| Live two-way streams | buffered | yes |
+| Health and reflection | not applicable | on the gRPC port |
