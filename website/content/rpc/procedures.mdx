@@ -1,0 +1,95 @@
+---
+title: "Routers and procedures"
+description: "@RpcRouter groups @Procedure functions; how each procedure is named, what its input and output are, how queries and mutations differ, and the options of useRpc."
+---
+{/* gen-pages */}
+
+A **`@RpcRouter`** class groups procedures, the way a controller groups routes. Each **`@Procedure`** function is one procedure, served under its router's name.
+
+```kotlin
+@RpcRouter("todos")
+class TodoRouter(private val store: TodoStore) {
+    @Procedure fun list(): List<Todo> = store.all()                              // query, no input
+    @Procedure fun byId(input: TodoId): Todo? = store.find(input.id)              // query, one input
+    @Procedure(mutation = true) fun add(input: NewTodo): Todo = store.add(input)  // mutation
+    @Procedure(mutation = true) fun complete(input: TodoId): Todo = store.complete(input.id)
+}
+```
+
+The router is a provider, so list it in a module's `providers`, and its constructor dependencies are injected.
+
+## Naming
+
+A procedure's full name is its router's name, a dot, and its own name.
+
+| Part | Set it with | Default |
+|---|---|---|
+| router | `@RpcRouter("todos")` | the class name with `Router`, `Controller` or `Service` removed, first letter lower-cased |
+| procedure | `@Procedure(name = "...")` | the function name |
+
+| Class | Procedure | Full name |
+|---|---|---|
+| `@RpcRouter("todos") TodoRouter` | `list` | `todos.list` |
+| `UserRouter` (no name given) | `byId` | `user.byId` |
+| `TodoController` (no name given) | `count` | `todo.count` |
+| `@Injectable ReportController`, a procedure only | `total` | `report.total` |
+
+A router does not need `@RpcRouter`. Any `@Injectable` class with `@Procedure` functions is served, named from its class. Two procedures with the same full name are refused when `useRpc` is configured, with a message naming them, and so is a procedure with more than one parameter.
+
+<Callout type="note" title="Names are used in URLs">
+The full name is the path of the request: `/trpc/todos.byId`. Use letters, digits and underscores in names so the URL is plain, and avoid two procedures that differ only in case.
+</Callout>
+
+## Inputs and outputs
+
+A procedure takes **at most one input**, its first parameter, and returns any type.
+
+| Declaration | Input in TypeScript | Output in TypeScript |
+|---|---|---|
+| `fun list(): List<Todo>` | `void` (no input) | `Todo[]` |
+| `fun byId(input: TodoId): Todo?` | `TodoId` | `Todo \| null` |
+| `fun total(): Int` | `void` | `number` |
+| `fun reset(): Unit` | `void` | `void` |
+
+The input and output are the Kotlin types themselves. They are decoded and encoded by the application's codec, so a class, a list, a nullable value or an enum all work as they do everywhere else in the framework.
+
+A procedure that returns `null`, or `Unit`, replies with `data: null`.
+
+## Queries and mutations
+
+| | Query | Mutation |
+|---|---|---|
+| declared as | `@Procedure` | `@Procedure(mutation = true)` |
+| HTTP method | `GET` | `POST` |
+| input | the `input` query parameter, as JSON | the request body, as JSON |
+| for reading | yes | for changing state |
+
+A query sent as `POST`, or a mutation sent as `GET`, is refused with `405`. The split matters for HTTP: a query is a read that is safe to cache and to retry, and a mutation changes state, so it is not.
+
+## The options of useRpc
+
+```kotlin
+val api = app.http(NettyHttpAdapter(8080)) {
+    useRpc {
+        path = "/api/rpc"                                  // default "/trpc"
+        routers = listOf(TodoRouter::class)                // default: every @Procedure in the application
+        applyGlobalGuards = false                          // default false: guard the procedures, or set this
+        pipeline = { useFilters(TagLimit::class) }         // guards, interceptors, filters and pipes of the procedures
+        typescriptFile = "web/src/api.ts"                  // written when the app starts; default: nothing
+    }
+}
+```
+
+| Option | Default | Meaning |
+|---|---|---|
+| `path` | `/trpc` | the path prefix of every procedure |
+| `routers` | empty, meaning all | serve only the procedures of these classes |
+| `applyGlobalGuards` | `false` | run the application's global guards on the procedures, as GraphQL and gRPC-Web can |
+| `pipeline` | none | guards, interceptors, filters and pipes of the procedures |
+| `typescriptFile` | empty | write the TypeScript types to this file at startup |
+
+`routers` limits what is served, and `typescriptFile` writes only that subset when it is given the same list. A procedure outside `routers` answers `404`.
+
+## Where the procedures are served
+
+Both `GET` and `POST` are mounted on `<path>/{procedures}`, so the procedures are the path segments. Batching uses the same path with several names separated by commas (see [Wire format](/docs/rpc/wire-format)).

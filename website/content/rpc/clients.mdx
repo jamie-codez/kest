@@ -1,0 +1,115 @@
+---
+title: "Clients"
+description: "Calling RPC procedures from TypeScript with the tRPC client or the generated typed client, and from Kotlin with RpcClient, with every call shown and its result."
+---
+{/* gen-pages */}
+
+There are three ways to call procedures. They all speak the same wire format, so a procedure does not need to know which client calls it.
+
+## The tRPC client
+
+The official tRPC client calls the procedures unchanged, because Kest serves the tRPC wire format. The check was run against `@trpc/client` 10.45.4, with the queries, mutations, batched calls and error codes all working.
+
+```typescript
+import { createTRPCProxyClient, httpBatchLink } from "@trpc/client";
+
+const client: any = createTRPCProxyClient({
+  links: [httpBatchLink({ url: "https://api.example.com/trpc" })],
+});
+
+const todo = await client.todos.byId.query({ id: "t1" });
+const created = await client.todos.add.mutate({ title: "Ship", priority: "HIGH", labels: [] });
+
+// two calls started together are one HTTP request, as httpBatchLink does
+const [a, count] = await Promise.all([
+  client.todos.byId.query({ id: "t1" }),
+  client.report.total.query(),
+]);
+
+// a failed call throws an error whose data holds the code and the HTTP status
+try {
+  await client.todos.missing.query({ id: "t9" });
+} catch (e: any) {
+  console.log(e.message, e.data.code, e.data.httpStatus);   // "no todo t9" "NOT_FOUND" 404
+}
+```
+
+The client is typed `any`. The `AppRouter` that [RpcTypes](/docs/rpc/typescript) writes is a plain type, not a tRPC router type, so tRPC cannot type its calls from it. The generated client below gives the types instead.
+
+## The generated TypeScript client
+
+`RpcTypes` writes a small client over `fetch`, with no dependency, and the types of every procedure:
+
+```typescript
+import { createRpcClient, RpcError } from "./api";
+
+const api = createRpcClient({
+  url: "https://api.example.com/trpc",
+  headers: () => ({ authorization: `Bearer ${token}` }),   // called on every request
+});
+
+const todo = await api.query("todos.byId", { id: "t1" });          // typed: Todo | null
+const created = await api.mutate("todos.add", { title: "Ship", priority: "HIGH", labels: [] });   // typed: Todo
+const total = await api.query("report.total");                     // no input: typed number
+
+try {
+  await api.mutate("todos.complete", { id: "t9" });
+} catch (e) {
+  if (e instanceof RpcError) console.log(e.code, e.httpStatus, e.message);   // "NOT_FOUND" 404 "no todo t9"
+}
+```
+
+`query` takes procedures that were declared as queries, and `mutate` takes mutations. Asking for the wrong one, or passing an input of the wrong type, is a compile error:
+
+```typescript
+api.query("todos.add", { title: "x", priority: "LOW", labels: [] });   // error: add is a mutation
+api.mutate("todos.byId", { id: "t1" });                                // error: byId is a query
+api.query("todos.byId", { id: 1 });                                    // error: id must be a string
+```
+
+The options are:
+
+| Option | Meaning |
+|---|---|
+| `url` | the server and the path, such as `https://api.example.com/trpc` |
+| `headers` | a function that returns headers for each request, such as a bearer token |
+| `fetch` | a `fetch` to use instead of the global one, for tests or older runtimes |
+
+## RpcClient in Kotlin
+
+Another Kotlin service, or a test, calls the same procedures with their types:
+
+```kotlin
+val client = RpcClient("http://localhost:8080", "/trpc") { app.get(Codec::class) }
+client.headers["authorization"] = "Bearer demo"
+
+val created = client.mutate<Todo>("todos.add", NewTodo("Ship", Priority.HIGH, listOf("release")))
+val todo = client.query<Todo?>("todos.byId", TodoId(created.id))
+val all = client.query<List<Todo>>("todos.list")
+val total = client.query<Int>("report.total")
+```
+
+The constructor takes the base URL, the path (default `/trpc`) and the codec. `headers` is sent with every call.
+
+A procedure that fails throws `RpcError`:
+
+```kotlin
+try {
+    client.query<Todo>("todos.missing", TodoId("t9"))
+} catch (e: RpcError) {
+    e.code          // "NOT_FOUND"
+    e.httpStatus    // 404
+    e.procedure     // "todos.missing"
+    e.message       // "no todo t9"
+}
+```
+
+From Java, `call(method, procedure, input, outputType)` takes the method (`GET` or `POST`) and a Kotlin `KType` for the output, because the reified `query` and `mutate` are not callable from Java.
+
+## Which to use
+
+| | Use it when |
+|---|---|
+| tRPC client | the web app already uses tRPC, and you want batching with its tooling |
+| generated client | you want the types of this server and nothing else |
+| `RpcClient` | a Kotlin service or a test calls the procedures |

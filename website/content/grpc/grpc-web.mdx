@@ -1,0 +1,147 @@
+---
+title: "gRPC-Web over HTTP"
+description: "Serve gRPC on the HTTP port for browsers: the routes, the frames and trailer on the wire, the content types, CORS, deadlines, buffering, and the options."
+---
+{/* gen-pages */}
+
+`useGrpc` serves every rpc of the schema on the HTTP port, speaking **gRPC-Web**: the protocol browsers use for gRPC, because a browser cannot send the HTTP/2 trailers native gRPC needs. Each rpc is a `POST` route, so the same port, the same guards and the same handlers serve it alongside your REST and GraphQL routes.
+
+```kotlin
+val web = app.http(NettyHttpAdapter(8080)) {
+    enableCors(CorsOptions(
+        allowedHeaders = listOf("content-type", "x-grpc-web", "grpc-timeout", "authorization", "x-owner"),
+        exposedHeaders = listOf("grpc-status", "grpc-message"),
+    ))
+    useGrpc { packageName = "notes"; protoPath = "/notes.proto" }
+}
+```
+
+## Routes
+
+Each rpc is `POST /<package>.<Service>/<Rpc>`. For the Notes service in package `notes`:
+
+| Rpc | Route |
+|---|---|
+| `Notes.Get` | `POST /notes.Notes/Get` |
+| `Notes.Watch` | `POST /notes.Notes/Watch` |
+
+`GET` on `protoPath` returns the `.proto` text. Requests to any other path follow the usual HTTP routing, so an rpc that is not in the schema is a `404`.
+
+## The request and the reply
+
+A gRPC-Web body is a sequence of **frames**. Each frame is:
+
+| Bytes | Field |
+|---|---|
+| 1 | flag: `0x00` for a message |
+| 4 | length, big-endian |
+| length | the protobuf bytes of the message |
+
+The reply is the same, with the messages first and a **trailer frame** last. The trailer has flag `0x80` and carries `grpc-status` and `grpc-message` as text lines.
+
+For the request `Get(NoteId { id: "n1" })`, the protobuf bytes of the message are `0a 02 6e 31`: field 1, length 2, then `n1`. The frame is `00` (flag), `00 00 00 04` (length 4), then those bytes. Sent with curl:
+
+```bash
+printf '\x00\x00\x00\x00\x04\x0a\x02n1' \
+  | curl -s -X POST http://localhost:8080/notes.Notes/Get \
+      -H 'content-type: application/grpc-web+proto' \
+      --data-binary @- | xxd
+```
+
+The reply is one data frame holding the `Note`, then the trailer. The trailer's text is:
+
+```text
+grpc-status: 0
+```
+
+A failed call has no data frame, and its trailer carries the code. `Get` for a note that does not exist ends with:
+
+```text
+grpc-status: 5
+grpc-message: no note zz
+```
+
+The Kest tests send these exact bytes and read the trailer back.
+
+## Content types
+
+| Request `content-type` | Body | Reply `content-type` |
+|---|---|---|
+| `application/grpc-web+proto` | binary frames | `application/grpc-web+proto` |
+| `application/grpc-web-text` | the same frames, base64-encoded | `application/grpc-web-text+proto`, base64 |
+| `application/grpc` | native gRPC over HTTP/2 | answered with `415`: use the [native port](/docs/grpc/native) |
+
+A body that is not base64 for `grpc-web-text`, a frame cut short, or a frame with a flag other than data is `INVALID_ARGUMENT` in the trailer.
+
+## Status codes
+
+A gRPC-Web call that reaches a handler is always HTTP `200`, because the outcome is in the trailer. The other two outcomes never reach a handler:
+
+| Situation | HTTP | Trailer |
+|---|---|---|
+| the handler returns, or throws a mapped error | `200` | `grpc-status` set from the outcome, see [Errors and status codes](/docs/grpc/errors) |
+| a non-gRPC-Web content type | `415` | none |
+| an rpc that is not in the schema | `404` | none |
+
+## Deadlines
+
+A `grpc-timeout` header sets the caller's deadline, in the format described in [Metadata and deadlines](/docs/grpc/metadata). The handler runs inside that deadline, and once the reply has been written the deadline is released.
+
+## Streams are buffered
+
+Over HTTP/1.1 a gRPC-Web request arrives in one piece and its reply is written in one piece. So the routes:
+
+- read a client stream in full before the handler runs, and
+- write a server stream when the handler returns.
+
+This makes unary calls, server streams and client streams work. A bidirectional handler sees every message the client sent before it replies. For a live two-way conversation, use the native port.
+
+## Browsers
+
+A browser calls gRPC-Web through a client generated from the `.proto` file with the standard `protoc-gen-grpc-web` plugin. Generate it from the file served on `protoPath`, or from the one you committed:
+
+```bash
+protoc -I src/main/proto notes.proto \
+  --js_out=import_style=commonjs:generated \
+  --grpc-web_out=import_style=commonjs,mode=grpcwebtext:generated
+```
+
+`mode=grpcwebtext` sends base64 text, which every browser supports. Use `mode=grpcweb` for binary frames. Then call the service through the generated client, with its callback form:
+
+```javascript
+const { NotesClient } = require("./generated/notes_grpc_web_pb");
+const { NoteId } = require("./generated/notes_pb");
+
+const notes = new NotesClient("https://api.example.com");
+const id = new NoteId();
+id.setId("n1");
+
+notes.get(id, { "x-trace": "web-1" }, (err, note) => {
+  if (err) console.error(err.code, err.message);    // the trailer's status and message
+  else console.log(note.getTitle());
+});
+```
+
+<Callout type="note" title="What is verified here">
+Kest's tests send the frames by hand and read the trailer, so the server side of gRPC-Web is checked byte for byte. A generated browser client has not been run against this server in Kest's test suite. Run it against your own server before you depend on it.
+</Callout>
+
+## CORS
+
+A browser on another origin sends a preflight request first. `enableCors` answers it, and `allowedHeaders` must include every header the browser sends: `content-type`, `x-grpc-web`, `x-user-agent` and `grpc-timeout` for gRPC-Web, plus your own. `exposedHeaders` must include `grpc-status` and `grpc-message`, or the browser hides the trailer from the client code.
+
+## Options
+
+```kotlin
+useGrpc {
+    schema = ProtoSchema.load("src/main/proto/notes.proto")   // a schema you wrote; null generates one from the handlers
+    resolvers = listOf(NotesRouter::class)                     // with no schema: generate from these classes only
+    packageName = "notes"                                      // the proto package
+    autoProtoFile = "src/main/proto/notes.proto"               // with no schema: write the generated file at startup
+    protoPath = "/notes.proto"                                 // serve the .proto text on GET
+    applyGlobalGuards = false                                  // run the application's global guards on these routes
+    pipeline = { useFilters(TagLimit::class) }                 // guards, interceptors, filters and pipes of the handlers
+}
+```
+
+`applyGlobalGuards` is off by default, as it is for GraphQL: guard the handlers themselves, or turn it on to run the application's global guards on these routes.

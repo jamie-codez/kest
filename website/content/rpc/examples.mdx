@@ -1,0 +1,159 @@
+---
+title: "Walkthrough: a Todo API"
+description: "A complete RPC API from start to finish: the types, the router, the module, the wire format with curl, the Kotlin client, and the TypeScript client, with the output of each step."
+---
+{/* gen-pages */}
+
+This walkthrough builds one RPC API end to end. The code is the code the Kest test suite runs.
+
+## 1. The types and the store
+
+```kotlin
+enum class Priority { LOW, HIGH }
+data class Todo(val id: String, val title: String, val done: Boolean, val priority: Priority, val labels: List<String>, val createdAt: String)
+data class TodoId(val id: String)
+data class NewTodo(val title: String, val priority: Priority = Priority.LOW, val labels: List<String> = emptyList())
+
+@Injectable class TodoStore {
+    private val todos = ConcurrentHashMap<String, Todo>()
+    fun all(): List<Todo> = todos.values.sortedBy { it.id }
+    fun find(id: String): Todo? = todos[id]
+    fun add(n: NewTodo): Todo = Todo("t${todos.size + 1}", n.title, false, n.priority, n.labels, "2026-01-01T00:00:00Z").also { todos[it.id] = it }
+    fun complete(id: String): Todo {
+        val done = todos[id]?.copy(done = true) ?: throw NotFoundException("no todo $id")
+        todos[id] = done
+        return done
+    }
+}
+```
+
+## 2. The guard
+
+```kotlin
+@Injectable class SignedInRpc : Guard {
+    override suspend fun canActivate(ctx: ExecutionContext): Boolean = ctx.request.header("authorization") != null
+}
+```
+
+## 3. The router, and a router named from its class
+
+```kotlin
+@RpcRouter("todos") class TodoRouter(private val store: TodoStore) {
+    @Procedure fun list(): List<Todo> = store.all()
+    @Procedure fun byId(input: TodoId): Todo? = store.find(input.id)
+    @Procedure(mutation = true) fun add(input: NewTodo): Todo = store.add(input)
+    @Procedure(mutation = true) fun complete(input: TodoId): Todo = store.complete(input.id)
+    @UseGuards(SignedInRpc::class) @Procedure fun mine(): List<Todo> = store.all()
+    @Procedure fun missing(input: TodoId): Todo = throw NotFoundException("no todo ${input.id}")
+}
+
+// No @RpcRouter: the name comes from the class, so ReportController is the router `report`.
+@Injectable class ReportController {
+    @Procedure fun total(): Int = 42
+}
+```
+
+## 4. The module and the server
+
+```kotlin
+@Module(imports = [JacksonJsonModule::class], providers = [TodoRouter::class, TodoStore::class, SignedInRpc::class, ReportController::class])
+class TodoModule
+
+fun main() {
+    val app = Kest.create<TodoModule>()
+    app.http(NettyHttpAdapter(8080)) {
+        useRpc { typescriptFile = "web/src/api.ts" }
+    }
+}
+```
+
+## 5. The wire format, with curl
+
+Add a todo. The reply is the created todo in the result envelope:
+
+```bash
+curl -s -X POST http://localhost:8080/trpc/todos.add \
+  -H 'content-type: application/json' \
+  -d '{"title":"Write docs","priority":"HIGH","labels":["docs"]}'
+# {"result":{"data":{"id":"t1","title":"Write docs","done":false,"priority":"HIGH","labels":["docs"],"createdAt":"2026-01-01T00:00:00Z"}}}
+```
+
+Read it back by id, with the input as a URL-encoded parameter:
+
+```bash
+curl -s -G 'http://localhost:8080/trpc/todos.byId' --data-urlencode 'input={"id":"t1"}'
+# {"result":{"data":{"id":"t1","title":"Write docs", ...}}}
+```
+
+Two procedures in one request:
+
+```bash
+curl -s -G 'http://localhost:8080/trpc/todos.byId,report.total' \
+  --data-urlencode 'batch=1' --data-urlencode 'input={"0":{"id":"t1"},"1":null}'
+# [{"result":{"data":{"id":"t1", ...}}},{"result":{"data":42}}]
+```
+
+A todo that does not exist, and the envelope for it:
+
+```bash
+curl -s -G 'http://localhost:8080/trpc/todos.missing' --data-urlencode 'input={"id":"t9"}' -w '\n%{http_code}\n'
+# {"error":{"message":"no todo t9","code":-32004,"data":{"code":"NOT_FOUND","httpStatus":404,"path":"todos.missing"}}}
+# 404
+```
+
+The guarded procedure, without and with the header:
+
+```bash
+curl -s http://localhost:8080/trpc/todos.mine
+# {"error":{"message":"Forbidden resource","code":-32003,"data":{"code":"FORBIDDEN","httpStatus":403,"path":"todos.mine"}}}
+
+curl -s http://localhost:8080/trpc/todos.mine -H 'authorization: Bearer demo'
+# {"result":{"data":[{"id":"t1", ...}]}}
+```
+
+## 6. The Kotlin client
+
+```kotlin
+val client = RpcClient("http://localhost:8080", "/trpc") { app.get(Codec::class) }
+client.headers["authorization"] = "Bearer demo"
+
+val created = client.mutate<Todo>("todos.add", NewTodo("Ship", Priority.HIGH, listOf("release")))
+client.query<Todo?>("todos.byId", TodoId(created.id))       // the todo
+client.query<List<Todo>>("todos.list")                       // every todo
+client.query<Int>("report.total")                            // 42
+
+try {
+    client.query<Todo>("todos.missing", TodoId("t9"))
+} catch (e: RpcError) {
+    println("${e.code} ${e.httpStatus} ${e.message}")        // NOT_FOUND 404 no todo t9
+}
+```
+
+## 7. The TypeScript client
+
+With `typescriptFile` set, the file in the web project has the types. Its client is then typed by the server:
+
+```typescript
+import { createRpcClient, RpcError } from "./api";
+
+const api = createRpcClient({
+  url: "http://localhost:8080/trpc",
+  headers: () => ({ authorization: "Bearer demo" }),
+});
+
+const created = await api.mutate("todos.add", { title: "Ship", priority: "HIGH", labels: ["release"] });
+const found = await api.query("todos.byId", { id: created.id });   // Todo | null
+const total = await api.query("report.total");                     // number
+
+try {
+  await api.query("todos.missing", { id: "t9" });
+} catch (e) {
+  if (e instanceof RpcError) console.log(e.code, e.httpStatus);    // NOT_FOUND 404
+}
+```
+
+## What to read next
+
+- [Wire format](/docs/rpc/wire-format) for every request and reply shape.
+- [Guards and errors](/docs/rpc/guards-and-errors) for how an exception becomes an error.
+- [TypeScript types](/docs/rpc/typescript) for the full mapping.

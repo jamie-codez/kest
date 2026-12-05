@@ -101,7 +101,7 @@ class RunningGrpc internal constructor(private val server: Server, val health: H
 }
 
 /** What a handler gets from its call: the headers, and the gRPC context, which carries the caller's deadline into the thread that runs the handler. */
-private class Inbound(val headers: Map<String, String>, val context: Context) { val deadline: Deadline? get() = context.deadline }
+internal class Inbound(val headers: Map<String, String>, val context: Context) { val deadline: Deadline? get() = context.deadline }
 
 private class MapMarshaller(private val schema: ProtoSchema, private val type: ProtoType) : MethodDescriptor.Marshaller<Map<String, Any?>> {
     override fun stream(value: Map<String, Any?>): InputStream = schema.encode(type, value).inputStream()
@@ -121,7 +121,7 @@ private fun descriptor(schema: ProtoSchema, service: String, rpc: Rpc, schemaDes
         .setSchemaDescriptor(schemaDescriptor).build()
 }
 
-private fun statusFor(e: Throwable): Status = when (e) {
+internal fun statusFor(e: Throwable): Status = when (e) {
     is StatusRuntimeException -> e.status
     is HttpException -> when (e.status) {
         400, 422 -> Status.INVALID_ARGUMENT; 401 -> Status.UNAUTHENTICATED; 403 -> Status.PERMISSION_DENIED; 404 -> Status.NOT_FOUND
@@ -148,11 +148,10 @@ private val END = Any()
 fun Container.grpc(port: Int, schema: ProtoSchema, tls: GrpcTls? = null, reflection: Boolean = false, configure: PipelineConfig.() -> Unit = {}): RunningGrpc {
     val codec = get(Codec::class)
     val pipeline = HandlerPipeline(this, PipelineConfig().apply(configure))
+    val calls = GrpcCalls(codec, pipeline)
     val log = Logger("gRPC")
     val bound = methodsWith<GrpcMethod>()
 
-    fun toMap(value: Any?): Map<String, Any?> = Json.parseObject(String(codec.encode(value ?: emptyMap<String, Any?>(), null)))
-    fun fromMap(m: Map<String, Any?>, type: KType): Any? = codec.decode(Json.stringify(m).toByteArray(), type)
 
     fun headersOf(): Map<String, String> {
         val md = METADATA.get() ?: return emptyMap()
@@ -163,56 +162,6 @@ fun Container.grpc(port: Int, schema: ProtoSchema, tls: GrpcTls? = null, reflect
 
     /** Runs a handler on a virtual thread that carries the call's gRPC context, so its deadline reaches the calls the handler makes. */
     fun inVirtual(caller: Inbound, block: () -> Unit) { Threads.start { caller.context.run { block() } } }
-
-    /** Blocks the handler's thread until the next message of a request stream arrives. */
-    class Inbox { val queue = LinkedBlockingQueue<Any>(); val observer = object : StreamObserver<Map<String, Any?>> {
-        override fun onNext(v: Map<String, Any?>) { queue.put(v) }
-        override fun onError(t: Throwable) { queue.put(t) }
-        override fun onCompleted() { queue.put(END) } }
-        fun iterator(elementType: KType, ctx: HttpContext?): Iterator<Any?> = object : Iterator<Any?> {
-            private var next: Any? = null; private var done = false
-            private fun fill() { if (next == null && !done) { when (val m = queue.take()) {
-                END -> done = true
-                is Throwable -> throw m
-                else -> { @Suppress("UNCHECKED_CAST") val msg = m as Map<String, Any?>; next = fromMap(msg, elementType).let { v -> ctx?.piped(v, ParamKind.BODY, "message", elementType) ?: v } }
-            } } }
-            override fun hasNext(): Boolean { fill(); return next != null }
-            override fun next(): Any? { fill(); return next.also { next = null } ?: throw NoSuchElementException() }
-        }
-    }
-
-    fun call(b: BoundMethod<GrpcMethod>, path: String, inbox: Inbox?, unaryRequest: Map<String, Any?>?, caller: Inbound): Any? = runSuspend {
-        val request = HttpRequest(HttpMethod.POST, path, headers = caller.headers.mapValues { listOf(it.value) })
-        pipeline.run(b, request, codec) { ctx ->
-            var used = false
-            val args = Array<Any?>(b.method.params.size) { null }
-            b.method.params.forEachIndexed { i, p ->
-                args[i] = when {
-                    p.type.classifier == GrpcMetadata::class -> GrpcMetadata(caller.headers, caller.deadline)
-                    p.type.classifier == GrpcContext::class || p.annotations.any { it is io.kest.microservices.Ctx || it is io.kest.microservices.Context } -> {
-                        val (service, method) = path.trim('/').split('/', limit = 2).let { it[0] to it.getOrElse(1) { "" } }
-                        GrpcContext(service, method, GrpcMetadata(caller.headers, caller.deadline))
-                    }
-                    used -> null
-                    else -> { used = true
-                        if (inbox == null) fromMap(unaryRequest ?: emptyMap(), p.type).let { ctx.piped(it, ParamKind.BODY, p.name, p.type) ?: it }
-                        else {
-                            val elem = p.type.arguments.firstOrNull()?.type ?: typeOf<Any>()
-                            val it = inbox.iterator(elem, ctx)
-                            when (p.type.classifier) {
-                                Sequence::class -> it.asSequence().constrainOnce(); Iterable::class -> Iterable { it }; List::class -> it.asSequence().toList(); else -> it
-                            }
-                        } }
-                }
-            }
-            b.invoke(*args)
-        }
-    }
-
-    fun stream(result: Any?): Iterator<Any?> = when (result) {
-        null -> emptyList<Any?>().iterator(); is Iterator<*> -> result; is Iterable<*> -> result.iterator(); is Sequence<*> -> result.iterator()
-        is java.util.stream.Stream<*> -> result.iterator(); else -> listOf(result).iterator()
-    }
 
     val interceptor = object : ServerInterceptor {
         override fun <Q, R> interceptCall(c: ServerCall<Q, R>, h: Metadata, next: ServerCallHandler<Q, R>): ServerCall.Listener<Q> =
@@ -241,23 +190,23 @@ fun Container.grpc(port: Int, schema: ProtoSchema, tls: GrpcTls? = null, reflect
                 o.onError(statusFor(e).asRuntimeException())
             }
             fun respond(o: StreamObserver<Map<String, Any?>>, result: Any?, streaming: Boolean) {
-                if (!streaming) { o.onNext(toMap(result)); o.onCompleted(); return }
-                val items = stream(result)
-                while (items.hasNext()) { if ((o as? ServerCallStreamObserver<*>)?.isCancelled == true) return; o.onNext(toMap(items.next())) }
+                if (!streaming) { o.onNext(calls.toMap(result)); o.onCompleted(); return }
+                val items = calls.stream(result)
+                while (items.hasNext()) { if ((o as? ServerCallStreamObserver<*>)?.isCancelled == true) return; o.onNext(calls.toMap(items.next())) }
                 o.onCompleted()
             }
             val handler: ServerCallHandler<Map<String, Any?>, Map<String, Any?>> = when (md.type) {
                 MethodDescriptor.MethodType.UNARY -> ServerCalls.asyncUnaryCall { req, o ->
-                    val caller = inbound(); inVirtual(caller) { try { respond(o, call(b, path, null, req, caller), false) } catch (e: Throwable) { fail(o, e) } } }
+                    val caller = inbound(); inVirtual(caller) { try { respond(o, calls.call(b, path, null, req, caller), false) } catch (e: Throwable) { fail(o, e) } } }
                 MethodDescriptor.MethodType.SERVER_STREAMING -> ServerCalls.asyncServerStreamingCall { req, o ->
-                    val caller = inbound(); inVirtual(caller) { try { respond(o, call(b, path, null, req, caller), true) } catch (e: Throwable) { fail(o, e) } } }
+                    val caller = inbound(); inVirtual(caller) { try { respond(o, calls.call(b, path, null, req, caller), true) } catch (e: Throwable) { fail(o, e) } } }
                 MethodDescriptor.MethodType.CLIENT_STREAMING -> ServerCalls.asyncClientStreamingCall { o ->
-                    val caller = inbound(); val inbox = Inbox()
-                    inVirtual(caller) { try { respond(o, call(b, path, inbox, null, caller), false) } catch (e: Throwable) { fail(o, e) } }
+                    val caller = inbound(); val inbox = calls.Inbox()
+                    inVirtual(caller) { try { respond(o, calls.call(b, path, inbox, null, caller), false) } catch (e: Throwable) { fail(o, e) } }
                     inbox.observer }
                 else -> ServerCalls.asyncBidiStreamingCall { o ->
-                    val caller = inbound(); val inbox = Inbox()
-                    inVirtual(caller) { try { respond(o, call(b, path, inbox, null, caller), true) } catch (e: Throwable) { fail(o, e) } }
+                    val caller = inbound(); val inbox = calls.Inbox()
+                    inVirtual(caller) { try { respond(o, calls.call(b, path, inbox, null, caller), true) } catch (e: Throwable) { fail(o, e) } }
                     inbox.observer }
             }
             methods += md to handler; served++
