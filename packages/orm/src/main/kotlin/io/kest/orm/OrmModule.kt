@@ -55,7 +55,43 @@ class OrmModule {
         @kotlin.jvm.JvmName("typedAsync")
         inline fun <reified A : Any> forRootAsync(crossinline configure: Orm.Builder.(A) -> Unit): DynamicModule = forRootAsync { r -> configure(r.get(A::class)) }
 
-        /** Java: `OrmModule.forRoot(b -> Postgres.postgres(b, "main", url, user, pw, 10))`. */
+        /**
+         * NestJS `TypeOrmModule.forFeature([User, Order])`: registers the repository of each entity under [repositoryToken] and exports those
+         * tokens to the importing module, so `@InjectRepository(User::class)` there finds the repository registered here. The kind follows the
+         * data source: a `Repository<T>` on SQL, a `MongoRepository<T>` on MongoDB. The entity's own `@Entity(connection = ...)` is used unless
+         * [connection] names another one. An annotation cannot call a function, so the call sits in a configurable module:
+         * ```
+         * @Module object UserRepositories : ConfigurableModule {
+         *     override fun definition() = OrmModule.forFeature(User::class, Order::class)
+         * }
+         * @Module(imports = [UserRepositories::class], providers = [UserService::class])
+         * class UsersModule
+         * ```
+         * Without it, `@InjectRepository` still builds the repository itself, so existing code keeps working.
+         */
+        @JvmStatic
+        fun forFeature(vararg entities: kotlin.reflect.KClass<*>, connection: String = ""): DynamicModule = DynamicModule(
+            module = OrmModule::class,
+            providers = entities.map { entity ->
+                ProviderDef(type = Any::class, token = repositoryToken(entity), factory = { r ->
+                    val orm = r.get(Orm::class)
+                    orm.connection(orm.resolveConnection(connection.ifBlank { entityConnectionOf(entity) })).repositoryFor(orm, entityMetaOf(entity))
+                })
+            },
+            global = false,
+            exportTokens = entities.map { repositoryToken(it) },
+        )
+
+        /**
+         * NestJS `TypeOrmModule.forRoot({ ... })` with typed options, one per datasource:
+         * ```
+         * OrmModule.forRoot(DataSourceOptions(type = DatabaseType.POSTGRES, host = "localhost", username = "app", password = "secret", database = "app"))
+         * ```
+         */
+        @JvmStatic
+        fun forRoot(vararg dataSources: DataSourceOptions): DynamicModule = forRoot { dataSources.forEach { dataSource(it) } }
+
+        /** Java: `OrmModule.forRoot(b -> b.postgres("main", url, user, pw, 10))`. */
         @JvmStatic
         fun forRoot(configure: java.util.function.Consumer<Orm.Builder>): DynamicModule = forRoot { configure.accept(this) }
     }
