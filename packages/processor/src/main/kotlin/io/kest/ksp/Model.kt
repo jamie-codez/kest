@@ -228,12 +228,13 @@ fun buildProvider(decl: KSClassDeclaration, report: (String) -> Unit): ProviderI
                 kind == null -> report("${decl.fqn}: '${p.name?.asString()}' has @InjectRepository, so its type must be Repository<${entity.simpleName.asString()}> (io.kest.orm.sql, for SQL data sources) or MongoRepository<${entity.simpleName.asString()}> (io.kest.orm.mongo)")
                 arg != null && arg.fqn != entity.fqn -> report("${decl.fqn}: '${p.name?.asString()}' is declared as ${target.simpleName.asString()}<${arg.simpleName.asString()}> but @InjectRepository names ${entity.simpleName.asString()}")
                 else -> {
-                    val conn = injectRepo.string("connection").ifBlank { entityAnn.string("connection") }
+                    val written = injectRepo.string("connection")          // as written: the token key, see repositoryToken
+                    val conn = written.ifBlank { entityAnn.string("connection") }
                     val meta = (entity.packageName.asString().let { if (it.isEmpty()) "" else "$it." }) + entity.simpleName.asString() + "_Entity"
                     // an `OrmModule.forFeature` that the class's module can see provides the repository (overridable under
                     // repositoryToken(Entity::class)); otherwise the repository is built here, so no forFeature is needed
                     deps += Dep(p.name!!.asString(), target, hasDefault = false, nullable = false, lazy = false,
-                        expr = "(r.getOrNull(io.kest.orm.repositoryToken(${entity.fqn}::class)) as? ${target.fqn}<${entity.fqn}>) ?: $kind.of(r.get(io.kest.orm.Orm::class), $meta, ${kstr(conn)})")
+                        expr = "(r.getOrNull(io.kest.orm.repositoryToken(${entity.fqn}::class, ${kstr(written)})) as? ${target.fqn}<${entity.fqn}>) ?: $kind.of(r.get(io.kest.orm.Orm::class), $meta, ${kstr(conn)})")
                 }
             }
             return@forEach

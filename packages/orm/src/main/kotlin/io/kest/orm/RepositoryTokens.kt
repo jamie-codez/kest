@@ -8,7 +8,13 @@ import kotlin.reflect.KClass
  * repository under it and exports it, and `@InjectRepository(User::class)` looks it up
  * first. Override it in a test with `Kest.create<AppModule> { override(repositoryToken(User::class), fake) }`.
  */
-fun repositoryToken(entity: KClass<*>): Token<Any> = Token("Repository<${entity.qualifiedName ?: entity.java.name}>")
+fun repositoryToken(entity: KClass<*>, connection: String = ""): Token<Any> {
+    val name = "Repository<${entity.qualifiedName ?: entity.java.name}>"
+    // the same entity on two connections has two repositories: the key names the connection as it is written (blank means the
+    // entity's own `@Entity(connection)`), so a lookup finds the registration for its connection and only that one
+    val conn = connection.ifBlank { entityConnectionOf(entity) }
+    return Token(if (conn.isEmpty()) name else "$name@$conn")
+}
 
 /**
  * The generated metadata object of an entity (`User_Entity`, one per `@Entity` class, made by the processor). Used by the `forFeature`

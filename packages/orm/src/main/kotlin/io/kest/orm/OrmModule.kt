@@ -73,13 +73,13 @@ class OrmModule {
         fun forFeature(vararg entities: kotlin.reflect.KClass<*>, connection: String = ""): DynamicModule = DynamicModule(
             module = OrmModule::class,
             providers = entities.map { entity ->
-                ProviderDef(type = Any::class, token = repositoryToken(entity), factory = { r ->
+                ProviderDef(type = Any::class, token = repositoryToken(entity, connection), factory = { r ->
                     val orm = r.get(Orm::class)
                     orm.connection(orm.resolveConnection(connection.ifBlank { entityConnectionOf(entity) })).repositoryFor(orm, entityMetaOf(entity))
                 })
             },
             global = false,
-            exportTokens = entities.map { repositoryToken(it) },
+            exportTokens = entities.map { repositoryToken(it, connection) },
         )
 
         /**
