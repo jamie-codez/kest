@@ -7,6 +7,11 @@ Entries are listed newest first. See [Changelog](/docs/reference/changelog) for 
 
 ## Unreleased
 
+- **fix(orm)**: a repository is keyed by its connection too. `@InjectRepository(Gadget::class, "reports")` finds the repository that `forFeature` registered on `reports`, and only that one; before, it could be the one on another connection. `repositoryToken(Entity::class, connection)` names the key, and a blank connection is the entity's own.
+- **fix(core)**: a module configured twice gets its own instances of its static providers and controllers, so each configuration is used. `ConditionalModule.registerWhen` with a false condition registers nothing, not even the providers its `@Module` declares.
+- **fix(processor)**: a constructor parameter with a Kotlin default keeps the default when a `ConfigurableModule` import cannot be checked at build time, so an unrelated import no longer breaks start-up.
+- **fix(http, graphql, websocket)**: a guard, interceptor or filter declared on a controller is resolved from that controller's module; a request-scoped filter also handles 404 and 405 responses; a request-scoped guard on a GraphQL resolver is built per request; a WebSocket guard or filter reads the message payload and the client.
+
 - **orm**: `OrmModule.forFeature(User::class)` is the NestJS `TypeOrmModule.forFeature` for SQL and `MongooseModule.forFeature` for MongoDB, in one module: the kind of repository follows the entity's data source. Each repository is registered under `repositoryToken(User::class)` and exported to the importing module; `@InjectRepository` takes it from there, so a test can replace it with `override(repositoryToken(User::class), fake)`. Without `forFeature`, `@InjectRepository` builds the repository as before. See [ORM](/docs/data/orm#registering-repositories-per-module-forfeature).
 - **orm (breaking)**: `SqlRepositoryModule` and `MongoRepositoryModule` are removed. `OrmModule.forFeature(User::class)` replaces both, registering each repository under its token for the importing module.
 - **orm**: `DataSourceOptions(DatabaseType.MYSQL, host, port, username, password, database, synchronize)` configures a datasource the way NestJS `TypeOrmModule.forRoot({ type, host, ... })` does, with one object per connection passed to `OrmModule.forRoot(...)`. See [ORM](/docs/data/orm#typed-options-like-typeormmoduleforroot).
