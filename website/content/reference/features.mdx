@@ -7,6 +7,13 @@ Entries are listed newest first. See [Changelog](/docs/reference/changelog) for 
 
 ## Unreleased
 
+- **fix(core)**: a class a module exports is re-exported when it comes from a non-global import, so a module that imports a configurable registration and exports its service makes the service visible to its importers.
+- **fix(core)**: a configurable object whose definition is the dynamic module of its own class registers its controllers once, so its routes are not rejected as duplicates.
+- **fix(http)**: a `routeModule` prefix applies to a module registered with `forRoot` too. A request-scoped guard, interceptor or filter is judged by the module that declares it, not by another module's definition of the same class.
+- **fix(graphql)**: each subscription has its own request scope, so a request-scoped guard on a subscription runs, and the scope closes when the subscription ends.
+- **fix(microservices-kafka)**: with `concurrency` above 1, the consumer keeps polling while a batch runs, so a slow batch does not drop the consumer from its group. A partition given up in a rebalance is finished and committed first.
+- **fix(processor)**: a partial mapped DTO keeps `@NotBlank` as a constraint that refuses blank text and still accepts an omitted value, and keeps the message and groups of each constraint. A constraint written on a backing field (`@field:`) is copied to a mapped DTO.
+
 - **fix(orm)**: a repository is keyed by its connection too. `@InjectRepository(Gadget::class, "reports")` finds the repository that `forFeature` registered on `reports`, and only that one; before, it could be the one on another connection. `repositoryToken(Entity::class, connection)` names the key, and a blank connection is the entity's own.
 - **fix(core)**: a module configured twice gets its own instances of its static providers and controllers, so each configuration is used. `ConditionalModule.registerWhen` with a false condition registers nothing, not even the providers its `@Module` declares.
 - **fix(processor)**: a constructor parameter with a Kotlin default keeps the default when a `ConfigurableModule` import cannot be checked at build time, so an unrelated import no longer breaks start-up.
