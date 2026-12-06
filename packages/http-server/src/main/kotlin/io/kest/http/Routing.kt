@@ -487,13 +487,13 @@ class HttpApplication(
     init {
         options.filters.forEach(::wire)
         val cache = HashMap<KClass<*>, Any>()
-        fun <T : Any> get(type: KClass<out T>, what: String): T { @Suppress("UNCHECKED_CAST") return cache.getOrPut(type) { resolve(type, what).also(::wire) } as T }
+        fun <T : Any> get(type: KClass<out T>, what: String): T { @Suppress("UNCHECKED_CAST") return cache.getOrPut(type) { container.pipelineItem(type, what).also(::wire) } as T }
 
         val moduleOf = java.util.IdentityHashMap<ProviderDef, KClass<*>>().also { m -> container.modules.forEach { mod -> mod.controllers.forEach { m[it] = mod.type } } }
         val all = container.controllerDefs().flatMap { def ->
             val modulePath = moduleOf[def]?.let { options.modulePaths[it] } ?: ""
             val perRequest = container.isRequestScoped(def)
-            @Suppress("UNCHECKED_CAST") val instance: Any = if (perRequest) Unit else container.get(def.type as KClass<Any>)
+            val instance: Any = if (perRequest) Unit else container.instance(def)   // this module's own instance, not the first one of its class
             def.attachments.filterIsInstance<HttpController>().flatMap { http ->
                 http.routes.flatMap { r ->
                     val guards = (globalGuards + (http.guards + r.guards).map { get<Guard>(it, "Guard") }).distinct()

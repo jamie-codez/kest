@@ -46,10 +46,9 @@ class HandlerPipeline(private val container: Container, config: PipelineConfig =
         if (it is KClass<*>) resolve(it as KClass<T>, what) else it as T
     }
 
+    /** A guard, interceptor, filter or pipe given by class: built once, or per request when it is request-scoped. */
     @Suppress("UNCHECKED_CAST")
-    private fun <T : Any> resolve(type: KClass<*>, what: String): T =
-        container.getOrNull(type as KClass<Any>) as T? ?: (builtinFor(type, container) as T?)
-            ?: throw KestException("$what ${type.qualifiedName} is not a provider. Annotate it @Injectable and list it in a module's providers.")
+    private fun <T : Any> resolve(type: KClass<*>, what: String): T = container.pipelineItem(type, what) as T
 
     private fun prepare(b: BoundMethod<*>): Prepared = prepared.getOrPut(b.method) {
         val h = b.handlers
@@ -68,10 +67,19 @@ class HandlerPipeline(private val container: Container, config: PipelineConfig =
      * Runs [handle] (which should decode its arguments and call the method, passing them through `ctx.piped(...)`) inside the pipeline.
      * Throws [HttpException] for guard/pipe/filter outcomes; other exceptions go to filters first.
      */
-    suspend fun run(b: BoundMethod<*>, request: HttpRequest, codec: Codec, handle: suspend (HttpContext) -> Any?): Any? {
+    suspend fun run(
+        b: BoundMethod<*>, request: HttpRequest, codec: Codec,
+        /** The transport the message arrived on, for `ArgumentsHost.getType()`: "rpc" (default), "ws" or "graphql". */
+        type: String = "rpc",
+        /** The message payload as JSON text, returned by `switchToRpc().getData()` and `switchToWs().getData()`. */
+        data: String? = null,
+        /** The broker's message context or the WebSocket client, returned by `switchToRpc().getContext()` and `switchToWs().getClient()`. */
+        transportContext: Any? = null,
+        handle: suspend (HttpContext) -> Any?,
+    ): Any? {
         val p = prepare(b)
-        val ctx = HttpContext(request, emptyMap(), codec, p.pipes)
-        val exec = ExecutionContext(ctx, b.owner, b.method.name, b.method.metadata + b.method.annotations, b.handlers.metadata + b.handlers.classAnnotations)
+        val ctx = HttpContext(request, emptyMap(), codec, p.pipes) { container.newRequestScope() }
+        val exec = ExecutionContext(ctx, b.owner, b.method.name, b.method.metadata + b.method.annotations, b.handlers.metadata + b.handlers.classAnnotations, type, data, transportContext)
         try {
             for (g in p.guards) if (!g.canActivate(exec)) throw ForbiddenException("Forbidden resource")
             return intercept(p.interceptors, exec, 0) { handle(ctx) }
@@ -84,6 +92,8 @@ class HandlerPipeline(private val container: Container, config: PipelineConfig =
                 throw FilteredFailure(r.status, String(r.body).ifBlank { reasonPhrase(r.status) })
             }
             throw e
+        } finally {
+            ctx.disposeScope()   // request-scoped providers of this message are closed with it
         }
     }
 
