@@ -180,7 +180,7 @@ fun HttpConfig.useGraphQL(configure: GraphQLOptions.() -> Unit) {
         val guards = (b.handlers.guards + b.method.guards).distinct()
         if (guards.isEmpty()) return
         val http = env.graphQlContext.get<HttpContext>("kest.http") ?: throw UnauthorizedException("Authentication required")
-        val exec = ExecutionContext(http, b.owner, b.method.name, b.method.metadata, b.handlers.metadata)
+        val exec = ExecutionContext(http, b.owner, b.method.name, b.method.metadata, b.handlers.metadata, type = "graphql")
         for (g in guards) if (!guardOf(g).canActivate(exec)) throw ForbiddenException("Forbidden resource")
     }
     fun fetcher(b: BoundMethod<*>, parent: Boolean) = DataFetcher<Any?> { env ->
