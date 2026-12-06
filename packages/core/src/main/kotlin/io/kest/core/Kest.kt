@@ -105,7 +105,24 @@ object Kest {
         return Container(root, o.defs, o.dynamic).start()
     }
 
-    fun run(root: ModuleDescriptor, args: Array<String> = emptyArray(), configure: Overrides.() -> Unit = {}): Container {
+    /**
+     * NestJS `NestFactory.create(metadata)` for a root module that is described by its metadata instead of a class: its providers, imports,
+     * exports and `global` flag, as a [DynamicModule]. A `@Module` class with the same name contributes its own metadata too (see [DynamicModule]).
+     */
+    fun create(root: DynamicModule, configure: Overrides.() -> Unit = {}): Container {
+        val o = Overrides().apply(configure)
+        val placeholder = object : ModuleDescriptor(type = root.module) {}
+        return Container(placeholder, o.defs, o.dynamic + root).start()
+    }
+
+    fun run(root: ModuleDescriptor, args: Array<String> = emptyArray(), configure: Overrides.() -> Unit = {}): Container =
+        launch(root.type.simpleName, args) { create(root, configure) }
+
+    /** Starts a root described by [DynamicModule] metadata, see [create]. */
+    fun run(root: DynamicModule, args: Array<String> = emptyArray(), configure: Overrides.() -> Unit = {}): Container =
+        launch(root.module.simpleName, args) { create(root, configure) }
+
+    private fun launch(name: String?, args: Array<String>, build: () -> Container): Container {
         // `--processes=N` (or env KEST_PROCESSES): this process becomes the supervisor of N copies of itself, and exits when they have all stopped.
         val processes = Cluster.processesFrom(args)
         if (processes > 1 && !Cluster.isWorker) kotlin.system.exitProcess(Cluster.supervise(processes, args))
@@ -113,7 +130,7 @@ object Kest {
         ShutdownSignals.install()
         val started = System.nanoTime()
         Logger("KestFactory").log("Starting Kest application...")
-        val container = create(root, configure)
+        val container = build()
         Runtime.getRuntime().addShutdownHook(Thread {
             val signal = ShutdownSignals.received()
             Logger("KestApplication").log(if (signal == null) "Shutting down" else "Shutting down ($signal)")
@@ -122,7 +139,7 @@ object Kest {
         // like NestJS' InstanceLoader lines: one per module, in the order they were built
         container.modules.asReversed().forEach { Logger("InstanceLoader").log("${it.type.simpleName} dependencies initialized") }
         val ms = (System.nanoTime() - started) / 1_000_000
-        Logger("KestApplication").log("${root.type.simpleName} started: ${container.modules.size} modules, ${container.providerCount} providers, in $ms ms")
+        Logger("KestApplication").log("${name ?: "Application"} started: ${container.modules.size} modules, ${container.providerCount} providers, in $ms ms")
         return container
     }
 
