@@ -230,7 +230,10 @@ fun buildProvider(decl: KSClassDeclaration, report: (String) -> Unit): ProviderI
                 else -> {
                     val conn = injectRepo.string("connection").ifBlank { entityAnn.string("connection") }
                     val meta = (entity.packageName.asString().let { if (it.isEmpty()) "" else "$it." }) + entity.simpleName.asString() + "_Entity"
-                    deps += Dep(p.name!!.asString(), target, hasDefault = false, nullable = false, lazy = false, expr = "$kind.of(r.get(io.kest.orm.Orm::class), $meta, ${kstr(conn)})")
+                    // an `OrmModule.forFeature` that the class's module can see provides the repository (overridable under
+                    // repositoryToken(Entity::class)); otherwise the repository is built here, so no forFeature is needed
+                    deps += Dep(p.name!!.asString(), target, hasDefault = false, nullable = false, lazy = false,
+                        expr = "(r.getOrNull(io.kest.orm.repositoryToken(${entity.fqn}::class)) as? ${target.fqn}<${entity.fqn}>) ?: $kind.of(r.get(io.kest.orm.Orm::class), $meta, ${kstr(conn)})")
                 }
             }
             return@forEach

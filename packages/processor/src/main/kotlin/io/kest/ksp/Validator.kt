@@ -12,6 +12,8 @@ class ModuleGraph(val modules: Map<String, ModuleInfo>) {
         exportedCache[m.fqn]?.let { return it }
         if (!guard.add(m.fqn)) return emptySet()
         val out = LinkedHashSet<String>()
+        // framework convention: a global module that lists no exports makes every one of its providers global
+        if (m.global && m.exports.isEmpty()) out += ownKeys(m)
         for (e in m.exports) {
             val asModule = modules[e.fqn]
             if (asModule != null) out += exportedKeys(asModule, guard) else out += e.fqn
@@ -21,6 +23,23 @@ class ModuleGraph(val modules: Map<String, ModuleInfo>) {
     }
 
     fun ownKeys(m: ModuleInfo): Set<String> = m.allProviders.flatMap { p -> p.keys.map { it.fqn } }.toSet()
+
+    private val configurableMemo = HashMap<String, Boolean>()
+
+    /**
+     * True when a module imports, directly or through its imports, a `ConfigurableModule`: its definition is built at run time, so the
+     * processor cannot know what it exports. Such a module's exports and dependencies are checked by the container when it starts instead.
+     */
+    fun reachesConfigurable(m: ModuleInfo, guard: MutableSet<String> = HashSet()): Boolean {
+        configurableMemo[m.fqn]?.let { return it }
+        if (!guard.add(m.fqn)) return false
+        val reaches = (m.imports + m.forwardImports).any { i -> isConfigurable(i) || modules[i.fqn]?.let { reachesConfigurable(it, guard) } == true }
+        configurableMemo[m.fqn] = reaches
+        return reaches
+    }
+
+    private fun isConfigurable(d: KSClassDeclaration): Boolean =
+        d.superTypes.any { it.resolve().declaration.qualifiedName?.asString() == "io.kest.core.ConfigurableModule" }
 
     fun globalKeys(): Set<String> = modules.values.filter { it.global }.flatMap { exportedKeys(it) }.toSet()
 
@@ -85,7 +104,7 @@ fun validate(graph: ModuleGraph, sourceModules: Set<String>, report: (String, KS
         val own = graph.ownKeys(m)
         val imported = (m.imports + m.forwardImports).map { it.fqn }.toSet()
         for (e in m.exports) {
-            if (e.fqn !in own && e.fqn !in imported) {
+            if (e.fqn !in own && e.fqn !in imported && !graph.reachesConfigurable(m)) {
                 fail("${m.decl.simpleName.asString()} exports ${e.simpleName.asString()}, but does not provide it and does not import it as a module.", m.decl)
             }
         }
@@ -93,6 +112,7 @@ fun validate(graph: ModuleGraph, sourceModules: Set<String>, report: (String, KS
 
     // 4) every dependency must be visible from the module that declares the provider
     for (m in graph.modules.values) {
+        if (graph.reachesConfigurable(m)) continue          // what a ConfigurableModule provides is known only when the container starts
         val visible = graph.visibleTo(m)
         for (p in m.allProviders) for (d in p.deps) {
             if (d.type.fqn in visible || d.optional || d.token != null || d.expr != null || d.type.annotation(PROVIDED) != null) continue
