@@ -250,6 +250,10 @@ class Container internal constructor(
     private val anyDefs = HashMap<Any, ProviderDef>()            // what the application (`get`) finds when no module has it
     private val visibleMemo = java.util.IdentityHashMap<Node, Map<Any, ProviderDef>>()
     private val exportedMemo = java.util.IdentityHashMap<Node, Map<Any, ProviderDef>>()
+    // Re-exports can form a cycle (modules that import each other through forwardRef). A module whose map is still being built further up the
+    // stack adds nothing when it is reached again, and no map built while such a cut happened is kept: it may lack what the cut branch held.
+    private val exporting = java.util.Collections.newSetFromMap(java.util.IdentityHashMap<Node, Boolean>())
+    private var exportCuts = 0
     private val instances = HashMap<ProviderDef, Any>()           // singletons, one per provider definition
     private val creationOrder = ArrayList<Any>()
     private val creating = ArrayList<ProviderDef>()
@@ -367,7 +371,18 @@ class Container internal constructor(
     }
 
     /** What [node] shows the modules that import it: its exports, and every provider when it is a global dynamic module. */
-    private fun exported(node: Node): Map<Any, ProviderDef> = exportedMemo.getOrPut(node) {
+    private fun exported(node: Node): Map<Any, ProviderDef> {
+        exportedMemo[node]?.let { return it }
+        if (!exporting.add(node)) { exportCuts++; return emptyMap() }
+        val cutsBefore = exportCuts
+        try {
+            val out = buildExports(node)
+            if (exportCuts == cutsBefore) exportedMemo[node] = out
+            return out
+        } finally { exporting.remove(node) }
+    }
+
+    private fun buildExports(node: Node): Map<Any, ProviderDef> {
         val out = LinkedHashMap<Any, ProviderDef>()
         // framework convention: a global module with no exports (and every global dynamic module) makes all its providers global
         if (node.global && (node.dynamic || node.exports.isEmpty())) for (def in node.providers) for (key in def.keys) out.putIfAbsent(key, def)
@@ -384,7 +399,7 @@ class Container internal constructor(
             if (own != null) out.putIfAbsent(token, own)
             else node.imports.forEach { imported -> exported(imported)[token]?.let { out.putIfAbsent(token, it) } }
         }
-        out
+        return out
     }
 
     /** Every provider a module can inject: its own, what the modules it imports export, and the global ones. */
