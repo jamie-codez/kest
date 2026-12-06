@@ -51,6 +51,12 @@ class ProviderDef(
     val factory: (Resolver) -> Any,
 ) {
     internal val keys: List<Any> get() = listOf(token ?: type) + binds
+
+    /**
+     * The same provider as its own definition: a module configured twice gets its own instances of its static providers, so each
+     * singleton is keyed and owned by the node it is registered in.
+     */
+    internal fun fresh(): ProviderDef = ProviderDef(type, binds, scope, attachments, token, factory)
 }
 
 /**
@@ -71,6 +77,11 @@ class DynamicModule @JvmOverloads constructor(
     val forwardImports: List<ForwardRef<DynamicModule>> = emptyList(),
     /** Tokens this module exports, NestJS `exports: [getRepositoryToken(User)]`: the providers registered under them are visible to the modules that import it. */
     val exportTokens: List<Token<*>> = emptyList(),
+    /**
+     * A disabled module, as `ConditionalModule.registerWhen` returns when its condition is false: it registers nothing, so the
+     * `@Module` metadata of [module] is not merged in (its providers, controllers and imports stay out of the application).
+     */
+    val inactive: Boolean = false,
 ) {
     /**
      * This module followed by everything it imports, depth first, each once. A forward import whose module class is already in [seen] is not added again,
@@ -307,14 +318,29 @@ class Container internal constructor(
      */
     private fun dynamicNode(d: DynamicModule): Node {
         dynamicNodes[d]?.let { return it }
+        if (d.inactive) {
+            // a disabled module contributes nothing: no static metadata, no providers, no controllers
+            val empty = Node(d.module, emptyList(), emptyList(), d.global, dynamic = true, emptyList())
+            dynamicNodes[d] = empty
+            register(empty)
+            return empty
+        }
         val static = staticOf(d.module)
         val dynamicKeys = d.providers.flatMap { it.keys }.toSet()
-        val staticProviders = static?.let { s -> (s.providers + s.controllers).filter { def -> def.keys.none { it in dynamicKeys } } }.orEmpty()
+        // each registration gets its own copies of the static providers and controllers (see ProviderDef.fresh), so two
+        // registrations of one module do not share an instance built with the other's configuration
+        val copies = java.util.IdentityHashMap<ProviderDef, ProviderDef>()
+        val staticProviders = static?.let { s ->
+            (s.providers + s.controllers).filter { def -> def.keys.none { it in dynamicKeys } }.map { def -> def.fresh().also { copies[def] = it } }
+        }.orEmpty()
         val exports = (static?.exports.orEmpty() + d.exports).distinct()
         val node = Node(d.module, d.providers + staticProviders, exports, d.global, dynamic = true, d.exportTokens)
         dynamicNodes[d] = node
         dynamicByModule.putIfAbsent(d.module, node)
-        if (static != null) collectControllers(static)
+        if (static != null) {
+            static.controllers.forEach { c -> copies[c]?.let { dynamicControllers += it } }
+            for (imported in static.imports + static.forwardImports) collectControllers(imported)
+        }
         for (imported in d.imports) node.imports += dynamicNode(imported)
         static?.let { s -> for (imported in s.imports + s.forwardImports) importStatic(node, imported) }
         // a forward import is deduplicated by module class: `forRoot()` may build a new object each time, and two modules that import
@@ -422,6 +448,14 @@ class Container internal constructor(
      * same class may be provided by several modules and each module has its own instance.
      */
     fun instance(def: ProviderDef): Any = synchronized(this) { instanceOf(def) }
+
+    /**
+     * The resolver of the module that provides [provider]: a lookup sees that module's providers, as the provider's own constructor does.
+     * Transports use it for guards, interceptors and filters declared on a controller, so each module's own configuration is used.
+     */
+    fun resolverOf(provider: ProviderDef): Resolver = synchronized(this) { scopedResolver(owner[provider]) }
+
+    internal fun nodeOf(provider: ProviderDef): Node? = owner[provider]
 
     internal fun start(): Container {
         // Eagerly build every singleton (Nest does the same): wiring problems surface at boot, not first request.
@@ -584,6 +618,12 @@ class RequestScope internal constructor(private val container: Container) : Reso
             return container.buildInScope(def, this).also { instances[def] = it }
         }
     }
+
+    /**
+     * The resolver of the module that provides [provider], for this request: request-scoped providers it reaches are built in this scope.
+     * Used for guards, interceptors and filters declared on a controller, so a request-scoped one is built per request from its own module.
+     */
+    fun resolverOf(provider: ProviderDef): Resolver = resolverFor(container.nodeOf(provider))
 
     /** The resolver for code that belongs to [node]: lookups see that module's providers and the request's own values. */
     internal fun resolverFor(node: Node?): Resolver = object : Resolver {
