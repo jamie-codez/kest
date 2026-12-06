@@ -77,16 +77,22 @@ class KafkaServer @JvmOverloads constructor(
         val p = producer(bootstrap); producer = p
         if (concurrency > 1) pool = Executors.newFixedThreadPool(concurrency) { r -> Thread(r, "kafka-worker-$group").apply { isDaemon = true } }
         val assigned = CountDownLatch(1)
-        supervisor = io.kest.core.supervisedThread("kafka-consumer-$group", maxRestarts = 20, withinSeconds = 60) {
+        supervisor = io.kest.core.supervisedThread("kafka-consumer-$group", maxRestarts = 20, withinSeconds = 60) { sup ->
             val c = consumer(bootstrap, group, if (fromBeginning) "earliest" else "latest")
             try {
-                // the parallel work in progress per partition, touched only by this thread
+                // Used by this thread only. inFlight: the batch of each partition a worker is handling. carried: records a poll returned while
+                // a batch ran. A rebalance can assign partitions the batch did not pause, and their records come back: they are kept, not dropped.
                 val inFlight = HashMap<TopicPartition, java.util.concurrent.Future<Long>>()
+                val carried = LinkedHashMap<TopicPartition, MutableList<ConsumerRecord<String, String>>>()
                 c.subscribe(patterns.toList(), object : ConsumerRebalanceListener {
                     override fun onPartitionsRevoked(partitions: Collection<TopicPartition>) {
-                        // a partition given up must not be replayed while its records are still being handled: wait for them, then commit what they did
+                        // A partition given up must not be replayed while its records are still being handled: wait for them, then commit what they did.
+                        // Records of it that were not started are dropped: nothing committed them, so the next owner of the partition reads them again.
                         val commits = HashMap<TopicPartition, OffsetAndMetadata>()
-                        for (tp in partitions) inFlight.remove(tp)?.let { f -> runCatching { f.get() }.getOrDefault(-1L).takeIf { it >= 0 }?.let { commits[tp] = OffsetAndMetadata(it) } }
+                        for (tp in partitions) {
+                            carried.remove(tp)
+                            inFlight.remove(tp)?.let { f -> runCatching { f.get() }.getOrDefault(-1L).takeIf { it >= 0 }?.let { commits[tp] = OffsetAndMetadata(it) } }
+                        }
                         if (commits.isNotEmpty()) runCatching { c.commitSync(commits) }
                     }
                     override fun onPartitionsAssigned(partitions: Collection<TopicPartition>) {
@@ -95,8 +101,39 @@ class KafkaServer @JvmOverloads constructor(
                         if (partitions.isNotEmpty()) assigned.countDown()
                     }
                 })
+                // Hands a poll's partitions to the workers and returns once every record of them, and of the records kept meanwhile, is handled.
+                // The assigned partitions are paused, so no fetch moves on, while the consumer keeps polling: the group sees a live member, and a
+                // rebalance is answered in time. Records a poll returns anyway are kept per partition, in order, and handled as the next batch.
+                fun runBatches(first: Map<TopicPartition, List<ConsumerRecord<String, String>>>, workers: ExecutorService) {
+                    var batch = first
+                    c.pause(c.assignment())
+                    try {
+                        while (batch.isNotEmpty() && running.get()) {
+                            for ((tp, list) in batch) inFlight[tp] = workers.submit(Callable {
+                                var next = -1L
+                                for (r in list) { deliver(r, handler, p); next = r.offset() + 1 }
+                                next
+                            })
+                            while (inFlight.isNotEmpty() && running.get()) {
+                                sup.heartbeat()
+                                for (r in c.poll(Duration.ofMillis(100))) carried.getOrPut(TopicPartition(r.topic(), r.partition())) { ArrayList() }.add(r)
+                                c.pause(c.assignment())     // including partitions a rebalance has just assigned
+                                val commits = HashMap<TopicPartition, OffsetAndMetadata>()
+                                for ((tp, f) in inFlight.entries.toList()) if (f.isDone) {
+                                    inFlight.remove(tp)
+                                    runCatching { f.get() }.getOrDefault(-1L).takeIf { it >= 0 }?.let { commits[tp] = OffsetAndMetadata(it) }
+                                }
+                                if (commits.isNotEmpty()) c.commitSync(commits)
+                            }
+                            batch = carried.mapValues { it.value.toList() }
+                            carried.clear()
+                        }
+                    } finally {
+                        runCatching { c.resume(c.paused()) }
+                    }
+                }
                 while (running.get()) {
-                    it.heartbeat()
+                    sup.heartbeat()
                     val records = c.poll(Duration.ofMillis(200))
                     val workers = pool
                     if (workers == null) {
@@ -105,29 +142,7 @@ class KafkaServer @JvmOverloads constructor(
                             c.commitSync(mapOf(TopicPartition(r.topic(), r.partition()) to OffsetAndMetadata(r.offset() + 1)))
                         }
                     } else if (!records.isEmpty) {
-                        // one task per partition keeps that partition's records in order; the partitions run side by side
-                        // Paused partitions return no records, but the poll still keeps this consumer alive while the batch runs: the poll
-                        // interval of a slow batch is not exceeded, and each partition is committed as soon as it is done.
-                        c.pause(c.assignment())
-                        try {
-                            for (tp in records.partitions()) inFlight[tp] = workers.submit(Callable {
-                                var next = -1L
-                                for (r in records.records(tp)) { deliver(r, handler, p); next = r.offset() + 1 }
-                                next
-                            })
-                            while (inFlight.isNotEmpty() && running.get()) {
-                                it.heartbeat()
-                                c.poll(Duration.ofMillis(100))
-                                val commits = HashMap<TopicPartition, OffsetAndMetadata>()
-                                for ((tp, f) in inFlight.entries.toList()) if (f.isDone) {
-                                    inFlight.remove(tp)
-                                    runCatching { f.get() }.getOrDefault(-1L).takeIf { it >= 0 }?.let { commits[tp] = OffsetAndMetadata(it) }
-                                }
-                                if (commits.isNotEmpty()) c.commitSync(commits)
-                            }
-                        } finally {
-                            runCatching { c.resume(c.paused()) }
-                        }
+                        runBatches(records.partitions().associateWith { tp -> records.records(tp).toList() }, workers)
                     }
                 }
             } finally { runCatching { c.close(Duration.ofSeconds(2)) } }
