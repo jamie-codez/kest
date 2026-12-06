@@ -33,8 +33,10 @@ fun generateDescriptor(m: ModuleInfo, graph: ModuleGraph): String {
         // Kotlin classes use named args (so defaults can be skipped); Java constructors need positional ones.
         val java = p.decl.origin == Origin.JAVA
         val args = p.deps.filter { !it.lazy }.mapNotNull { d ->
-            // a module that imports a ConfigurableModule cannot be checked here: its providers are looked up when the container starts
-            val here = d.type.fqn in visible || d.type.annotation(PROVIDED) != null || graph.reachesConfigurable(m)
+            // a module that imports a ConfigurableModule cannot be checked here: its providers are looked up when the container starts.
+            // A parameter with a Kotlin default is not required of that import, so it keeps the default unless this module can see it:
+            // an unrelated configurable import must not make the constructor fail at start-up
+            val here = d.type.fqn in visible || d.type.annotation(PROVIDED) != null || (graph.reachesConfigurable(m) && !d.hasDefault)
             val value = when {
                 d.expr != null -> d.expr
                 d.token != null && d.nullable -> "(r.getOrNull(io.kest.core.Token<kotlin.Any>(${kstr(d.token)})) as ${d.typeText}?)"
