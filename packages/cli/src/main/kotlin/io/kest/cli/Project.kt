@@ -161,9 +161,7 @@ ${deps.joinToString("\n") { "            <dependency><groupId>io.kest.framework<
     """.trimIndent() + "\n"
 
     private fun ormImports(orm: String?) = when (orm) {
-        "postgres" -> "import io.kest.orm.OrmModule\nimport io.kest.orm.postgres.postgres\n"
-        "mysql" -> "import io.kest.orm.OrmModule\nimport io.kest.orm.mysql.mysql\n"
-        "mongo" -> "import io.kest.orm.OrmModule\nimport io.kest.orm.mongo.mongo\n"
+        "postgres", "mysql", "mongo" -> "import io.kest.orm.OrmModule\n"
         else -> ""
     }
     private fun ormModule(orm: String?) = when (orm) {
@@ -175,14 +173,12 @@ ${deps.joinToString("\n") { "            <dependency><groupId>io.kest.framework<
 
     private fun migrationsMain(pkg: String, orm: String): String {
         val builder = if (orm == "postgres") "postgres(\"main\", System.getenv(\"DB_URL\") ?: \"jdbc:postgresql://localhost:5432/app\", System.getenv(\"DB_USER\") ?: \"app\", System.getenv(\"DB_PASSWORD\") ?: \"app\")" else "mysql(\"main\", System.getenv(\"DB_URL\") ?: \"jdbc:mysql://localhost:3306/app\", System.getenv(\"DB_USER\") ?: \"app\", System.getenv(\"DB_PASSWORD\") ?: \"app\")"
-        val imp = if (orm == "postgres") "io.kest.orm.postgres.postgres" else "io.kest.orm.mysql.mysql"
         return """
             package $pkg
 
             import io.kest.core.Kest
             import io.kest.orm.Orm
             import io.kest.orm.OrmModule
-            import $imp
             import io.kest.orm.migrations.Migration
             import io.kest.orm.migrations.MigrationGenerator
             import io.kest.orm.migrations.Migrator
