@@ -38,6 +38,7 @@ export const NAV: NavSection[] = [
   { title: "Application", items: [
     { title: "Configuration", slug: "core/configuration", status: "done" },
     { title: "Validation", slug: "http/validation", status: "done" },
+    { title: "Mapped types", slug: "http/mapped-types", status: "done" },
     { title: "Serialization", slug: "application/serialization", status: "done" },
     { title: "Logging", slug: "application/logging", status: "done" },
     { title: "Events", slug: "application/events", status: "done" },
@@ -261,6 +262,10 @@ export const NAV: NavSection[] = [
     { title: "AI chat backend", slug: "tutorials/ai-chat", status: "done" },
     { title: "MCP server", slug: "tutorials/mcp-server", status: "done" },
     { title: "RabbitMQ microservices", slug: "tutorials/rabbitmq-services", status: "done" },
+    { title: "Databases with typed options", slug: "tutorials/databases", status: "done" },
+    { title: "Feature modules in one import", slug: "tutorials/services-module", status: "done" },
+    { title: "Event-driven microservices", slug: "tutorials/event-driven-microservices", status: "done" },
+    { title: "Modular monolith", slug: "tutorials/modular-monolith", status: "done" },
   ] },
   { title: "FAQ", items: [
     { title: "HTTP adapter", slug: "faq/http-adapter", status: "done" },

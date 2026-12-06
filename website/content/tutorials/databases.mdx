@@ -1,0 +1,51 @@
+---
+title: "Databases with typed options"
+description: "Configure MySQL, PostgreSQL and MongoDB the way TypeOrmModule.forRoot does, then put every connection in one configurable module."
+---
+{/* gen-pages */}
+
+## What you build
+
+A datasource written as typed options, with the fields NestJS uses (`type`, `host`, `port`, `username`, `password`, `database`, `synchronize`). Then one configurable module that holds every connection, the block form and the typed form mixed, and is imported by name.
+
+## The code
+
+Everything is in `examples/tutorials/src/main/kotlin/tutorials/databases/`.
+
+- `Databases.kt`: `PrimaryDatabase` (typed options for MySQL), `AllDatabases` (PostgreSQL, MongoDB and a typed MySQL), and the two application modules that import them.
+- `src/test/kotlin/tutorials/databases/DatabasesTest.kt`: each configuration starts its connections.
+
+```kotlin
+@Module object PrimaryDatabase : ConfigurableModule {
+    override fun definition() = OrmModule.forRoot(
+        DataSourceOptions(DatabaseType.MYSQL, host = "localhost", port = 53306, username = "root", password = "kest",
+            database = "kest", synchronize = true, url = "jdbc:mysql://localhost:53306/kest?allowPublicKeyRetrieval=true&useSSL=false"),
+    )
+}
+
+@Module(imports = [AllDatabases::class]) class AllDatabasesApp
+```
+
+An annotation cannot call a function, so the call sits in a `ConfigurableModule` object, and the `@Module` names the object in `imports`. The `url` is only needed for a driver option the fields do not cover.
+
+## What the test proves
+
+- Typed options start a MySQL connection named `default`.
+- One configurable module starts the PostgreSQL, MongoDB and MySQL connections together, each under its name.
+
+The test needs the databases of `tools/test-infra.sh up db`. Without them it is skipped.
+
+## Run it
+
+```bash
+./gradlew :examples:tutorials:test --tests 'tutorials.databases.*'
+```
+
+The test starts the application on a random port and talks to it over real HTTP. It needs no external service unless the tutorial says so.
+
+
+## Read more
+
+- [Tutorials overview](/docs/tutorials/overview)
+- [Validation](/docs/http/validation)
+- [Security](/docs/security/authentication)
