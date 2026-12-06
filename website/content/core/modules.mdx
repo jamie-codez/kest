@@ -56,7 +56,7 @@ OrderService (in OrdersModule) needs UserService, but it is not visible in Order
 This check (every dependency must be visible from the module that declares the provider), plus checks for circular imports, circular constructor dependencies, duplicate routes within a module and unknown parameters in route paths, run at **compile time** for modules written with `@Module`. A mistake never reaches production.
 
 <Callout type="warning" title="Difference from NestJS">
-Providers are unique **per type across the whole application**, not per module: two modules cannot each own a different instance of the same class. Visibility between modules is enforced when you build; at run time every provider is available to the container.
+Providers are **module-scoped**, as in NestJS. A provider is visible inside the module that provides it, to the modules that import a module exporting it, and to every module when its module is `global`. A module that is not global can provide its own instance of a class another module also provides. A **dynamic** module (`forRoot`) that misses a type looks at the whole application, so configuration can reach what the application provides; a `@Module` class does not.
 </Callout>
 
 ## Organising a real application
@@ -144,7 +144,7 @@ Kest.run<AppModule> { import(PostgresModule.forRoot()) }
 - `imports(...)` takes other dynamic modules. They are registered with yours. The **same** `DynamicModule` object is registered once, but two separate calls such as `ConfigModule.forRoot()` are two registrations, and `ConfigService` may be provided only once. So import `ConfigModule.forRoot` in one place (the application, or one dynamic module), and use `@Module(imports = [ConfigModule::class])` everywhere else.
 - `provide(value)`, `provide<T> { r -> ... }` and `provide(Token) { r -> ... }` are `useValue` and `useFactory`.
 - `exports` is checked when the application starts: each exported type must be provided by the module, or by a module it imports (a re-export). Otherwise start-up stops with `X exports Y, but does not provide it...`. The processor makes the same check for `@Module` classes at build time.
-- `global` and `exports` do not hide anything at run time: every provider is visible to every module, because the module graph is checked, not enforced. Types supplied this way are marked `@Provided` so the compiler knows they exist.
+- `global` and `exports` are enforced at run time: a type that is not exported is not visible to the importing module. A global module that lists no `exports` makes all of its providers global. Types supplied this way are marked `@Provided` so the compiler knows they exist.
 - Java: `DynamicModule.create(PostgresModule.class, b -> { b.imports(...); b.provide(...); })`.
 
 ## Common mistakes

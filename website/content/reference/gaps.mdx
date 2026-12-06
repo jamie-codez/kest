@@ -19,8 +19,8 @@ This is the short version of [Kest vs NestJS](/docs/reference/nestjs-comparison)
 
 ## Partial
 
-- **Modules**: `exports` is checked at build time for `@Module` classes and at start-up for dynamic modules, but it does not hide providers at run time. `ConfigModule.forRoot` may be imported once per application, where NestJS allows several imports.
-- **Scopes**: request scope for HTTP only; guards and interceptors stay singletons. A type has one provider across the application, not one per module.
+- **Modules**: providers are module-scoped and `exports` are enforced at run time. A dynamic module is global by default (`global = true`), where NestJS defaults to non-global, and a dynamic module that misses a type looks at the whole application (NestJS does not). Set `global = false` to get NestJS scoping. A module class with constructor parameters is not yet built by the container (NestJS injects into the module class itself).
+- **Scopes**: request scope covers HTTP requests and the guards, interceptors and filters declared with `Scope.REQUEST` on every transport. Pipes and message handler classes are not request-scoped.
 - **ORM**: relations are not supported on Java records. A junction table has its own surrogate key, not a composite primary key. Deleting the target side of a junction leaves links that reads ignore. Migrations report a renamed column as a drop plus an add. Column flags and transformers are verified on PostgreSQL and MySQL; MongoDB support for the flags is not built; spatial types are tested as text on PostgreSQL and MySQL, not against PostGIS.
 - **Typed queries**: the DSL covers conditions, ordering, paging, joins (`innerJoin`, `leftJoinAndSelect`) and grouped queries (`queryRaw`). Entity queries return whole entities, so a custom column list goes through `queryRaw` or `@SqlQuery`.
 - **Messaging**: broker transports give one reply per request (no streaming replies); gRPC has no reflection or health service, and its Wire dependency is pinned.
@@ -29,11 +29,14 @@ This is the short version of [Kest vs NestJS](/docs/reference/nestjs-comparison)
 - **Security**: social-login presets (Google, GitHub, Microsoft, Facebook, X, Apple) are tested against a local fake provider, not the real services; no SAML, LDAP or policy engine.
 - **Caching**: no write-behind or stampede protection (concurrent misses may each compute once).
 - **Validation**: `ValidationPipe` checks bodies and whole-object `@QueryParam`/`@PathParam`; custom constraints must be in the same module as the classes that use them.
+- **Mapped types**: a mapped class copies constructor properties only, drops default values (except `null` for partial classes), and is written from a marker interface because Kotlin cannot extend a class's properties. Java records are not supported as sources.
 - **Method decorators**: need `open` classes and methods; a self-call is not wrapped; no suspend or generic methods.
 - **GraphQL**: code-first generation does not rename fields or describe arguments (write those in SDL). Federation is the subgraph side only. Subscriptions use in-process topics; the old `graphql-ws` sub-protocol is not implemented.
 - **OpenAPI**: one document per application; the sandbox sends bearer tokens only (the other security schemes are in the export).
 - **WebSocket adapter**: Redis pub/sub is at most once; rooms and client lists are per instance.
 - **Socket.IO**: tested against a spec-based client; the official client test is optional and was not run in the last full build.
+- **Lazy loading**: `LazyModuleLoader` registers services only; controllers, routes and message handlers of a module loaded later are not registered.
+- **Kafka concurrency**: partitions run side by side, but one partition is still handled in order, so a slow record delays the rest of its partition.
 - **Java**: gets blocking base classes rather than coroutines.
 
 ## Unverified
