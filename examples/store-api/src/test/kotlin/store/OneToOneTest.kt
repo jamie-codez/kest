@@ -1,8 +1,6 @@
 package store
 
 import io.kest.orm.*
-import io.kest.orm.mongo.mongo
-import io.kest.orm.mysql.mysql
 import io.kest.orm.postgres.PostgresDialect
 import io.kest.orm.sql.SqlDatastore
 import org.junit.jupiter.api.Assumptions.assumeTrue

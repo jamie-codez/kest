@@ -1,8 +1,6 @@
 package store
 
 import io.kest.orm.*
-import io.kest.orm.mysql.mysql
-import io.kest.orm.postgres.postgres
 import io.kest.orm.sql.SqlDatastore
 import io.kest.outbox.*
 import io.kest.workflow.*
