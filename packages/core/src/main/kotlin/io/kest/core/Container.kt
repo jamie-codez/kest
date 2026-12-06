@@ -255,6 +255,7 @@ class Container internal constructor(
     private val creating = ArrayList<ProviderDef>()
     private val requestScoped = HashSet<ProviderDef>()
     private val definitions = java.util.IdentityHashMap<ModuleDescriptor, DynamicModule>()
+    private val replacedStatic = HashSet<ProviderDef>()             // static providers and controllers superseded by their dynamic copies (see staticNode)
     private val dynamicControllers = LinkedHashSet<ProviderDef>()   // controllers of dynamic modules, and of the static modules they merge with
     private val containerDef = ProviderDef(type = Container::class, factory = { this })
     private val lazyLoaderDef = ProviderDef(type = LazyModuleLoader::class, factory = { LazyModuleLoader(this) })
@@ -290,11 +291,16 @@ class Container internal constructor(
 
     private fun staticNode(m: ModuleDescriptor): Node {
         staticNodes[m]?.let { return it }
-        val node = Node(m.type, m.providers + m.controllers, m.exports, m.global, dynamic = false)
+        // A ConfigurableModule whose definition is the dynamic module of its own class: that dynamic node carries copies of the class's
+        // providers and controllers, so the static ones are not registered as well (the router would see every route twice).
+        val definition = definitionOf(m)
+        val merged = definition != null && definition.module == m.type
+        if (merged) replacedStatic += m.providers + m.controllers
+        val node = Node(m.type, if (merged) emptyList() else m.providers + m.controllers, m.exports, m.global, dynamic = false)
         staticNodes[m] = node
         for (imported in m.imports + m.forwardImports) importStatic(node, imported)
         // a configured module listed in imports (a ConfigurableModule object) contributes its definition to the module that lists it
-        definitionOf(m)?.let { node.imports += dynamicNode(it) }
+        definition?.let { node.imports += dynamicNode(it) }
         register(node)
         return node
     }
@@ -367,8 +373,11 @@ class Container internal constructor(
         if (node.global && (node.dynamic || node.exports.isEmpty())) for (def in node.providers) for (key in def.keys) out.putIfAbsent(key, def)
         for (type in node.exports) {
             val own = node.providers.firstOrNull { type in it.keys }
-            if (own != null) out.putIfAbsent(type, own)
-            else node.imports.firstOrNull { it.module == type }?.let { reexport -> for ((k, d) in exported(reexport)) out.putIfAbsent(k, d) }
+            if (own != null) { out.putIfAbsent(type, own); continue }
+            val reexport = node.imports.firstOrNull { it.module == type }
+            if (reexport != null) { for ((k, d) in exported(reexport)) out.putIfAbsent(k, d); continue }
+            // a provider class that an import exports (a non-global import is visible here only through its exports)
+            for (imported in node.imports) exported(imported)[type]?.let { out.putIfAbsent(type, it) }
         }
         for (token in node.exportTokens) {
             val own = node.providers.firstOrNull { token in it.keys }
@@ -432,7 +441,7 @@ class Container internal constructor(
         controllerDefs().filter { !isRequestScoped(it) }.map { def -> def to instance(def) }
 
     /** Every controller definition, including request-scoped ones (which have no instance until a request arrives). */
-    fun controllerDefs(): List<ProviderDef> = (modules.flatMap { it.controllers } + dynamicControllers).distinct()
+    fun controllerDefs(): List<ProviderDef> = (modules.flatMap { it.controllers }.filter { it !in replacedStatic } + dynamicControllers).distinct()
 
     /** True for `Scope.REQUEST` providers and for singletons that depend on one (they cannot be shared between requests). */
     fun isRequestScoped(def: ProviderDef): Boolean = def.scope == Scope.REQUEST || def in requestScoped
@@ -442,6 +451,18 @@ class Container internal constructor(
 
     /** True when the application provides [type] request-scoped, so a guard, interceptor or filter of that class is built per request. */
     fun isRequestScopedType(type: KClass<*>): Boolean = synchronized(this) { findDef(null, type)?.let { isRequestScoped(it) } ?: false }
+
+    /**
+     * True when [type], as the module that provides [provider] sees it, is request-scoped. A module with its own definition of the class
+     * (two feature modules may each provide a guard of one class) is judged by its own definition, not the application's.
+     */
+    fun isRequestScopedFor(provider: ProviderDef, type: KClass<*>): Boolean = synchronized(this) {
+        val def = findDef(owner[provider], type) ?: findDef(null, type)
+        def?.let { isRequestScoped(it) } ?: false
+    }
+
+    /** The class of the module that provides [provider] (the module a controller was declared in), or null when it is not known. */
+    fun moduleClassOf(provider: ProviderDef): KClass<*>? = synchronized(this) { owner[provider]?.module }
 
     /**
      * The instance of one provider, built in its own module's scope. Transports use it for controllers and handlers, because the
