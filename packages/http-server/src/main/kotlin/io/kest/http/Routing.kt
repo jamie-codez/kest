@@ -99,7 +99,8 @@ class HttpContext(
     /** Providers for this request: request-scoped ones are created here on first use and shared by everything in the request. */
     val scope: RequestScope get() = scopeInstance ?: (scopeFactory ?: throw KestException("This context has no request scope")).invoke()
         .also { it.provide(HttpContext::class, this); it.provide(HttpRequest::class, request); scopeInstance = it }
-    internal fun disposeScope() { scopeInstance?.close(); scopeInstance = null }
+    /** Closes the request scope, if one was made: the request (or GraphQL subscription) is over. */
+    fun disposeScope() { scopeInstance?.close(); scopeInstance = null }
 
     private var validationGroups: List<Class<*>> = emptyList()
     /** Used by generated code for `@Validated(Group::class) @Body dto`: the body pipes see these groups. */
@@ -490,9 +491,8 @@ class HttpApplication(
         val cache = HashMap<Pair<ProviderDef?, KClass<*>>, Any>()
         fun <T : Any> get(type: KClass<out T>, what: String, provider: ProviderDef? = null): T { @Suppress("UNCHECKED_CAST") return cache.getOrPut(provider to type) { container.pipelineItem(type, what, provider).also(::wire) } as T }
 
-        val moduleOf = java.util.IdentityHashMap<ProviderDef, KClass<*>>().also { m -> container.modules.forEach { mod -> mod.controllers.forEach { m[it] = mod.type } } }
         val all = container.controllerDefs().flatMap { def ->
-            val modulePath = moduleOf[def]?.let { options.modulePaths[it] } ?: ""
+            val modulePath = container.moduleClassOf(def)?.let { options.modulePaths[it] } ?: ""
             val perRequest = container.isRequestScoped(def)
             val instance: Any = if (perRequest) Unit else container.instance(def)   // this module's own instance, not the first one of its class
             def.attachments.filterIsInstance<HttpController>().flatMap { http ->

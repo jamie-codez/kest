@@ -41,6 +41,15 @@ interface PublicCreateUserSpec
 @MappedType(MappedKind.INTERSECTION, of = [CreateUser::class, PostalAddress::class], name = "CustomerRecord")
 interface CustomerRecordSpec
 
+// a field-target constraint (`@field:NotBlank` on SearchDto.q) is kept by a mapped type that picks the property
+@MappedType(MappedKind.PICK, of = [SearchDto::class], name = "SearchPick", fields = ["q"])
+interface SearchPickSpec
+
+@Controller("/mapped-search")
+class MappedSearchController {
+    @Post("/search") fun search(@Body dto: SearchPick): String = dto.q.orEmpty()
+}
+
 @Controller("/users")
 class MappedController {
     @Patch("/{id}") fun update(@PathParam("id") id: String, @Body dto: UpdateUser): String =
@@ -50,7 +59,7 @@ class MappedController {
     @Post("/record") fun record(@Body dto: CustomerRecord): String = "${dto.name} ${dto.city}"
 }
 
-@Module(imports = [JacksonJsonModule::class, ValidationModule::class], controllers = [MappedController::class])
+@Module(imports = [JacksonJsonModule::class, ValidationModule::class], controllers = [MappedController::class, MappedSearchController::class])
 class MappedModule
 
 class MappedTypesTest {
@@ -60,10 +69,19 @@ class MappedTypesTest {
             assertEquals("7:Ann:null:null:null", s.patch("/users/7", """{"name":"Ann"}""").expectStatus(200).text,
                 "absent properties stay null")
             assertEquals(400, s.patch("/users/7", """{"name":""}""").status, "a present blank name is still refused (Size(min = 1))")
+            assertEquals(400, s.patch("/users/7", """{"name":"   "}""").status, "a present name of only spaces is refused, as NotBlank refuses it")
             assertEquals(400, s.patch("/users/7", """{"email":"not-an-email"}""").status, "a present invalid email is still refused")
             assertEquals(400, s.patch("/users/7", """{"password":"short"}""").status, "a present short password is still refused")
         }
         assertEquals(setOf("name", "email", "password", "age"), UpdateUser::class.java.declaredFields.map { it.name }.toSet())
+    }
+
+    @Test fun `a constraint written on the backing field of the source is kept by the mapped type`() {
+        Testing.createModule<MappedModule> { }.use { m ->
+            val s = m.startHttp(io.kest.http.netty.NettyHttpAdapter(0)) { usePipes(ValidationPipe::class) }
+            assertEquals(400, s.post("/mapped-search/search", """{"q":"   "}""").status, "@field:NotBlank on SearchDto.q is copied to SearchPick")
+            assertEquals(201, s.post("/mapped-search/search", """{"q":"hi"}""").status, "a valid value passes")
+        }
     }
 
     @Test fun `PickType keeps the listed properties and no others`() {

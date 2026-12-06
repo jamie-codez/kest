@@ -1,5 +1,6 @@
 package io.kest.ksp
 
+import com.google.devtools.ksp.getDeclaredProperties
 import com.google.devtools.ksp.processing.Dependencies
 import com.google.devtools.ksp.processing.Resolver
 import com.google.devtools.ksp.symbol.KSAnnotation
@@ -49,7 +50,14 @@ class MappedTypesContributor {
 
         val members = sources.map { src ->
             val ctor = src.primaryConstructor ?: return fail("${src.simpleName.asString()} has no primary constructor (Java records are not supported yet)")
-            ctor.parameters.filter { it.isVal || it.isVar }.map { p -> Member(p.name!!.asString(), p.type.resolve(), p.annotations.toList()) }
+            // a constraint may sit on the parameter, the property (`@property:`) or the backing field (`@field:`): collect all three, as the validator does
+            val props = src.getDeclaredProperties().associateBy { it.simpleName.asString() }
+            ctor.parameters.filter { it.isVal || it.isVar }.map { p ->
+                val prop = props[p.name!!.asString()]
+                // KSP reports a parameter's annotations on its property too, so each type appears once (constraints do not repeat)
+                val all = p.annotations.toList() + prop?.annotations?.toList().orEmpty() + prop?.backingField?.annotations?.toList().orEmpty()
+                Member(p.name!!.asString(), p.type.resolve(), all.distinctBy { it.annotationType.resolve().declaration.qualifiedName?.asString() ?: it.toString() })
+            }
         }
         val all = members.flatten()
 
@@ -94,8 +102,16 @@ class MappedTypesContributor {
         val isConstraint = fqn.startsWith(validation) || decl.annotation("io.kest.validation.Constraint") != null
         if (!isConstraint || fqn == validation + "Constraint") return null
         if (partial && (fqn == validation + "NotBlank" || fqn == validation + "NotEmpty")) {
-            // null is passed through by every other constraint, so an optional property keeps "not empty" as "at least one character"
-            return "@${validation}Size(min = 1)"
+            // A partial property may be null, and NotBlank/NotEmpty reject null, so each becomes a constraint that passes null and still
+            // checks the value: NotBlank rejects text of only whitespace (a pattern that needs one non-whitespace character), NotEmpty
+            // needs one character. The original message and groups are kept, so the rule still belongs to the same validation groups.
+            val kept = a.arguments.filter { it.name?.asString() == "message" || it.name?.asString() == "groups" }.map { v ->
+                val value = renderValue(v.value) ?: return null
+                "${v.name!!.asString()} = $value"
+            }
+            return if (fqn == validation + "NotBlank")
+                "@${validation}Pattern(" + (listOf("regex = ${renderValue("[\\s\\S]*\\S[\\s\\S]*")}") + kept).joinToString(", ") + ")"
+            else "@${validation}Size(" + (listOf("min = 1") + kept).joinToString(", ") + ")"
         }
         val args = a.arguments.map { v ->
             val value = renderValue(v.value) ?: return null
