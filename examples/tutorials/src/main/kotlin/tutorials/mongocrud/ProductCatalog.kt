@@ -4,7 +4,6 @@ import io.kest.core.*
 import io.kest.http.*
 import io.kest.json.jackson.JacksonJsonModule
 import io.kest.orm.*
-import io.kest.orm.mongo.mongo
 import io.kest.validation.*
 
 // NestJS "MongoDB CRUD with Mongoose": a product catalog with create, list, read, partial update, and delete.
