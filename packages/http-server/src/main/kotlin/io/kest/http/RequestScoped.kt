@@ -47,7 +47,9 @@ internal fun Container.isRequestScopedClass(type: KClass<*>): Boolean = isReques
  * controller or handler that declares the item, whose module's view is used first.
  */
 internal fun Container.pipelineItem(type: KClass<*>, what: String, provider: ProviderDef? = null): Any {
-    if (isRequestScopedClass(type)) return when (what) {
+    // judged by the declaring module's own view when there is one, so a local guard is not built per request because another module's is
+    val scoped = provider?.let { isRequestScopedFor(it, type) } ?: isRequestScopedClass(type)
+    if (scoped) return when (what) {
         "Guard" -> ScopedGuard(type as KClass<out Guard>, provider)
         "Interceptor" -> ScopedInterceptor(type as KClass<out Interceptor>, provider)
         "Filter" -> ScopedFilter(type as KClass<out ExceptionFilter>, provider)
