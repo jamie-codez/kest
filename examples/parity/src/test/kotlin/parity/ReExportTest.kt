@@ -49,4 +49,40 @@ class ReExportTest {
             assertEquals(1, c.controllerDefs().count { it.type == RxStatusController::class }, "one controller definition, so one route")
         }
     }
+
+    // Two modules that import each other, and each exports a class only the other provides: building one module's exports reaches the other's,
+    // which reaches back. The lookup must finish (and find what it asked for), not recurse without end.
+    @Test fun `modules that re-export each other through forwardRef start, and the re-export is found`() {
+        val consumer = DynamicModule.create(RxCycleRoot::class) {
+            provide(RxCycleUser::class) { r -> RxCycleUser(r.get(RxCycleB::class)) }
+            imports(RxCycleAModule.forRoot())
+        }
+        Kest.create<RxCycleRoot> { import(consumer) }.use { c ->
+            assertNotNull(c.get(RxCycleUser::class).b, "RxCycleB is re-exported by A, which imports B")
+        }
+    }
 }
+
+class RxCycleA
+class RxCycleB
+class RxCycleUser(val b: RxCycleB)
+
+@Module class RxCycleAModule { companion object {
+    fun forRoot(): DynamicModule = DynamicModule.create(RxCycleAModule::class) {
+        global = false
+        provide(RxCycleA::class) { RxCycleA() }
+        exports(RxCycleA::class, RxCycleB::class)
+        imports(forwardRef { RxCycleBModule.forRoot() })
+    }
+} }
+
+@Module class RxCycleBModule { companion object {
+    fun forRoot(): DynamicModule = DynamicModule.create(RxCycleBModule::class) {
+        global = false
+        provide(RxCycleB::class) { RxCycleB() }
+        exports(RxCycleB::class, RxCycleA::class)
+        imports(forwardRef { RxCycleAModule.forRoot() })
+    }
+} }
+
+@Module class RxCycleRoot
