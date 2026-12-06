@@ -4,6 +4,7 @@ import io.kest.core.Threads
 
 import io.kest.microservices.*
 import org.apache.kafka.clients.consumer.ConsumerRebalanceListener
+import org.apache.kafka.clients.consumer.ConsumerRecord
 import org.apache.kafka.clients.consumer.KafkaConsumer
 import org.apache.kafka.clients.producer.KafkaProducer
 import org.apache.kafka.clients.producer.ProducerRecord
@@ -13,7 +14,10 @@ import org.apache.kafka.common.serialization.StringSerializer
 import java.time.Duration
 import java.util.Properties
 import java.util.UUID
+import java.util.concurrent.Callable
 import java.util.concurrent.CountDownLatch
+import java.util.concurrent.ExecutorService
+import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import org.apache.kafka.clients.consumer.OffsetAndMetadata
@@ -39,8 +43,10 @@ class KafkaOptions @JvmOverloads constructor(
     val brokers: String = "localhost:9092", val groupId: String = "kest-service", val fromBeginning: Boolean = false,
     val deadLetterSuffix: String = ".dlq", val retryAttempts: Int = 0, val retryDelay: Duration = Duration.ofSeconds(1),
     override val handlerRetry: HandlerRetry = HandlerRetry.NONE,
+    /** How many partitions of a poll are handled at once (NestJS has no equivalent: one message at a time). 1 keeps the strict sequential order. */
+    val concurrency: Int = 1,
 ) : MicroserviceOptions {
-    override fun createServer(): MicroserviceTransport = KafkaServer(brokers, groupId, fromBeginning, deadLetterSuffix)
+    override fun createServer(): MicroserviceTransport = KafkaServer(brokers, groupId, fromBeginning, deadLetterSuffix, concurrency)
     override fun createClient(): ClientTransport = KafkaClient(brokers)
 }
 
@@ -51,19 +57,24 @@ class KafkaOptions @JvmOverloads constructor(
  * A failed event is retried (see [HandlerRetry]), then copied to `<topic><deadLetterSuffix>` and committed, so one bad message cannot block
  * the partition. The consumer runs under a supervisor: if it fails, it is closed and created again, and it resumes from the last commit.
  * A group that has never read a topic starts at its END (NestJS `fromBeginning: false`) unless [fromBeginning] is set.
+ *
+ * With [concurrency] above 1, each poll's records are handled in parallel across partitions on a pool of that many threads. Records of
+ * one partition are still handled in order, and the offsets are committed by the consumer's own thread once every partition in the poll is done.
  */
 class KafkaServer @JvmOverloads constructor(
     private val bootstrap: String = "localhost:9092", private val group: String = "kest-service",
-    private val fromBeginning: Boolean = false, private val deadLetterSuffix: String = ".dlq",
+    private val fromBeginning: Boolean = false, private val deadLetterSuffix: String = ".dlq", private val concurrency: Int = 1,
 ) : MicroserviceTransport {
     override val name = "kafka"
     private val running = AtomicBoolean(true)
     private val log = io.kest.core.Logger("KafkaServer")
     @Volatile private var producer: KafkaProducer<String, String>? = null
     @Volatile private var supervisor: io.kest.core.Supervisor? = null
+    @Volatile private var pool: ExecutorService? = null
 
     override fun listen(patterns: Set<String>, handler: (String, MessageMeta) -> Sequence<String>?) {
         val p = producer(bootstrap); producer = p
+        if (concurrency > 1) pool = Executors.newFixedThreadPool(concurrency) { r -> Thread(r, "kafka-worker-$group").apply { isDaemon = true } }
         val assigned = CountDownLatch(1)
         supervisor = io.kest.core.supervisedThread("kafka-consumer-$group", maxRestarts = 20, withinSeconds = 60) {
             val c = consumer(bootstrap, group, if (fromBeginning) "earliest" else "latest")
@@ -78,15 +89,24 @@ class KafkaServer @JvmOverloads constructor(
                 })
                 while (running.get()) {
                     it.heartbeat()
-                    for (r in c.poll(Duration.ofMillis(200))) {
-                        val headers = r.headers().associate { h: Header -> h.key() to String(h.value() ?: ByteArray(0), Charsets.UTF_8) }
-                        val meta = MessageMeta(name, KafkaContext(r.topic(), r.partition(), r.offset(), r.key(), headers))
-                        val resp = try { handler(r.value(), meta) } catch (e: Throwable) { log.error("handler failed: $e"); null }
-                        // the answer goes out before the offset is committed: a crash in between means the request is handled again, never lost
-                        val replyTo = if (resp != null) Envelope.parse(r.value()).replyTo else null
-                        if (resp != null && replyTo != null) resp.forEach { answer -> runCatching { p.send(ProducerRecord(replyTo, r.key(), answer)).get(10, TimeUnit.SECONDS) } }
-                        if (!meta.succeeded) runCatching { p.send(ProducerRecord(r.topic() + deadLetterSuffix, r.key(), r.value())).get(10, TimeUnit.SECONDS) }
-                        c.commitSync(mapOf(TopicPartition(r.topic(), r.partition()) to OffsetAndMetadata(r.offset() + 1)))
+                    val records = c.poll(Duration.ofMillis(200))
+                    val workers = pool
+                    if (workers == null) {
+                        for (r in records) {
+                            deliver(r, handler, p)
+                            c.commitSync(mapOf(TopicPartition(r.topic(), r.partition()) to OffsetAndMetadata(r.offset() + 1)))
+                        }
+                    } else if (!records.isEmpty) {
+                        // one task per partition keeps that partition's records in order; the partitions run side by side
+                        val tasks = records.partitions().map { tp ->
+                            workers.submit(Callable {
+                                var next = -1L
+                                for (r in records.records(tp)) { deliver(r, handler, p); next = r.offset() + 1 }
+                                tp to next
+                            })
+                        }
+                        val commits = tasks.map { it.get() }.filter { it.second >= 0 }.associate { (tp, next) -> tp to OffsetAndMetadata(next) }
+                        if (commits.isNotEmpty()) c.commitSync(commits)
                     }
                 }
             } finally { runCatching { c.close(Duration.ofSeconds(2)) } }
@@ -94,7 +114,18 @@ class KafkaServer @JvmOverloads constructor(
         check(assigned.await(60, TimeUnit.SECONDS)) { "Kafka consumer did not get partitions assigned" }
     }
 
-    override fun close() { running.set(false); supervisor?.stop(); runCatching { producer?.close(Duration.ofSeconds(2)) } }
+    /** Handles one record: the handler, the answer (if it asked for one), and the dead letter (if it failed for good). Does not commit. */
+    private fun deliver(r: ConsumerRecord<String, String>, handler: (String, MessageMeta) -> Sequence<String>?, p: KafkaProducer<String, String>) {
+        val headers = r.headers().associate { h: Header -> h.key() to String(h.value() ?: ByteArray(0), Charsets.UTF_8) }
+        val meta = MessageMeta(name, KafkaContext(r.topic(), r.partition(), r.offset(), r.key(), headers))
+        val resp = try { handler(r.value(), meta) } catch (e: Throwable) { log.error("handler failed: $e"); null }
+        // the answer goes out before the offset is committed: a crash in between means the request is handled again, never lost
+        val replyTo = if (resp != null) Envelope.parse(r.value()).replyTo else null
+        if (resp != null && replyTo != null) resp.forEach { answer -> runCatching { p.send(ProducerRecord(replyTo, r.key(), answer)).get(10, TimeUnit.SECONDS) } }
+        if (!meta.succeeded) runCatching { p.send(ProducerRecord(r.topic() + deadLetterSuffix, r.key(), r.value())).get(10, TimeUnit.SECONDS) }
+    }
+
+    override fun close() { running.set(false); supervisor?.stop(); pool?.shutdownNow(); runCatching { producer?.close(Duration.ofSeconds(2)) } }
 }
 
 class KafkaClient @JvmOverloads constructor(private val bootstrap: String = "localhost:9092") : ClientTransport {
