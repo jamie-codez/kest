@@ -160,7 +160,7 @@ internal class Gateway(
         val h = handlers[event] ?: throw UnknownEventException(event)
         val args = arrayOfNulls<Any?>(h.method.params.size)
         return runSuspend {
-            pipeline.run(h, handshake, codec, type = "ws") { ctx ->
+            pipeline.run(h, handshake, codec, type = "ws", data = dataJson, transportContext = client) { ctx ->
                 var payloadUsed = false
                 h.method.params.forEachIndexed { i, p ->
                     args[i] = when {
