@@ -93,7 +93,3 @@ object PostgresDialect : SqlDialect {
     override fun isDuplicateKey(e: SQLException) = e.sqlState == "23505"
 }
 
-/** `postgres("main", "jdbc:postgresql://localhost/app", user = "app", password = "secret")` inside `Orm { ... }`. */
-@JvmOverloads
-fun Orm.Builder.postgres(name: String, url: String, user: String? = null, password: String? = null, poolSize: Int = 10) =
-    add(SqlDatastore.create(name, PostgresDialect, url, user, password, poolSize))
