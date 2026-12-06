@@ -24,8 +24,10 @@ Kest follows the NestJS microservices model. This table lists each NestJS featur
 | `ClientsModule.register`, `registerAsync` | `ClientsModule.register`, `registerAsync` | done |
 | `RpcException` with an error object | `RpcException(message, status, error)` | done |
 | Pipes, guards, interceptors and exception filters on handlers | the same pipeline as HTTP, with the message as the request | done |
+| `ArgumentsHost`, `switchToRpc().getData()` and `getContext()`, `getType()` | `ExecutionContext` implements `ArgumentsHost`; `getType()` is `rpc` for messages | done |
+| Request-scoped guards, interceptors and filters on handlers | `@Injectable(scope = Scope.REQUEST)` classes are built per message | done (pipes and handler classes are not request-scoped) |
 | `retryAttempts`, `retryDelay` | the same names on each options class | done |
-| Kafka `groupId`, `fromBeginning`, `run` options | `groupId`, `fromBeginning`; manual commits, dead-letter topic | done |
+| Kafka `groupId`, `fromBeginning`, `run` options | `groupId`, `fromBeginning`, `concurrency` (partitions in parallel, JVM extra); manual commits, dead-letter topic | done |
 | RabbitMQ `noAck`, `prefetchCount`, `queueOptions` | acknowledgement by hand, `prefetch`, dead-letter exchange | done |
 | NATS `queue` | `queue` | done |
 | `serializer` and `deserializer` per transport | not yet: the envelope is the NestJS JSON format | gap |

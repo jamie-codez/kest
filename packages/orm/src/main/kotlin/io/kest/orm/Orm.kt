@@ -30,7 +30,33 @@ class Orm private constructor(
         /** Create missing tables / collections as repositories start (like TypeORM `synchronize`). For development; use migrations in production. */
         var synchronize: Boolean = false
 
-        /** What database plugins call from their builder functions. */
+        /** Connections written with `postgres(...)`, `mysql(...)` or `mongo(...)`, which become datastores when the `Orm` is built. */
+        internal val pending = ArrayList<DatabaseSettings>()
+
+        /** `postgres("main", "jdbc:postgresql://localhost/app", user = "app", password = "secret")`. Needs the `orm-postgres` artifact. */
+        @JvmOverloads
+        fun postgres(name: String, url: String, user: String? = null, password: String? = null, poolSize: Int = 10) {
+            pending += DatabaseSettings("postgres", name, url, user, password, poolSize)
+        }
+
+        /** `mysql("reports", "jdbc:mysql://localhost/reports", user = "ro", password = "secret")`. Needs the `orm-mysql` artifact. */
+        @JvmOverloads
+        fun mysql(name: String, url: String, user: String? = null, password: String? = null, poolSize: Int = 10) {
+            pending += DatabaseSettings("mysql", name, url, user, password, poolSize)
+        }
+
+        /** `mongo("events", "mongodb://localhost:27017/?replicaSet=rs0", database = "events")`. Needs the `orm-mongo` artifact. */
+        @JvmOverloads
+        fun mongo(name: String, uri: String, database: String, transactions: Boolean = true) {
+            pending += DatabaseSettings("mongo", name, uri, database = database, transactions = transactions)
+        }
+
+        /** NestJS `TypeOrmModule.forRoot({ type, host, ... })`: a connection from its typed options, see [DataSourceOptions]. */
+        fun dataSource(options: DataSourceOptions) {
+            pending += options.toSettings()
+        }
+
+        /** What database plugins call to add a datastore they built themselves. */
         fun add(store: Datastore) {
             if (stores.put(store.name, store) != null) throw OrmException("Two connections are named '${store.name}'")
         }
@@ -90,7 +116,15 @@ class Orm private constructor(
         const val DEFAULT = "default"
         operator fun invoke(configure: Builder.() -> Unit): Orm {
             val b = Builder().apply(configure)
-            b.stores.values.forEach { it.synchronize = b.synchronize }
+            if (b.pending.isNotEmpty()) {
+                val providers = java.util.ServiceLoader.load(DatastoreProvider::class.java).toList()
+                for (settings in b.pending) {
+                    val provider = providers.firstOrNull { it.kind == settings.kind }
+                        ?: throw OrmException("No driver for ${settings.kind} connections (\"${settings.name}\"). Add the orm-${settings.kind} artifact to your dependencies.")
+                    b.add(provider.create(settings).also { if (settings.synchronize) it.synchronize = true })
+                }
+            }
+            b.stores.values.forEach { it.synchronize = b.synchronize || it.synchronize }
             b.queryCaches.keys.firstOrNull { it !in b.stores }?.let {
                 throw OrmException("queryCache(\"$it\") names no connection. Configured: ${b.stores.keys.joinToString().ifEmpty { "none" }}")
             }

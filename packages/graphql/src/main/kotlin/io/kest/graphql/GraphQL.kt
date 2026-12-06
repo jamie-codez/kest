@@ -180,8 +180,12 @@ fun HttpConfig.useGraphQL(configure: GraphQLOptions.() -> Unit) {
         val guards = (b.handlers.guards + b.method.guards).distinct()
         if (guards.isEmpty()) return
         val http = env.graphQlContext.get<HttpContext>("kest.http") ?: throw UnauthorizedException("Authentication required")
-        val exec = ExecutionContext(http, b.owner, b.method.name, b.method.metadata, b.handlers.metadata)
-        for (g in guards) if (!guardOf(g).canActivate(exec)) throw ForbiddenException("Forbidden resource")
+        val exec = ExecutionContext(http, b.owner, b.method.name, b.method.metadata, b.handlers.metadata, type = "graphql")
+        for (g in guards) {
+            // a request-scoped guard is built for this request, from the request's scope, as the HTTP route pipeline does
+            val guard = if (container.isRequestScopedType(g)) http.scope.get(g as kotlin.reflect.KClass<Any>) as Guard else guardOf(g)
+            if (!guard.canActivate(exec)) throw ForbiddenException("Forbidden resource")
+        }
     }
     fun fetcher(b: BoundMethod<*>, parent: Boolean) = DataFetcher<Any?> { env ->
         val base: () -> Any? = { runSuspend { guard(b, env); b.invoke(*arguments(b.method, env, parent)) }.takeIf { it != Unit } }

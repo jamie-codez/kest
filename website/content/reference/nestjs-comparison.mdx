@@ -15,7 +15,7 @@ Test modules: `examples/store-api`, `java-api`, `parity`, `microservices-tests`,
 | `@Req()`, `@Res()`, `@Res({ passthrough: true })` | `@Request`, `@Response`, `@Response(passthrough = true)` with `RawResponse` | Done |
 | `@HttpCode`, `@Header`, `@Redirect` | `@HttpCode`, `@SetHeader`, `@Redirect` | Done |
 | Providers, constructor injection | `@Injectable`, checked at build time | Done |
-| Modules, `imports`/`exports`, global modules | `@Module`, `global = true` | Done (one provider per type across the app, not per module) |
+| Modules, `imports`/`exports`, global modules | `@Module`, `global = true` | Done: dynamic metadata merges with the class's `@Module`, `forRoot` twice gives two modules, `ConfigurableModuleBuilder`, re-exports, a root from metadata. Open: a module class with constructor parameters is not built by the container, and a dynamic module is global by default (a dynamic module's miss looks at the whole app) |
 | Middleware | `Middleware`, `useMiddleware(forRoutes, exclude)`, `NestModule.configure` with `MiddlewareConsumer` (`apply`, `forRoutes` by controller or `RouteInfo`, `exclude`) | Done |
 | Exception filters, `@Catch`, `@UseFilters` | `ExceptionFilter`, `@UseFilters` | Done |
 | Pipes: `ValidationPipe`, `Parse*Pipe`, `DefaultValuePipe`, custom | typed binding, `@Query(defaultValue)`, `ValidationPipe`, `Pipe`, `@UsePipes`, `ParseIntPipe` and friends bound per parameter, `@AppPipe` | Done (Parse pipes have no `errorHttpStatusCode`) |
@@ -30,12 +30,12 @@ Test modules: `examples/store-api`, `java-api`, `parity`, `microservices-tests`,
 | Custom providers: `useValue`, `useFactory`, `useExisting`, `useClass` | `override<T>()`, `provide<T> { }`, `alias<A, B>()`, `@Injectable(binds)` | Done |
 | Injection tokens, `@Inject()` | `Token<T>`, `@Inject("name")` | Done |
 | Async providers | `provideAsync { future }`, `provideSuspend { }` with a timeout | Done |
-| Dynamic modules (`forRoot`, `register`, `forFeature`) | `DynamicModule`, `forRoot { }` / `register { }`, `imports`, `exports` (checked at start-up) | Done (no `forFeature`); `ConfigModule.forRoot` may be imported only once, where NestJS allows it many times |
-| Injection scopes | `SINGLETON`, `TRANSIENT`, `REQUEST` with bubbling | Partial (request scope for HTTP only; guards and interceptors stay singletons) |
+| Dynamic modules (`forRoot`, `register`, `forFeature`) | `DynamicModule`, `forRoot { }` / `register { }`, `imports`, `exports` (checked at start-up, including repository tokens); `ConfigModule.forFeature` and `OrmModule.forFeature` (SQL and MongoDB repositories) | Done (`@InjectRepository` also works without `forFeature`, which NestJS does not allow); `ConfigModule.forRoot` may be imported only once, where NestJS allows it many times |
+| Injection scopes | `SINGLETON`, `TRANSIENT`, `REQUEST` with bubbling | Partial (request scope for HTTP and for guards, interceptors and filters on every transport; pipes and message handler classes are not request-scoped) |
 | Circular dependencies, `forwardRef` | `by inject()` | Done |
 | Module reference (`ModuleRef.get/resolve/create`) | `Container`: `get`, `resolve`, `create` | Done |
-| Lazy-loading modules | | Missing |
-| Execution context, `ArgumentsHost` | `ExecutionContext` with annotations of handler and controller | Partial (HTTP-centred; guards on other transports get the message as an HTTP-like request) |
+| Lazy-loading modules, `LazyModuleLoader` | `LazyModuleLoader.load(Module::class)`, `container.load(...)` | Partial (services only: controllers, routes and message handlers of a module loaded later are not registered) |
+| Execution context, `ArgumentsHost` | `ExecutionContext` with annotations of handler and controller; `getType()`, `getArgs()`, `switchToHttp/Rpc/Ws` | Done (pipes do not get the context: `Pipe.transform` takes the value and its metadata only) |
 | Lifecycle events (five hooks) | same names | Done |
 | Discovery service | `methodsWith<A>()`, `classesWith<A>()` | Done |
 | Platform agnosticism | `HttpAdapter` SPI: Netty (default), JDK | Done |
@@ -51,6 +51,7 @@ Test modules: `examples/store-api`, `java-api`, `parity`, `microservices-tests`,
 | Database: TypeORM, `@InjectRepository` | `orm`: `@InjectRepository(Entity::class, "ds")` with `Repository<T>` (SQL) and `MongoRepository<T>`, entities, `@CreateDate`/`@UpdateDate`/soft delete, `@Column` options, `@Index`, derived queries, relations (foreign keys and junction tables), cascades, orphan removal, lazy loading, join fetch, `@Transactional`, generated migrations | Done on PostgreSQL, MySQL, MongoDB |
 | Mongo (Mongoose) | `orm-mongo` shares the entity model; MongoDB migrations (indexes, collections) | Partial (no schemas or middleware) |
 | Validation | `validation`: constraints, **groups**, **custom constraints**, `@Valid` | Done |
+| Mapped types: `PartialType`, `PickType`, `OmitType`, `IntersectionType` | `@MappedType(MappedKind.PARTIAL, of = [...], name = "...")` on a marker interface; the processor writes the data class | Done (Kotlin sources only; default values are not copied) |
 | Caching | `cache`: service, interceptor, `@Cacheable`/`@CachePut`/`@CacheEvict`; memory, Caffeine, file, Redis, Memcached, layered | Done |
 | Serialization (`class-transformer`, `ClassSerializerInterceptor`) | `@Exclude`, `@Expose` (name, groups), `@Transform`, `@SerializeGroups`, `ClassSerializerInterceptor` | Done (Jackson codec) |
 | Versioning | `enableVersioning` URI, header, media type | Done |
@@ -87,7 +88,7 @@ Test modules: `examples/store-api`, `java-api`, `parity`, `microservices-tests`,
 | GraphQL code-first, federation | | Missing |
 | WebSocket gateways, rooms, guards and pipes on messages | `websocket` (Netty) | Partial (plain WebSocket; rooms per instance) |
 | Socket.IO adapter | the same gateways answer Socket.IO v4 (namespaces, acks, rooms) over the WebSocket transport | Partial (no long polling, no binary, no Redis adapter) |
-| Microservices: TCP, Redis, NATS, MQTT, RabbitMQ, Kafka | `microservices` and one package per broker, same handler model | Partial (single reply per request; single-broker restarts tested, cluster failover not; NestJS interop untested) |
+| Microservices: TCP, Redis, NATS, MQTT, RabbitMQ, Kafka | `microservices` and one package per broker, same handler model; `KafkaOptions.concurrency` handles partitions side by side | Partial (single reply per request; single-broker restarts tested, cluster failover not; NestJS interop untested) |
 | gRPC | `microservices-grpc`: four call types, metadata, guards, **TLS and mutual TLS** | Partial (no reflection or health service; Wire version pinned) |
 | Hybrid applications | `http` plus `microservice(...)` on one container | Done |
 
@@ -170,6 +171,7 @@ The controller and the guard are checked by `MigrationDocsTest`, which sends req
 
 - Compile-time module graph and route, validator and ORM generation (KSP): wiring mistakes fail the build; no runtime reflection.
 - Handlers run on virtual threads in parallel, jobs and messages likewise; one process can use every core, and processes can still be added. See the concurrency page.
+- Kafka consumers can handle the partitions of a poll side by side (`KafkaOptions.concurrency`), keeping each partition in order and committing offsets only after every record of the poll is handled. NestJS handles one message at a time per consumer.
 - Java support: records, plain classes and Java annotations as entities, DTOs, controllers and guards (`examples/java-api`).
 - One generated entity mapper serves SQL and MongoDB; several databases in one app; atomic writes, `@Version`, `@Unique`.
 - A watchdog that catches `@NonBlocking` handlers that block.

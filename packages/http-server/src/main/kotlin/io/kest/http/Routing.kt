@@ -486,20 +486,21 @@ class HttpApplication(
 
     init {
         options.filters.forEach(::wire)
-        val cache = HashMap<KClass<*>, Any>()
-        fun <T : Any> get(type: KClass<out T>, what: String): T { @Suppress("UNCHECKED_CAST") return cache.getOrPut(type) { resolve(type, what).also(::wire) } as T }
+        // one item per declaring provider and class: two modules' controllers that name the same class each get their own module's item
+        val cache = HashMap<Pair<ProviderDef?, KClass<*>>, Any>()
+        fun <T : Any> get(type: KClass<out T>, what: String, provider: ProviderDef? = null): T { @Suppress("UNCHECKED_CAST") return cache.getOrPut(provider to type) { container.pipelineItem(type, what, provider).also(::wire) } as T }
 
         val moduleOf = java.util.IdentityHashMap<ProviderDef, KClass<*>>().also { m -> container.modules.forEach { mod -> mod.controllers.forEach { m[it] = mod.type } } }
         val all = container.controllerDefs().flatMap { def ->
             val modulePath = moduleOf[def]?.let { options.modulePaths[it] } ?: ""
             val perRequest = container.isRequestScoped(def)
-            @Suppress("UNCHECKED_CAST") val instance: Any = if (perRequest) Unit else container.get(def.type as KClass<Any>)
+            val instance: Any = if (perRequest) Unit else container.instance(def)   // this module's own instance, not the first one of its class
             def.attachments.filterIsInstance<HttpController>().flatMap { http ->
                 http.routes.flatMap { r ->
-                    val guards = (globalGuards + (http.guards + r.guards).map { get<Guard>(it, "Guard") }).distinct()
-                    val interceptors = (options.interceptors + (http.interceptors + r.interceptors).map { get<Interceptor>(it, "Interceptor") }).distinct()
-                    val filters = ((r.filters + http.filters).map { get<ExceptionFilter>(it, "Filter") } + options.filters).distinct()   // most specific first
-                    val pipes = (globalPipes + (http.pipes + r.pipes).map { get<Pipe>(it, "Pipe") }).distinct()
+                    val guards = (globalGuards + (http.guards + r.guards).map { get<Guard>(it, "Guard", def) }).distinct()
+                    val interceptors = (options.interceptors + (http.interceptors + r.interceptors).map { get<Interceptor>(it, "Interceptor", def) }).distinct()
+                    val filters = ((r.filters + http.filters).map { get<ExceptionFilter>(it, "Filter", def) } + options.filters).distinct()   // most specific first
+                    val pipes = (globalPipes + (http.pipes + r.pipes).map { get<Pipe>(it, "Pipe", def) }).distinct()
                     val versions = r.versions.ifEmpty { http.versions }
                     val base = joinPaths(modulePath, joinPaths(http.basePath, r.path))
                     val templates = if (versioning?.type == VersioningType.URI && versions.isNotEmpty())
@@ -567,7 +568,18 @@ class HttpApplication(
     }
 
     private suspend fun dispatch(request: HttpRequest): HttpResponse {
-        val synthetic = { ExecutionContext(HttpContext(request, emptyMap(), codec, globalPipes), Unit::class, "", emptyList(), emptyList()) }
+        // an error with no route (404, 405) still runs the application's filters, so the context has the request scope a matched route has:
+        // a request-scoped filter is built for this request, and its scope is closed when the response is made
+        val ctx = HttpContext(request, emptyMap(), codec, globalPipes) { container.newRequestScope() }
+        try {
+            return dispatchIn(request, ctx)
+        } finally {
+            ctx.disposeScope()
+        }
+    }
+
+    private suspend fun dispatchIn(request: HttpRequest, ctx: HttpContext): HttpResponse {
+        val synthetic = { ExecutionContext(ctx, Unit::class, "", emptyList(), emptyList()) }
         return when (val m = router.match(request.method, request.path)) {
             is Match.Found -> {
                 val route = pick(m.route, request)

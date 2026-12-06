@@ -2,7 +2,6 @@ package store
 
 import io.kest.orm.*
 import io.kest.orm.mongo.MongoDatastore
-import io.kest.orm.mongo.mongo
 import org.junit.jupiter.api.Assumptions.assumeTrue
 import org.junit.jupiter.api.Test
 import kotlin.test.*

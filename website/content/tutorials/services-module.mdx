@@ -1,0 +1,51 @@
+---
+title: "Feature modules in one import"
+description: "Mail, an HTTP client and a Redis-backed queue are configured in one configurable module, and the application imports that one module."
+---
+{/* gen-pages */}
+
+## What you build
+
+The NestJS `imports: [MailerModule.forRoot(...), HttpModule..., BullModule.forRoot(...)]` list, written as one configurable object. The application imports the object, and gets all three services.
+
+## The code
+
+Everything is in `examples/tutorials/src/main/kotlin/tutorials/servicesmodule/`.
+
+- `AppServices.kt`: the configurable object, and the application module that imports it.
+- `src/test/kotlin/tutorials/servicesmodule/AppServicesTest.kt`: the three services are available after the import.
+
+```kotlin
+@Module object AppServices : ConfigurableModule {
+    override fun definition(): DynamicModule = DynamicModule.create(AppServices::class) {
+        imports(
+            MailerModule.forRoot { host = "localhost"; port = 51025 },
+            HttpClientModule.forRoot { baseUrl = "http://localhost:51025" },
+            QueueModule.forRoot { store = RedisQueueStore("localhost", 56379, "tutorial:") },
+        )
+    }
+}
+
+@Module(imports = [AppServices::class]) class AppServicesApp
+```
+
+## What the test proves
+
+- `MailerService`, `HttpClientService` and `QueueService` are all available from one import.
+
+The test needs Redis on port 56379 (`tools/test-infra.sh up brokers`). Mail and HTTP do not connect at start-up, so they need nothing running.
+
+## Run it
+
+```bash
+./gradlew :examples:tutorials:test --tests 'tutorials.servicesmodule.*'
+```
+
+The test starts the application on a random port and talks to it over real HTTP. It needs no external service unless the tutorial says so.
+
+
+## Read more
+
+- [Tutorials overview](/docs/tutorials/overview)
+- [Validation](/docs/http/validation)
+- [Security](/docs/security/authentication)

@@ -1,0 +1,59 @@
+---
+title: "Modular monolith"
+description: "One deployable application made of modules with clear edges: each module exports only what others may use, and billing reacts to orders without importing them."
+---
+{/* gen-pages */}
+
+## What you build
+
+Users, Inventory, Orders and Billing in one application. Users and Inventory export their services. Orders imports both, so it can call them. Billing does not import Orders at all: it listens for the `order.placed` event. The only thing that crosses from Orders to Billing is the event.
+
+## The code
+
+Everything is in `examples/tutorials/src/main/kotlin/tutorials/modularmonolith/`.
+
+- `Monolith.kt`: the four modules, each with its providers and exports, and the application that imports them.
+- `src/test/kotlin/tutorials/modularmonolith/MonolithTest.kt`: one order over HTTP, with the refusals that come from the other modules.
+
+```kotlin
+@Module(providers = [UserDirectory::class], exports = [UserDirectory::class])
+class UsersModule
+
+@Module(
+    imports = [UsersModule::class, InventoryModule::class],
+    providers = [OrderBook::class, OrderService::class],
+    controllers = [OrderController::class],
+)
+class OrdersModule
+
+@Injectable
+class BillingListener(private val invoices: Invoices) {
+    @OnEvent("order.placed")
+    fun invoice(order: Order) { ... }
+}
+```
+
+A module can use only the classes it imports from an exporting module. `OrdersModule` can use `UserDirectory` and `StockLedger`, and nothing in `BillingModule` is visible to it, so the boundary is checked when the application builds.
+
+## What the test proves
+
+- An order is created (201), reserves stock, and Billing issues an invoice for it through the event alone.
+- An unknown user is refused (404), by the Users module.
+- An order for more stock than is left is refused (409), by the Inventory module.
+
+The test needs nothing running.
+
+## Run it
+
+```bash
+./gradlew :examples:tutorials:test --tests 'tutorials.modularmonolith.*'
+```
+
+The test starts the application on a random port and talks to it over real HTTP. It needs no external service unless the tutorial says so.
+
+
+## Read more
+
+- [Tutorials overview](/docs/tutorials/overview)
+- [Validation](/docs/http/validation)
+- [Security](/docs/security/authentication)

@@ -42,7 +42,7 @@ A singleton that depends on a request-scoped provider becomes request-scoped its
 <Callout type="note">Providers are shared by many threads at once. See [Concurrency model](/docs/concurrency).</Callout>
 
 <Callout type="gap" title="Limits">
-Request scope works for HTTP only, and guards and interceptors stay singletons. A type has one provider across the whole application (not one per module as in NestJS).
+Request scope applies to HTTP requests. A guard, interceptor or exception filter declared with `Scope.REQUEST` is built for each request on every transport (HTTP, microservice messages, WebSocket messages, GraphQL), so it can take the request in its constructor. Message handler classes (`@MessagePattern`, `@EventPattern`) are bound to one instance at start-up, so they cannot be request-scoped.
 </Callout>
 
 ## Tokens: injecting things that are not classes

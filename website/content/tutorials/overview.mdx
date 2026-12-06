@@ -1,6 +1,6 @@
 ---
 title: "Tutorials"
-description: "Fifteen NestJS tutorials rebuilt with Kest, each a runnable package with a test that runs it over HTTP, sockets or a broker."
+description: "Nineteen NestJS tutorials rebuilt with Kest, each a runnable package with a test that runs it over HTTP, sockets or a broker."
 ---
 {/* gen-pages */}
 
@@ -22,8 +22,12 @@ Each tutorial follows a NestJS tutorial: the same application, built with Kest. 
 | 13 | [AI chat backend](/docs/tutorials/ai-chat) | `aichat` | nothing (a scripted model) |
 | 14 | [MCP server](/docs/tutorials/mcp-server) | `mcp` | nothing |
 | 15 | [RabbitMQ microservices](/docs/tutorials/rabbitmq-services) | `rabbit` | RabbitMQ on port 55672 |
+| 16 | [Databases with typed options](/docs/tutorials/databases) | `databases` | MySQL 53306, PostgreSQL 55432, MongoDB 57017 |
+| 17 | [Feature modules in one import](/docs/tutorials/services-module) | `servicesmodule` | Redis on port 56379 |
+| 18 | [Event-driven microservices](/docs/tutorials/event-driven-microservices) | `eventdriven` | Redis on port 56379 |
+| 19 | [Modular monolith](/docs/tutorials/modular-monolith) | `modularmonolith` | nothing |
 
-Start the test containers with `tools/test-infra.sh up brokers` (RabbitMQ) and `tools/test-infra.sh up db` (MongoDB). A tutorial whose service is not running is skipped, and the test output says why.
+Start the test containers with `tools/test-infra.sh up brokers` (RabbitMQ, Redis) and `tools/test-infra.sh up db` (PostgreSQL, MySQL, MongoDB). A tutorial whose service is not running is skipped, and the test output says why.
 
 ## Where NestJS and Kest differ
 

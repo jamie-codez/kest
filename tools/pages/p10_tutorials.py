@@ -31,7 +31,7 @@ The test starts the application on a random port and talks to it over real HTTP.
 """
     page(f"tutorials/{slug}", title, desc, body + more(("Tutorials overview", "tutorials/overview"), ("Validation", "http/validation"), ("Security", "security/authentication")))
 
-page("tutorials/overview", "Tutorials", "Fifteen NestJS tutorials rebuilt with Kest, each a runnable package with a test that runs it over HTTP, sockets or a broker.", f"""
+page("tutorials/overview", "Tutorials", "Nineteen NestJS tutorials rebuilt with Kest, each a runnable package with a test that runs it over HTTP, sockets or a broker.", f"""
 Each tutorial follows a NestJS tutorial: the same application, built with Kest. Every one is a package under `examples/tutorials/src/main/kotlin/tutorials/` with a test under `src/test/kotlin/tutorials/` that runs it. 
 | # | Tutorial | Package | Needs |
 |---|---|---|---|
@@ -50,8 +50,12 @@ Each tutorial follows a NestJS tutorial: the same application, built with Kest. 
 | 13 | [AI chat backend](/docs/tutorials/ai-chat) | `aichat` | nothing (a scripted model) |
 | 14 | [MCP server](/docs/tutorials/mcp-server) | `mcp` | nothing |
 | 15 | [RabbitMQ microservices](/docs/tutorials/rabbitmq-services) | `rabbit` | RabbitMQ on port 55672 |
+| 16 | [Databases with typed options](/docs/tutorials/databases) | `databases` | MySQL 53306, PostgreSQL 55432, MongoDB 57017 |
+| 17 | [Feature modules in one import](/docs/tutorials/services-module) | `servicesmodule` | Redis on port 56379 |
+| 18 | [Event-driven microservices](/docs/tutorials/event-driven-microservices) | `eventdriven` | Redis on port 56379 |
+| 19 | [Modular monolith](/docs/tutorials/modular-monolith) | `modularmonolith` | nothing |
 
-Start the test containers with `tools/test-infra.sh up brokers` (RabbitMQ) and `tools/test-infra.sh up db` (MongoDB). A tutorial whose service is not running is skipped, and the test output says why.
+Start the test containers with `tools/test-infra.sh up brokers` (RabbitMQ, Redis) and `tools/test-infra.sh up db` (PostgreSQL, MySQL, MongoDB). A tutorial whose service is not running is skipped, and the test output says why.
 
 ## Where NestJS and Kest differ
 
@@ -403,3 +407,96 @@ The API reaches billing through the `Clients` registry by name, so the controlle
 - The cancellation event reaches billing's handler.
 
 The test needs RabbitMQ on port 55672 (`tools/test-infra.sh up brokers`). Without it the test is skipped.""")
+
+tutorial("databases", "Databases with typed options", "Configure MySQL, PostgreSQL and MongoDB the way TypeOrmModule.forRoot does, then put every connection in one configurable module.", "tutorials.databases",
+ "A datasource written as typed options, with the fields NestJS uses (`type`, `host`, `port`, `username`, `password`, `database`, `synchronize`). Then one configurable module that holds every connection, the block form and the typed form mixed, and is imported by name.",
+ """- `Databases.kt`: `PrimaryDatabase` (typed options for MySQL), `AllDatabases` (PostgreSQL, MongoDB and a typed MySQL), and the two application modules that import them.
+- `src/test/kotlin/tutorials/databases/DatabasesTest.kt`: each configuration starts its connections.""",
+ """```kotlin
+@Module object PrimaryDatabase : ConfigurableModule {
+    override fun definition() = OrmModule.forRoot(
+        DataSourceOptions(DatabaseType.MYSQL, host = "localhost", port = 53306, username = "root", password = "kest",
+            database = "kest", synchronize = true, url = "jdbc:mysql://localhost:53306/kest?allowPublicKeyRetrieval=true&useSSL=false"),
+    )
+}
+
+@Module(imports = [AllDatabases::class]) class AllDatabasesApp
+```
+
+An annotation cannot call a function, so the call sits in a `ConfigurableModule` object, and the `@Module` names the object in `imports`. The `url` is only needed for a driver option the fields do not cover.""",
+ """- Typed options start a MySQL connection named `default`.
+- One configurable module starts the PostgreSQL, MongoDB and MySQL connections together, each under its name.
+
+The test needs the databases of `tools/test-infra.sh up db`. Without them it is skipped.""")
+
+tutorial("services-module", "Feature modules in one import", "Mail, an HTTP client and a Redis-backed queue are configured in one configurable module, and the application imports that one module.", "tutorials.servicesmodule",
+ "The NestJS `imports: [MailerModule.forRoot(...), HttpModule..., BullModule.forRoot(...)]` list, written as one configurable object. The application imports the object, and gets all three services.",
+ """- `AppServices.kt`: the configurable object, and the application module that imports it.
+- `src/test/kotlin/tutorials/servicesmodule/AppServicesTest.kt`: the three services are available after the import.""",
+ """```kotlin
+@Module object AppServices : ConfigurableModule {
+    override fun definition(): DynamicModule = DynamicModule.create(AppServices::class) {
+        imports(
+            MailerModule.forRoot { host = "localhost"; port = 51025 },
+            HttpClientModule.forRoot { baseUrl = "http://localhost:51025" },
+            QueueModule.forRoot { store = RedisQueueStore("localhost", 56379, "tutorial:") },
+        )
+    }
+}
+
+@Module(imports = [AppServices::class]) class AppServicesApp
+```""",
+ """- `MailerService`, `HttpClientService` and `QueueService` are all available from one import.
+
+The test needs Redis on port 56379 (`tools/test-infra.sh up brokers`). Mail and HTTP do not connect at start-up, so they need nothing running.""")
+
+tutorial("event-driven-microservices", "Event-driven microservices", "An API publishes one order event over Redis, and two services that listen for it each react on their own.", "tutorials.eventdriven",
+ "Three applications: an HTTP API, an inventory service and a notifications service. The API publishes `order.placed` once. Inventory reserves stock and notifications records a message. Neither service calls the other, and the API does not know who is listening.",
+ """- `Shop.kt`: the two event services (`@EventPattern` handlers), the API controller and its module, and the helpers that start each one.
+- `src/test/kotlin/tutorials/eventdriven/ShopTest.kt`: one order over HTTP reaches both services.""",
+ """```kotlin
+@Handler
+class InventoryHandler(private val stock: Stock) {
+    @EventPattern("order.placed")
+    fun reserve(event: OrderPlaced) { stock.reserved += event.orderId }
+}
+
+fun apiApp(redis: RedisOptions): Container = Kest.create<ApiModule> {
+    import(ClientsModule.register { client("events", redis) })
+}
+```
+
+Both services listen on the same Redis channel, so each event is delivered to each of them. Adding a third listener needs no change to the API.""",
+ """- A `POST /orders` is accepted (202) and the event is published.
+- Inventory reserves the order, and notifications records it, within a few seconds.
+
+The test needs Redis on port 56379 (`tools/test-infra.sh up brokers`). Without it the test is skipped.""")
+
+tutorial("modular-monolith", "Modular monolith", "One deployable application made of modules with clear edges: each module exports only what others may use, and billing reacts to orders without importing them.", "tutorials.modularmonolith",
+ "Users, Inventory, Orders and Billing in one application. Users and Inventory export their services. Orders imports both, so it can call them. Billing does not import Orders at all: it listens for the `order.placed` event. The only thing that crosses from Orders to Billing is the event.",
+ """- `Monolith.kt`: the four modules, each with its providers and exports, and the application that imports them.
+- `src/test/kotlin/tutorials/modularmonolith/MonolithTest.kt`: one order over HTTP, with the refusals that come from the other modules.""",
+ """```kotlin
+@Module(providers = [UserDirectory::class], exports = [UserDirectory::class])
+class UsersModule
+
+@Module(
+    imports = [UsersModule::class, InventoryModule::class],
+    providers = [OrderBook::class, OrderService::class],
+    controllers = [OrderController::class],
+)
+class OrdersModule
+
+@Injectable
+class BillingListener(private val invoices: Invoices) {
+    @OnEvent("order.placed")
+    fun invoice(order: Order) { ... }
+}
+```
+
+A module can use only the classes it imports from an exporting module. `OrdersModule` can use `UserDirectory` and `StockLedger`, and nothing in `BillingModule` is visible to it, so the boundary is checked when the application builds.""",
+ """- An order is created (201), reserves stock, and Billing issues an invoice for it through the event alone.
+- An unknown user is refused (404), by the Users module.
+- An order for more stock than is left is refused (409), by the Inventory module.
+
+The test needs nothing running.""")

@@ -5,9 +5,6 @@ import io.kest.core.Kest
 import io.kest.core.Module
 import io.kest.orm.*
 import io.kest.orm.mongo.MongoRepository
-import io.kest.orm.mongo.mongo
-import io.kest.orm.mysql.mysql
-import io.kest.orm.postgres.postgres
 import io.kest.orm.sql.Repository
 import org.junit.jupiter.api.Assumptions.assumeTrue
 import org.junit.jupiter.api.Test

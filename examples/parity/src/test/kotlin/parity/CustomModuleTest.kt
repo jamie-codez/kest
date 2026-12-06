@@ -136,7 +136,9 @@ class LazyModuleTest {
             assertEquals("late", app.get(LaterService::class).late.hello()); assertEquals(1, LateService.inits.get(), "onModuleInit ran")
             assertTrue(starter.lazy.load(LaterModule::class).isEmpty(), "loading again does nothing"); assertEquals(1, LateService.inits.get())
             assertTrue(app.modules.any { it.type == LaterModule::class })
-            assertFailsWith<DuplicateProviderException> { app.load(DynamicModule(Any::class, listOf(ProviderDef(type = LateService::class, factory = { LateService() })))) }
+            // NestJS: a second module may provide a class that another module provides; each has its own instance (module-scoped providers)
+            app.load(DynamicModule(Any::class, listOf(ProviderDef(type = LateService::class, factory = { LateService() }))))
+            assertNotNull(app.getOrNull(LateService::class), "the application still finds a LateService")
         }
     }
 
