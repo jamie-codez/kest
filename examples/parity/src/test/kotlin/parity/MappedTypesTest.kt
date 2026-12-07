@@ -50,6 +50,13 @@ class MappedSearchController {
     @Post("/search") fun search(@Body dto: SearchPick): String = dto.q.orEmpty()
 }
 
+// two sources that share `label`: the combined type keeps the constraints of both
+data class ShareA(@NotBlank val label: String)
+data class ShareB(@Size(min = 3) val label: String)
+
+@MappedType(MappedKind.INTERSECTION, of = [ShareA::class, ShareB::class], name = "ShareCombined")
+interface ShareCombinedSpec
+
 @Controller("/users")
 class MappedController {
     @Patch("/{id}") fun update(@PathParam("id") id: String, @Body dto: UpdateUser): String =
@@ -57,6 +64,7 @@ class MappedController {
     @Post("/summary") fun summary(@Body dto: UserSummary): String = "${dto.name}<${dto.email}>"
     @Post("/public") fun public(@Body dto: PublicCreateUser): String = "${dto.name} ${dto.age}"
     @Post("/record") fun record(@Body dto: CustomerRecord): String = "${dto.name} ${dto.city}"
+    @Post("/shared") fun shared(@Body dto: ShareCombined): String = dto.label
 }
 
 @Module(imports = [JacksonJsonModule::class, ValidationModule::class], controllers = [MappedController::class, MappedSearchController::class])
@@ -70,6 +78,7 @@ class MappedTypesTest {
                 "absent properties stay null")
             assertEquals(400, s.patch("/users/7", """{"name":""}""").status, "a present blank name is still refused (Size(min = 1))")
             assertEquals(400, s.patch("/users/7", """{"name":"   "}""").status, "a present name of only spaces is refused, as NotBlank refuses it")
+            assertEquals(400, s.patch("/users/7", "{\"name\":\"  \"}").status, "a name of only non-breaking and em spaces is refused too")
             assertEquals(400, s.patch("/users/7", """{"email":"not-an-email"}""").status, "a present invalid email is still refused")
             assertEquals(400, s.patch("/users/7", """{"password":"short"}""").status, "a present short password is still refused")
         }
@@ -109,6 +118,15 @@ class MappedTypesTest {
             val body = """{"name":"Ann","email":"a@b.co","password":"long-enough","age":3,"city":"Oslo","zip":"0150"}"""
             assertEquals("Ann Oslo", s.post("/users/record", body).expectStatus(201).text)
             assertTrue(s.post("/users/record", """{"name":"Ann"}""").status == 400, "the sources' required properties stay required")
+        }
+    }
+
+    @Test fun `IntersectionType keeps the constraints of every source on a property they share`() {
+        Testing.createModule<MappedModule> { }.use { m ->
+            val s = m.startHttp(io.kest.http.netty.NettyHttpAdapter(0)) { usePipes(ValidationPipe::class) }
+            assertEquals(400, s.post("/users/shared", """{"label":"ab"}""").status, "@Size(min = 3) from ShareB still applies")
+            assertEquals(400, s.post("/users/shared", """{"label":"   "}""").status, "@NotBlank from ShareA still applies")
+            assertEquals("abc", s.post("/users/shared", """{"label":"abc"}""").expectStatus(201).text)
         }
     }
 }

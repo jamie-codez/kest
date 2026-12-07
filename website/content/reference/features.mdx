@@ -7,6 +7,12 @@ Entries are listed newest first. See [Changelog](/docs/reference/changelog) for 
 
 ## Unreleased
 
+- **fix(core)**: a dynamic module's `exports` is checked against what it builds. A provider its own `@Module` declares, and a module that only its dynamic import reaches, are accepted; before, start-up refused both. A module class re-exported this way shows the providers of its configured registration too, not only its static exports.
+- **fix(http)**: a request-scoped controller is built from the module that declares its route. Two modules that declare a controller of the same class each serve their own instance.
+- **fix(http, grpc, json-kotlinx)**: a guard or filter on a gRPC unary call reads the request message and the gRPC context through `switchToRpc()`. With the kotlinx codec, a guard reads a decoded payload, not the raw JSON text.
+- **fix(processor)**: a partial `@NotBlank` refuses text of only non-breaking or other Unicode spaces. An intersection keeps the constraints of every source on a property the sources share; two different constraints of one kind on that property are a build error.
+- **fix(orm-mongo)**: a MongoDB connection whose URL names its database (`mongodb://host/app`) needs no `database` option.
+- **fix(microservices-kafka)**: a partition given up in a rebalance has its kept records handled before the consumer lets go of it, then committed, so a new owner does not lose them.
 - **fix(core)**: modules that import each other through `forwardRef` and re-export each other's classes start up. The lookup stops at a module it is already building, and the re-export is still found from the other side.
 - **fix(core)**: a class a module exports is re-exported when it comes from a non-global import, so a module that imports a configurable registration and exports its service makes the service visible to its importers.
 - **fix(core)**: a configurable object whose definition is the dynamic module of its own class registers its controllers once, so its routes are not rejected as duplicates.
