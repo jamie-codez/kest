@@ -115,15 +115,16 @@ class KafkaServer @JvmOverloads constructor(
                         }
                     }
                     override fun onPartitionsAssigned(partitions: Collection<TopicPartition>) {
-                        // fix the start position NOW (it is otherwise worked out lazily at the first poll, after a message sent right after start-up could have gone by)
-                        // A partition with no group commit yet is committed at that position now: if its owner is lost before any record is handled,
-                        // the next owner starts here, not at the end of the partition under the latest reset, and the lost records are read again.
+                        // Fix the start position NOW (it is otherwise worked out lazily at the first poll, after a message sent right after start-up could have gone by).
+                        // A partition with no group commit yet is committed at that position: if its owner is lost before any record is handled, the next
+                        // owner starts here, not at the end of the partition under the latest reset, and the lost records are read again.
+                        // A failed lookup or commit throws out of the poll: the consumer is restarted and the partitions are assigned again. The start-up
+                        // is reported ready only after the start positions are committed. A failed lookup is never taken for "no commit yet".
                         val starts = HashMap<TopicPartition, OffsetAndMetadata>()
                         for (tp in partitions) {
-                            val position = runCatching { c.position(tp) }.getOrNull() ?: continue
-                            if (runCatching { c.committed(setOf(tp))[tp] }.getOrNull() == null) starts[tp] = OffsetAndMetadata(position)
+                            if (c.committed(setOf(tp))[tp] == null) starts[tp] = OffsetAndMetadata(c.position(tp))
                         }
-                        if (starts.isNotEmpty()) runCatching { c.commitSync(starts) }
+                        if (starts.isNotEmpty()) c.commitSync(starts)
                         if (partitions.isNotEmpty()) assigned.countDown()
                     }
                 })
