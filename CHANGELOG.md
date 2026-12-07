@@ -1,3 +1,12 @@
+## [2.0.1](https://github.com/jamie-codez/kest/compare/v2.0.0...v2.0.1) (2026-12-07)
+
+### Bug Fixes
+
+* **microservices-kafka:** a failed start-position lookup or commit is not ready ([70d0177](https://github.com/jamie-codez/kest/commit/70d01772ae759e892eb4830815c72ec280c2209f))
+* **microservices-kafka:** a member that stops answers the requests it has taken ([4dc4c67](https://github.com/jamie-codez/kest/commit/4dc4c671e70f37e4ae23e9c8407cdf0e4434c42a))
+* **microservices-kafka:** a partition with no commit is committed at its start when assigned ([89442ae](https://github.com/jamie-codez/kest/commit/89442ae6bc94a065f21d482171e141b1d6d176e5))
+* **microservices-kafka:** one shutdown budget, and a latch per consumer thread ([035b585](https://github.com/jamie-codez/kest/commit/035b58567cbcec42d244d7d4dc015d260b1f78a9))
+
 ## [2.0.0](https://github.com/jamie-codez/kest/compare/v1.0.0...v2.0.0) (2026-12-07)
 
 ### ⚠ BREAKING CHANGES
