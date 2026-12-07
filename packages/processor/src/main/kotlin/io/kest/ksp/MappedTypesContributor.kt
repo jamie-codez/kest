@@ -14,6 +14,10 @@ import com.google.devtools.ksp.symbol.Variance
  * `io.kest.validation` annotations. PARTIAL makes each property nullable and defaults it to `null`; `@NotBlank` and `@NotEmpty`
  * become `@Size(min = 1)` there, because a validator rejects null for those and an optional field must be allowed to be absent.
  */
+// A character that is not whitespace by Kotlin's `Char.isWhitespace()` or `isSpaceChar()` (what `isBlank()` and `@NotBlank` use): the
+// ASCII and Unicode space separators, line and paragraph separators, and the control characters Java counts as whitespace.
+private const val NOT_WHITESPACE = "[^\\t\\n\\u000B\\f\\r\\u001C-\\u001F\\u0020\\u00A0\\u1680\\u2000-\\u200A\\u2028\\u2029\\u202F\\u205F\\u3000]"
+
 class MappedTypesContributor {
     private val done = HashSet<String>()
     private val marker = "io.kest.core.MappedType"
@@ -75,8 +79,12 @@ class MappedTypesContributor {
                 val byName = LinkedHashMap<String, Member>()
                 for (m in all) {
                     val seen = byName[m.name]
-                    if (seen == null) byName[m.name] = m
-                    else if (render(seen.type, false) != render(m.type, false)) return fail("property ${m.name} has two different types")
+                    if (seen == null) { byName[m.name] = m; continue }
+                    if (render(seen.type, false) != render(m.type, false)) return fail("property ${m.name} has two different types")
+                    // both sources constrain the property, so the combined DTO keeps the constraints of both
+                    val combined = combine(seen.annotations, m.annotations)
+                        ?: return fail("property ${m.name} has two different constraints of one kind in its sources, which the combined DTO cannot keep together")
+                    byName[m.name] = Member(m.name, seen.type, combined)
                 }
                 byName.values.toList()
             }
@@ -95,6 +103,21 @@ class MappedTypesContributor {
         env.codegen.createNewFile(Dependencies(false, *files.toTypedArray()), pkg, name).bufferedWriter().use { it.write(source) }
     }
 
+    /**
+     * The annotations of two sources' copies of one property, each constraint once. Two constraints of one kind that differ (a `@Size` with
+     * another max) cannot both sit on the combined property, so null is returned for them.
+     */
+    private fun combine(a: List<KSAnnotation>, b: List<KSAnnotation>): List<KSAnnotation>? {
+        val out = a.toMutableList()
+        for (ann in b) {
+            val kind = ann.annotationType.resolve().declaration.qualifiedName?.asString()
+            val same = out.firstOrNull { it.annotationType.resolve().declaration.qualifiedName?.asString() == kind }
+            if (same == null) out += ann
+            else if (renderAnnotation(same, false) != renderAnnotation(ann, false)) return null
+        }
+        return out
+    }
+
     /** The annotation as source text, or null when it is not one a DTO keeps (only validation constraints are carried over). */
     private fun renderAnnotation(a: KSAnnotation, partial: Boolean): String? {
         val decl = a.annotationType.resolve().declaration as? KSClassDeclaration ?: return null
@@ -103,14 +126,15 @@ class MappedTypesContributor {
         if (!isConstraint || fqn == validation + "Constraint") return null
         if (partial && (fqn == validation + "NotBlank" || fqn == validation + "NotEmpty")) {
             // A partial property may be null, and NotBlank/NotEmpty reject null, so each becomes a constraint that passes null and still
-            // checks the value: NotBlank rejects text of only whitespace (a pattern that needs one non-whitespace character), NotEmpty
-            // needs one character. The original message and groups are kept, so the rule still belongs to the same validation groups.
+            // checks the value: NotBlank rejects text of only whitespace (a pattern that needs one character that is not whitespace, by the
+            // same set Kotlin's isBlank uses, so non-breaking spaces count too), NotEmpty needs one character. The original message and
+            // groups are kept, so the rule still belongs to the same validation groups.
             val kept = a.arguments.filter { it.name?.asString() == "message" || it.name?.asString() == "groups" }.map { v ->
                 val value = renderValue(v.value) ?: return null
                 "${v.name!!.asString()} = $value"
             }
             return if (fqn == validation + "NotBlank")
-                "@${validation}Pattern(" + (listOf("regex = ${renderValue("[\\s\\S]*\\S[\\s\\S]*")}") + kept).joinToString(", ") + ")"
+                "@${validation}Pattern(" + (listOf("regex = ${renderValue("[\\s\\S]*$NOT_WHITESPACE[\\s\\S]*")}") + kept).joinToString(", ") + ")"
             else "@${validation}Size(" + (listOf("min = 1") + kept).joinToString(", ") + ")"
         }
         val args = a.arguments.map { v ->
