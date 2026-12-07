@@ -99,6 +99,14 @@ class KafkaServer @JvmOverloads constructor(
                         }
                         if (commits.isNotEmpty()) runCatching { c.commitSync(commits) }
                     }
+                    // The consumer no longer owns a lost partition, so its kept records are not handled: the new owner reads them from the last
+                    // commit. The default of this callback is onPartitionsRevoked, which would run handlers on records another consumer gets too.
+                    override fun onPartitionsLost(partitions: Collection<TopicPartition>) {
+                        for (tp in partitions) {
+                            carried.remove(tp)
+                            inFlight.remove(tp)?.let { f -> runCatching { f.get() } }
+                        }
+                    }
                     override fun onPartitionsAssigned(partitions: Collection<TopicPartition>) {
                         // fix the start position NOW (it is otherwise worked out lazily at the first poll, after a message sent right after start-up could have gone by)
                         partitions.forEach { runCatching { c.position(it) } }
