@@ -1,3 +1,9 @@
+## [2.0.2](https://github.com/jamie-codez/kest/compare/v2.0.1...v2.0.2) (2026-12-07)
+
+### Bug Fixes
+
+* **microservices-kafka:** closing commits the batches in flight before the consumer leaves ([b0ade4d](https://github.com/jamie-codez/kest/commit/b0ade4d73b65316ebda2564449eb1e8177885c72))
+
 ## [2.0.1](https://github.com/jamie-codez/kest/compare/v2.0.0...v2.0.1) (2026-12-07)
 
 ### Bug Fixes
