@@ -1,3 +1,47 @@
+## [2.0.0](https://github.com/jamie-codez/kest/compare/v1.0.0...v2.0.0) (2026-12-07)
+
+### ⚠ BREAKING CHANGES
+
+* **orm-postgres,orm-mysql,orm-mongo:** SqlRepositoryModule and MongoRepositoryModule are removed. Use OrmModule.forRoot and forFeature.
+
+### Features
+
+* **core:** module-scoped providers, ConfigurableModuleBuilder and mapped types ([41c72e8](https://github.com/jamie-codez/kest/commit/41c72e8af728fdd221630fe44ea8ff902244bf74))
+* **http:** request-scoped guards, interceptors and filters ([b3f06b1](https://github.com/jamie-codez/kest/commit/b3f06b19c54397972c203b1503b92dca2191af85))
+* **microservices:** injectable handlers, Kafka concurrency and Redis subscription wait ([894c832](https://github.com/jamie-codez/kest/commit/894c83219e07ab9ba7588695dae66143382128ad))
+* **orm-postgres,orm-mysql,orm-mongo:** drivers register as DatastoreProviders ([a2f5285](https://github.com/jamie-codez/kest/commit/a2f52858afc58c839370c7a6b6a328f254806804))
+* **orm:** typed datasource options, ORM drivers as ServiceLoader providers and OrmModule.forFeature ([e8fbfb5](https://github.com/jamie-codez/kest/commit/e8fbfb57d067ad8e4d71d896c2d0f65978ca21bb))
+* **processor:** configurable modules, @Injectable handlers and mapped types in the KSP processor ([33e87c6](https://github.com/jamie-codez/kest/commit/33e87c623dcf10b298e5c711f5473498ea5adecf))
+* **tutorials:** databases, feature modules, event-driven microservices and a modular monolith ([b5a1f7b](https://github.com/jamie-codez/kest/commit/b5a1f7b5521c45ff3ee1e311a7277b3babc981b9))
+* **websocket,graphql:** report the transport type in the execution context ([e6100b9](https://github.com/jamie-codez/kest/commit/e6100b9c9ed542373367d95c2700413a7508e802))
+
+### Bug Fixes
+
+* **cli:** generated ORM code imports only OrmModule ([f5cbe3c](https://github.com/jamie-codez/kest/commit/f5cbe3c95d0ec497d8922db49395e255ab83bfb3))
+* **core:** a circular re-export between modules no longer recurses without end ([9865fcb](https://github.com/jamie-codez/kest/commit/9865fcbf82ce2323a3e6671969303fa8737f2cc0))
+* **core:** a dynamic module's exports are checked against what it builds ([9e7167f](https://github.com/jamie-codez/kest/commit/9e7167fb6a21ba43340285eef7e1ef808e73d6ee))
+* **core:** a re-exported configurable module shows the providers of its configured registration ([99160cb](https://github.com/jamie-codez/kest/commit/99160cbcb4e739a2b6f4e4b3bf0d250984e80e1d))
+* **core:** configured modules get their own providers, and disabled modules register nothing ([3a65e09](https://github.com/jamie-codez/kest/commit/3a65e0951cfd9429779d16112515cd3807167bbf))
+* **core:** re-exports from non-global imports, configurable objects that are their own module, and module-aware lookups ([00bec70](https://github.com/jamie-codez/kest/commit/00bec7026c43ab2d8b60570427c7f0e92ea1fdbb))
+* **graphql:** a request-scoped guard on a resolver is built for each request ([81c8d55](https://github.com/jamie-codez/kest/commit/81c8d55d04056a49a1bf6c44e68bb749fb99a9e5))
+* **graphql:** each subscription has its own request scope ([b708674](https://github.com/jamie-codez/kest/commit/b708674174672c65969400beec372990e88bb120))
+* **http:** a kotlinx codec gives guards a decoded payload, not raw JSON ([d4b79de](https://github.com/jamie-codez/kest/commit/d4b79de6e7759bf0980b47a40e9ce7094bce246e))
+* **http:** a request-scoped controller is built from the module that declares its route ([f18fb2c](https://github.com/jamie-codez/kest/commit/f18fb2c25da13fd57f2faccd8f799d35bd6497ef))
+* **http:** controller guards and filters use their own module, and scoped filters handle 404 and 405 ([520e2fc](https://github.com/jamie-codez/kest/commit/520e2fcea50046621f426483f41e98ce104d732e))
+* **http:** forRoutes middleware matches routes of a dynamic module with its prefix ([552551a](https://github.com/jamie-codez/kest/commit/552551abb7515b13c4aee0e6579130e072da88c9))
+* **http:** routeModule prefixes dynamic modules, and request-scoped items are judged by their module ([e3e3bd8](https://github.com/jamie-codez/kest/commit/e3e3bd8ae49da04ddfeba2885b2dd6c318e12cef))
+* **microservices-grpc:** a guard on a unary call reads the request message and the gRPC context ([4d85cd2](https://github.com/jamie-codez/kest/commit/4d85cd260fbb7d2d90032fcf3ca1434c0a9c5ba3))
+* **microservices-kafka:** a lost partition's kept records are not handled ([6263d34](https://github.com/jamie-codez/kest/commit/6263d349fb8458791f54235137a541f8648c3e59))
+* **microservices-kafka:** kept records of a revoked partition are handled before it is given up ([fa75fe6](https://github.com/jamie-codez/kest/commit/fa75fe631b43e9a4a32d997044295d73c509dd93))
+* **microservices-kafka:** records a poll returns during a batch are handled, not dropped ([8237129](https://github.com/jamie-codez/kest/commit/8237129881c6b3865eca0c6bf6eb5c7c722f6762))
+* **microservices-kafka:** the consumer keeps polling while a parallel batch runs ([f8bec14](https://github.com/jamie-codez/kest/commit/f8bec14cca1ae2d6c9e1188528ba07ef663acc70))
+* **orm-mongo:** a database named only in the URL is used ([af80b68](https://github.com/jamie-codez/kest/commit/af80b68b9f86b71ba6101fbf3d05a29b56f4550f))
+* **orm:** @InjectRepository finds the repository of its own connection ([15352b2](https://github.com/jamie-codez/kest/commit/15352b23a9ab29207b646d592ad5276db1be5ee7))
+* **processor:** constructor defaults hold when a configurable import is not checked at build time ([b09137e](https://github.com/jamie-codez/kest/commit/b09137ee3926f2c5429d2665dd42e36231c6cd26))
+* **processor:** mapped partial DTOs refuse blank names and keep field-target constraints ([7b7108c](https://github.com/jamie-codez/kest/commit/7b7108c8e194c29e3c4d174de504e4e8da62ee1f))
+* **processor:** partial NotBlank refuses Unicode spaces; an intersection keeps every source's constraints ([3b920fe](https://github.com/jamie-codez/kest/commit/3b920fe86211652015ce6cdc7d0e361f20d96049))
+* **websocket:** guards and filters see the message payload and the client ([7d60286](https://github.com/jamie-codez/kest/commit/7d602860f3e7312ade423bc4a2e6fd56c43da991))
+
 ## [1.0.0](https://github.com/jamie-codez/kest/compare/v0.9.0...v1.0.0) (2026-12-05)
 
 ### ⚠ BREAKING CHANGES
