@@ -17,7 +17,7 @@ description: "@Handler classes, transport contexts like RmqContext in the NestJS
 
 ## Where the annotations go
 
-`@MessagePattern`, `@EventPattern`, `@Ctx` and `@Context` are allowed only in a class annotated `@Handler` or `@Controller`. The processor reports an error at build time for a method or parameter anywhere else.
+`@MessagePattern`, `@EventPattern`, `@Ctx` and `@Context` are allowed in any class annotated `@Injectable`, `@Handler` (which is an `@Injectable` stereotype) or `@Controller`. A service can therefore answer messages directly, and a controller-style class is no longer required. The processor reports an error at build time for a method or parameter anywhere else.
 
 ## Transport contexts
 

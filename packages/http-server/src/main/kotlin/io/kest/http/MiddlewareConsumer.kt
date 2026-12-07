@@ -46,7 +46,7 @@ class MiddlewareConsumer internal constructor(private val config: HttpConfig, pr
         if (defs.isEmpty()) throw io.kest.core.KestException("forRoutes(${controller.qualifiedName}): not a controller of any module")
         return defs.mapNotNull { def ->
             val http = def.attachments.filterIsInstance<HttpController>().firstOrNull() ?: return@mapNotNull null
-            val owner = container.modules.firstOrNull { m -> m.controllers.any { it === def } }?.type
+            val owner = container.moduleClassOf(def)
             val modulePath = owner?.let { config.modulePaths[it] } ?: ""
             // the controller's own routes, at any depth below its base path
             joinPaths(modulePath, http.basePath).trimEnd('/') + "{/*splat}"

@@ -9,8 +9,6 @@ import io.kest.orm.*
 import io.kest.orm.jdbc.Modifying
 import io.kest.orm.jdbc.Param
 import io.kest.orm.jdbc.SqlQuery
-import io.kest.orm.mysql.mysql
-import io.kest.orm.postgres.postgres
 import io.kest.orm.sql.SqlDatastore
 import org.junit.jupiter.api.Assumptions.assumeTrue
 import org.junit.jupiter.api.AfterEach

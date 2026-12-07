@@ -53,6 +53,29 @@ class UserService(
 
 The second argument names the data source. Left out, it is the one the entity is bound to with `@Entity(connection = "...")`, and failing that the application's only connection (or the one called `default`); with several connections and no binding it is an error that says so. The **same entity can be injected from several data sources**, each with its own rows. Using the wrong type for a data source (`Repository<T>` for a MongoDB connection) fails at start with a message naming the connection. The processor checks that the type argument matches the entity.
 
+## Registering repositories per module: forFeature
+
+NestJS `TypeOrmModule.forFeature([User])` registers the repositories of some entities in one module, so that module's services can inject them and tests can replace them. Kest has the same module:
+
+```kotlin
+@Module object UserRepositories : ConfigurableModule {
+    override fun definition() = OrmModule.forFeature(User::class, Order::class)   // a SQL or a MongoDB entity: the kind follows its data source
+}
+
+@Module(imports = [UserRepositories::class], providers = [UserService::class])
+class UsersModule
+```
+
+Each repository is registered under `repositoryToken(User::class)` and exported to the importing module, and `@InjectRepository(User::class)` takes it from there. The entity's own `@Entity(connection = ...)` is the data source unless you pass `connection = "..."` to `forFeature`. An annotation cannot call a function, so the call sits in a configurable module, as `ConfigModule.forFeature` and `ClientsModule` do.
+
+Replacing a repository in a test:
+
+```kotlin
+val app = Kest.create<UsersModule> { override(repositoryToken(User::class), fakeUsers) }
+```
+
+Without `forFeature`, `@InjectRepository` still builds the repository itself, so existing code keeps working. That is the one place Kest is more lenient than NestJS, which requires `forFeature`. Import it where the repository should be replaceable, or shared with other modules.
+
 Both extend `EntityRepository<T>`, which adds the TypeORM-style finders to the CRUD methods:
 
 ```kotlin
@@ -115,6 +138,26 @@ Kest.run<AppModule> {
     })
 }
 ```
+
+### Typed options, like `TypeOrmModule.forRoot`
+
+Each datasource can also be written as an object with the fields NestJS uses, `type`, `host`, `port`, `username`, `password`, `database` and `synchronize`:
+
+```kotlin
+@Module(imports = [OrmModule::class])
+class AppModule
+
+Kest.run<AppModule> {
+    import(OrmModule.forRoot(
+        DataSourceOptions(DatabaseType.MYSQL, host = "localhost", port = 3306,
+            username = "root", password = "root", database = "test", synchronize = true),
+    ))
+}
+```
+
+`DatabaseType` is `POSTGRES`, `MYSQL` or `MONGO`, and each uses its default port (5432, 3306, 27017) when `port` is left out. Pass several `DataSourceOptions` to `forRoot`, one per datasource, and give each its own `name` for `@Entity(connection = ...)`. The connection string is built from the fields; for a driver option they do not cover (`useSSL=false`), pass the whole `url` instead. There is no `entities` list: the processor finds every `@Entity` class. The live test is `DataSourceConfigTest` (`examples/store-api`).
+
+The connection functions (`postgres`, `mysql`, `mongo`) are part of the ORM module, so the configuration for every database is there with `OrmModule`, as in NestJS's TypeORM package. Each database's **driver** is its own artifact: add `orm-postgres`, `orm-mysql` or `orm-mongo` for the databases you use. If a connection is configured without its artifact, start-up stops and names the artifact to add. A driver is a separate artifact because it brings a large client library that an app using one database does not need.
 
 An entity is **bound** to its datasource with `@Entity(connection = "main")`. A `@Repository` for it, and every relation that points at it, use that connection unless they name another (`@Repository("reports")`). With no binding the connection called `default` is used. See [Several databases](/docs/data/databases).
 

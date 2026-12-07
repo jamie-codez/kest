@@ -20,6 +20,8 @@ class SqlDatastore(
     private val dataSource: DataSource,
     private val dialect: SqlDialect,
 ) : Datastore {
+    override fun <T : Any> repositoryFor(orm: io.kest.orm.Orm, meta: io.kest.orm.EntityMeta<T>): Any = SqlRepositories.of(orm, meta, name)
+
     /** "postgresql", "mysql"... */
     val dialectName: String get() = dialect.name
 

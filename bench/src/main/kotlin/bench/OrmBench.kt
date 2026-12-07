@@ -3,7 +3,6 @@ package bench
 import com.zaxxer.hikari.HikariConfig
 import com.zaxxer.hikari.HikariDataSource
 import io.kest.orm.*
-import io.kest.orm.postgres.postgres
 import java.sql.Connection
 import java.sql.ResultSet
 import java.util.concurrent.atomic.AtomicLong

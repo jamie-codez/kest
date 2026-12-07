@@ -1,0 +1,52 @@
+---
+title: "Event-driven microservices"
+description: "An API publishes one order event over Redis, and two services that listen for it each react on their own."
+---
+{/* gen-pages */}
+
+## What you build
+
+Three applications: an HTTP API, an inventory service and a notifications service. The API publishes `order.placed` once. Inventory reserves stock and notifications records a message. Neither service calls the other, and the API does not know who is listening.
+
+## The code
+
+Everything is in `examples/tutorials/src/main/kotlin/tutorials/eventdriven/`.
+
+- `Shop.kt`: the two event services (`@EventPattern` handlers), the API controller and its module, and the helpers that start each one.
+- `src/test/kotlin/tutorials/eventdriven/ShopTest.kt`: one order over HTTP reaches both services.
+
+```kotlin
+@Handler
+class InventoryHandler(private val stock: Stock) {
+    @EventPattern("order.placed")
+    fun reserve(event: OrderPlaced) { stock.reserved += event.orderId }
+}
+
+fun apiApp(redis: RedisOptions): Container = Kest.create<ApiModule> {
+    import(ClientsModule.register { client("events", redis) })
+}
+```
+
+Both services listen on the same Redis channel, so each event is delivered to each of them. Adding a third listener needs no change to the API.
+
+## What the test proves
+
+- A `POST /orders` is accepted (202) and the event is published.
+- Inventory reserves the order, and notifications records it, within a few seconds.
+
+The test needs Redis on port 56379 (`tools/test-infra.sh up brokers`). Without it the test is skipped.
+
+## Run it
+
+```bash
+./gradlew :examples:tutorials:test --tests 'tutorials.eventdriven.*'
+```
+
+The test starts the application on a random port and talks to it over real HTTP. It needs no external service unless the tutorial says so.
+
+
+## Read more
+
+- [Tutorials overview](/docs/tutorials/overview)
+- [Validation](/docs/http/validation)
+- [Security](/docs/security/authentication)

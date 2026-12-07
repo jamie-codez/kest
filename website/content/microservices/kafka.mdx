@@ -23,6 +23,7 @@ dependencies {
 | `fromBeginning` | `false` | a group that has never read a topic starts at its end; `true` starts at the first message |
 | `deadLetterSuffix` | `.dlq` | a failed event is copied to the topic with this suffix |
 | `retryAttempts`, `retryDelay` | `0`, 1 second | retries for the first connection, and for event handlers |
+| `concurrency` | `1` | how many partitions of a poll are handled at once, on a pool of this many threads (see below) |
 
 ## Declare the service
 
@@ -72,6 +73,19 @@ Kest.run<ApiModule> {
 - A service reads as part of a **consumer group** (`groupId`); instances of one service share the work, and each group sees every message.
 - **A consumer group that has never read a topic starts at the end** (like NestJS `fromBeginning: false`), so requests sent before the service existed are not replayed. Pass `fromBeginning = true` for event processing that needs the history.
 - A failed event is retried, then copied to `<topic><deadLetterSuffix>` and committed, so one bad message cannot block its partition.
+
+## Concurrency
+
+By default a consumer handles one record at a time, as NestJS does. With `concurrency` above 1, the records of one poll are grouped by partition and the partitions are handled **side by side** on a pool of that many threads:
+
+```kotlin
+createMicroservice<OrdersModule>(KafkaOptions(brokers = "kafka:9092", groupId = "orders-service", concurrency = 8)).listen().await()
+```
+
+- Records of **one partition are still handled in order**, one after the other. Kafka's ordering guarantee is per partition, and that is what the pool keeps.
+- Offsets are committed by the consumer's own thread, once per poll, after every partition of that poll is done. A crash before the commit means the poll's records are handled again, so handlers must stay idempotent (as they already must).
+- The useful number is the partition count of the topic: a topic with 4 partitions gains nothing from `concurrency = 8`.
+- A slow record delays the rest of its own partition, not the other partitions.
 - The consumer group rejoins after a broker restart (tested for a single broker; cluster failover is not tested).
 - Delivery is **at least once**: make handlers idempotent.
 

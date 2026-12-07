@@ -23,6 +23,13 @@ dependencies {
     implementation(project(":ai"))
     implementation(project(":mcp"))
     implementation(project(":microservices-rabbitmq"))
+    implementation(project(":microservices-redis"))
+    implementation(project(":orm-postgres"))     // the databases tutorial configures Postgres, MySQL and MongoDB
+    implementation(project(":orm-mysql"))
+    implementation(project(":queue-redis"))
+    implementation(project(":mailer"))
+    implementation(project(":http-client"))
+    implementation(project(":event-emitter"))
     implementation(project(":websocket"))
     implementation(project(":http-server-netty"))
     ksp(project(":processor"))

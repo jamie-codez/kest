@@ -1,9 +1,6 @@
 package store
 
 import io.kest.orm.*
-import io.kest.orm.mongo.mongo
-import io.kest.orm.mysql.mysql
-import io.kest.orm.postgres.postgres
 import org.junit.jupiter.api.Assumptions.assumeTrue
 import org.junit.jupiter.api.Test
 import java.time.Instant
