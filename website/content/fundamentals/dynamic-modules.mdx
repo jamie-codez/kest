@@ -62,7 +62,7 @@ Kest.run<AppModule> { import(PostgresModule.forRoot()) }
 
 - `imports(...)` takes other dynamic modules. They are registered with yours, and a module imported by several of them is registered **once**.
 - `provide(value)`, `provide<T> { r -> ... }` and `provide(Token) { r -> ... }` are `useValue` and `useFactory` ([Custom providers](/docs/fundamentals/custom-providers)).
-- `global` and `exports` are recorded but do not hide anything: every provider is already visible to every module, because the module graph is checked at compile time rather than enforced at run time. Types supplied this way are marked `@Provided` so the compiler knows they exist.
+- `global` and `exports` are enforced at run time, as in NestJS: a type a module does not export is not visible to the modules that import it. A dynamic module is the exception on a miss: it looks in the whole application, because its configuration is written by the application. A global dynamic module makes all of its providers global. Types supplied this way are marked `@Provided` so the compiler knows they exist.
 - Java: `DynamicModule.create(PostgresModule.class, b -> { b.imports(...); b.provide(...); })`.
 
 ## Named in `imports`: `ConfigurableModule`
@@ -106,6 +106,94 @@ Testing.createModule<AppModule> { import(UploadsModule.forRoot(storageDriver = "
 `exports(StorageService::class)` is allowed because `StorageService` is provided by an import. Exporting a type that the module neither provides nor imports stops start-up: `UploadsModule exports UploadPolicy, but does not provide it...`.
 
 Because this module imports `ConfigModule.forRoot` itself, the application must not import it again (see [Modules](/docs/core/modules#writing-your-own-configurable-module)). The checks are in `NestStorageConfigTest` (`examples/parity`).
+
+## Combining configurations
+
+A configurable object can hold any number of configurations: several connections, or several services. Each one is added to the same module, and the application imports the object once:
+
+```kotlin
+@Module object AllDatabases : ConfigurableModule {
+    override fun definition() = OrmModule.forRoot {
+        synchronize = true
+        postgres("main", url, user, password)
+        mysql("reports", url, user, password)
+        mongo("events", "mongodb://localhost", database = "events")
+        dataSource(DataSourceOptions(DatabaseType.MYSQL, name = "audit", port = 3306, username = "root", password = "root", database = "audit"))
+    }
+}
+
+@Module object AppServices : ConfigurableModule {
+    override fun definition() = DynamicModule.create(AppServices::class) {
+        imports(
+            MailerModule.forRoot { host = "localhost"; port = 25 },
+            HttpClientModule.forRoot { baseUrl = "https://api.example.com" },
+            QueueModule.forRoot { store = RedisQueueStore("localhost", 6379, "app:") },
+        )
+    }
+}
+
+@Module(imports = [AllDatabases::class, AppServices::class])
+class AppModule
+```
+
+Each of the three comes from its own `forRoot`. Mail and the HTTP client do not connect when the application starts. The tutorials [Databases with typed options](/docs/tutorials/databases) and [Feature modules in one import](/docs/tutorials/services-module) run these examples.
+
+## Merged with the module's own `@Module`
+
+NestJS merges a dynamic module's metadata with the `@Module` of the same class: a `forRoot` that returns `module: TimeModule` gets `TimeModule`'s own `providers`, `imports` and `exports` as well as its own. Kest does the same. A provider in the dynamic module with the same key replaces the static one.
+
+```kotlin
+@Module(providers = [Clock::class], exports = [Clock::class])
+class TimeModule {
+    companion object {
+        fun forRoot(zone: String): DynamicModule = DynamicModule.create(TimeModule::class) {
+            provide(Zone::class) { Zone(zone) }
+            exports(Zone::class)
+        }
+    }
+}
+
+Testing.createModule<AppModule> { import(TimeModule.forRoot("UTC")) }   // Clock and Zone are both available
+```
+
+## Calling `forRoot` twice
+
+Every `forRoot` call is its own module, with its own instances, as in NestJS. Two global dynamic modules that provide the same type do not conflict: both are built, and an application lookup (`container.get(Conn::class)`) finds the first one imported. A module that needs one particular instance re-exports it: its class goes in the `exports` of the module that imports it (see [Imports, injection and exports together](#imports-injection-and-exports-together)).
+
+## `ConfigurableModuleBuilder`
+
+NestJS's `ConfigurableModuleBuilder` writes the options token and the `forRoot`/`forRootAsync` pair for you. In Kest it is a class you call in a companion object:
+
+```kotlin
+data class MailOptions(val from: String)
+
+@Module class MailModule {
+    companion object {
+        private val builder = ConfigurableModuleBuilder(MailModule::class, MailOptions::class)
+        val OPTIONS = builder.optionsToken                     // NestJS MODULE_OPTIONS_TOKEN
+        fun forRoot(options: MailOptions): DynamicModule = builder.register(options)
+        fun forRootAsync(factory: suspend (Resolver) -> MailOptions): DynamicModule = builder.registerAsync(factory = factory)
+    }
+}
+
+Kest.create<AppModule> { import(MailModule.forRoot(MailOptions("no-reply@example.com"))) }
+```
+
+`register` takes the options as a value; `registerAsync` builds them from the container and may suspend, so startup waits for it. The options are read with `optionsToken`, which the module's own providers can inject. Both take `global` and `configure` for anything else the module must register.
+
+## A root described by its metadata
+
+NestJS's `NestFactory.create(AppModule)` takes a module's metadata. A Kest root can be a [DynamicModule] too, with no class of its own: its providers, imports, exports and `global` flag come from the builder, and a `@Module` class of the same name adds its metadata as above.
+
+```kotlin
+val root = DynamicModule.create(AppRoot::class) {
+    imports(OrmModule.forRoot { ... })
+    provide(Greeter::class) { Greeter() }
+}
+Kest.run(root)
+```
+
+Controllers are not part of a dynamic module. Put routes in a `@Module` class and import that class from the root.
 
 ## Design tips for a good `forRoot`
 

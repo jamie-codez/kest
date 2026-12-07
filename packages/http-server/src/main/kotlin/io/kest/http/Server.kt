@@ -140,10 +140,10 @@ fun Container.http(adapter: HttpAdapter, codec: Codec? = null, configure: HttpCo
     // @AppGuard / @AppInterceptor classes are providers that apply to every route (NestJS APP_GUARD / APP_INTERCEPTOR)
     val appGuards = classesWith(AppGuard::class).mapNotNull { it.first as? Guard }
     val appInterceptors = classesWith(AppInterceptor::class).mapNotNull { it.first as? Interceptor }
-    val guards = config.guards.map { if (it is KClass<*>) @Suppress("UNCHECKED_CAST") (it as KClass<Guard>).let { t -> getOrNull(t) ?: (builtinFor(t, this) as Guard?) ?: throw io.kest.core.KestException("Guard ${t.qualifiedName} is not a provider") } else it as Guard } + appGuards
+    val guards = config.guards.map { if (it is KClass<*>) pipelineItem(it, "Guard") as Guard else it as Guard } + appGuards
     fun <T : Any> resolveAll(items: List<Any>, what: String): List<T> = items.map {
         @Suppress("UNCHECKED_CAST")
-        if (it is KClass<*>) ((it as KClass<T>).let { t -> getOrNull(t) ?: (builtinFor(t, this) as T?) ?: throw io.kest.core.KestException("$what ${t.qualifiedName} is not a provider") }) else it as T
+        if (it is KClass<*>) @Suppress("UNCHECKED_CAST") (pipelineItem(it, what) as T) else it as T
     }
     val middleware = config.middleware.map { (m, binding) ->
         if (m is KClass<*>) {

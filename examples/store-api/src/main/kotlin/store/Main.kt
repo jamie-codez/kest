@@ -7,9 +7,6 @@ import io.kest.http.http
 import io.kest.http.netty.NettyHttpAdapter
 import io.kest.json.jackson.JacksonJsonModule
 import io.kest.orm.OrmModule
-import io.kest.orm.mongo.mongo
-import io.kest.orm.mysql.mysql
-import io.kest.orm.postgres.postgres
 import io.kest.validation.ValidationModule
 import io.kest.validation.ValidationPipe
 import store.auth.AuthGuard

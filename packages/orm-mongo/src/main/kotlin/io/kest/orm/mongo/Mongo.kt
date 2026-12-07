@@ -68,6 +68,8 @@ class MongoDatastore(
     private val database: MongoDatabase,
     private val transactions: Boolean = true,
 ) : Datastore {
+    override fun <T : Any> repositoryFor(orm: io.kest.orm.Orm, meta: io.kest.orm.EntityMeta<T>): Any = MongoRepositories.of(orm, meta, name)
+
 
     private val current = ThreadLocal<ClientSession?>()
     private val metas = LinkedHashMap<String, EntityMeta<*>>()
@@ -410,16 +412,3 @@ class MongoDatastore(
     }
 }
 
-/**
- * `mongo("events", "mongodb://localhost:27017/?replicaSet=rs0", database = "events")` inside `Orm { ... }`.
- * UUIDs are stored in the standard binary format so other drivers can read them.
- */
-@JvmOverloads
-fun Orm.Builder.mongo(name: String, uri: String, database: String, transactions: Boolean = true) {
-    val settings = MongoClientSettings.builder()
-        .applyConnectionString(ConnectionString(uri))
-        .uuidRepresentation(UuidRepresentation.STANDARD)
-        .build()
-    val client = MongoClients.create(settings)
-    add(MongoDatastore(name, client, client.getDatabase(database), transactions))
-}

@@ -7,6 +7,7 @@ Entries are listed newest first. See [Changelog](/docs/reference/changelog) for 
 
 ## Unreleased
 
+- **core**: a dynamic module that two modules import through `forwardRef`, each of which imports the other, no longer overflows the stack during start-up. The module is registered once per module class, and the cycle is resolved to its first registration.
 - **examples/tutorials**: the tutorials compiled to Java 21 bytecode, so their tests failed on the Java 11 and Java 17 test launchers with `UnsupportedClassVersionError`. They now compile to Java 11 like the rest of Kest, and the tests pass on 11 and 17.
 
 ## Template

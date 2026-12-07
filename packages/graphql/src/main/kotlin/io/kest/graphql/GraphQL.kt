@@ -180,8 +180,12 @@ fun HttpConfig.useGraphQL(configure: GraphQLOptions.() -> Unit) {
         val guards = (b.handlers.guards + b.method.guards).distinct()
         if (guards.isEmpty()) return
         val http = env.graphQlContext.get<HttpContext>("kest.http") ?: throw UnauthorizedException("Authentication required")
-        val exec = ExecutionContext(http, b.owner, b.method.name, b.method.metadata, b.handlers.metadata)
-        for (g in guards) if (!guardOf(g).canActivate(exec)) throw ForbiddenException("Forbidden resource")
+        val exec = ExecutionContext(http, b.owner, b.method.name, b.method.metadata, b.handlers.metadata, type = "graphql")
+        for (g in guards) {
+            // a request-scoped guard is built for this request, from the request's scope, as the HTTP route pipeline does
+            val guard = if (container.isRequestScopedType(g)) http.scope.get(g as kotlin.reflect.KClass<Any>) as Guard else guardOf(g)
+            if (!guard.canActivate(exec)) throw ForbiddenException("Forbidden resource")
+        }
     }
     fun fetcher(b: BoundMethod<*>, parent: Boolean) = DataFetcher<Any?> { env ->
         val base: () -> Any? = { runSuspend { guard(b, env); b.invoke(*arguments(b.method, env, parent)) }.takeIf { it != Unit } }
@@ -257,7 +261,7 @@ fun HttpConfig.useGraphQL(configure: GraphQLOptions.() -> Unit) {
         return HttpResponse(200, mapOf("content-type" to "application/json"), Json.stringify(spec).toByteArray())
     }
 
-    if (o.subscriptions && subscriptionMethods.isNotEmpty()) mountWebSocket(o.path, SubscriptionSocket(graphql, ::loaderRegistry, log) { session -> HttpContext(session.handshake, emptyMap(), codec) })
+    if (o.subscriptions && subscriptionMethods.isNotEmpty()) mountWebSocket(o.path, SubscriptionSocket(graphql, ::loaderRegistry, log) { session -> HttpContext(session.handshake, emptyMap(), codec) { container.newRequestScope() } })
 
     @Suppress("UNCHECKED_CAST")
     mount(HttpMethod.POST, o.path, o.applyGlobalGuards) { ctx ->
@@ -306,9 +310,16 @@ class Topics {
 /** The WebSocket side of subscriptions: the `graphql-transport-ws` protocol (connection_init, subscribe, next, complete, ping/pong). */
 internal class SubscriptionSocket(private val graphql: GraphQL, private val loaders: () -> org.dataloader.DataLoaderRegistry, private val log: Logger, private val httpContext: (io.kest.http.WebSocketSession) -> HttpContext) : io.kest.http.WebSocketHandler {
     private val subscriptions = java.util.concurrent.ConcurrentHashMap<String, MutableMap<String, org.reactivestreams.Subscription>>()
+    /** The context of each running operation, keyed by connection and operation id: it holds the request scope its guards were built in. */
+    private val operations = java.util.concurrent.ConcurrentHashMap<String, HttpContext>()
+
+    private fun endOperation(sessionId: String, id: String) { operations.remove("$sessionId/$id")?.disposeScope() }
 
     override fun onOpen(session: io.kest.http.WebSocketSession) { subscriptions[session.id] = java.util.concurrent.ConcurrentHashMap() }
-    override fun onClose(session: io.kest.http.WebSocketSession) { subscriptions.remove(session.id)?.values?.forEach { runCatching { it.cancel() } } }
+    override fun onClose(session: io.kest.http.WebSocketSession) {
+        subscriptions.remove(session.id)?.values?.forEach { runCatching { it.cancel() } }
+        operations.keys.filter { it.startsWith("${session.id}/") }.forEach { key -> operations.remove(key)?.disposeScope() }
+    }
 
     private fun send(s: io.kest.http.WebSocketSession, type: String, id: String? = null, payload: Any? = null) {
         val m = linkedMapOf<String, Any?>("type" to type); if (id != null) m["id"] = id; if (payload != null) m["payload"] = payload
@@ -323,26 +334,30 @@ internal class SubscriptionSocket(private val graphql: GraphQL, private val load
             "connection_init" -> send(session, "connection_ack")
             "ping" -> send(session, "pong")
             "pong" -> {}
-            "complete" -> id?.let { subscriptions[session.id]?.remove(it)?.cancel() }
+            "complete" -> id?.let { subscriptions[session.id]?.remove(it)?.cancel(); endOperation(session.id, it) }
             "subscribe" -> {
                 val payload = msg["payload"] as? Map<String, Any?> ?: return session.close(4400, "Missing payload")
                 if (id == null) return session.close(4400, "Missing id")
                 val mine = subscriptions[session.id] ?: return
                 if (mine.containsKey(id)) return session.close(4409, "Subscriber for $id already exists")
+                // each operation has its own request scope: a request-scoped guard is built once for it, and the scope closes when it ends
+                val http = httpContext(session)
+                operations["${session.id}/$id"] = http
                 val input = ExecutionInput.newExecutionInput().query(payload["query"] as? String ?: "").variables(payload["variables"] as? Map<String, Any?> ?: emptyMap())
-                    .dataLoaderRegistry(loaders()).graphQLContext(mapOf("kest.http" to httpContext(session))).also { b -> (payload["operationName"] as? String)?.let(b::operationName) }.build()
+                    .dataLoaderRegistry(loaders()).graphQLContext(mapOf("kest.http" to http)).also { b -> (payload["operationName"] as? String)?.let(b::operationName) }.build()
                 val result = graphql.execute(input)
                 val stream = try { result.getData<org.reactivestreams.Publisher<ExecutionResult>?>() } catch (e: Exception) { null }
                 if (result.errors.isNotEmpty() || stream == null) {   // a query or mutation here, or a validation error: one answer, then done
                     if (stream == null && result.errors.isEmpty()) { send(session, "next", id, result.toSpecification()); send(session, "complete", id) }
                     else send(session, "error", id, result.errors.map { it.toSpecification() })
+                    endOperation(session.id, id)
                     return
                 }
                 stream.subscribe(object : org.reactivestreams.Subscriber<ExecutionResult> {
                     override fun onSubscribe(s: org.reactivestreams.Subscription) { mine[id] = s; s.request(Long.MAX_VALUE) }
                     override fun onNext(er: ExecutionResult) { send(session, "next", id, er.toSpecification()) }
-                    override fun onError(t: Throwable) { send(session, "error", id, listOf(mapOf("message" to (t.message ?: "error")))); mine.remove(id) }
-                    override fun onComplete() { send(session, "complete", id); mine.remove(id) }
+                    override fun onError(t: Throwable) { send(session, "error", id, listOf(mapOf("message" to (t.message ?: "error")))); mine.remove(id); endOperation(session.id, id) }
+                    override fun onComplete() { send(session, "complete", id); mine.remove(id); endOperation(session.id, id) }
                 })
             }
             else -> session.close(4400, "Unknown message type")

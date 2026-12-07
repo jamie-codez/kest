@@ -1,0 +1,70 @@
+---
+title: "Mapped types"
+description: "PartialType, PickType, OmitType and IntersectionType: DTOs made from other DTOs, generated at build time."
+---
+
+NestJS `@nestjs/mapped-types` makes new DTO classes from existing ones, so a create DTO and its update DTO do not repeat each other. Kest does the same with four kinds, `PARTIAL`, `PICK`, `OMIT` and `INTERSECTION`.
+
+Kotlin cannot extend a class's constructor properties the way a TypeScript mapped type does, so the declaration is a marker and the processor writes the class:
+
+```kotlin
+data class CreateUser(
+    @NotBlank val name: String,
+    @Email val email: String,
+    @Size(min = 8) val password: String,
+    val age: Int,
+)
+
+@MappedType(MappedKind.PARTIAL, of = [CreateUser::class], name = "UpdateUser")
+interface UpdateUserSpec
+
+@MappedType(MappedKind.PICK, of = [CreateUser::class], name = "UserSummary", fields = ["name", "email"])
+interface UserSummarySpec
+
+@MappedType(MappedKind.OMIT, of = [CreateUser::class], name = "PublicCreateUser", fields = ["password"])
+interface PublicCreateUserSpec
+
+@MappedType(MappedKind.INTERSECTION, of = [CreateUser::class, Address::class], name = "CustomerRecord")
+interface CustomerRecordSpec
+```
+
+The processor writes `data class UpdateUser`, `UserSummary`, `PublicCreateUser` and `CustomerRecord` in the marker's package. Use them like any DTO, for example as a `@Body` parameter.
+
+| NestJS | Kest | What the generated class has |
+|---|---|---|
+| `PartialType(CreateUserDto)` | `MappedKind.PARTIAL`, one source | every property, nullable, defaulting to `null` |
+| `PickType(User, ['id', 'name'])` | `MappedKind.PICK` with `fields` | only the listed properties, in source order |
+| `OmitType(User, ['password'])` | `MappedKind.OMIT` with `fields` | every property except the listed ones |
+| `IntersectionType(A, B)` | `MappedKind.INTERSECTION`, several sources | the properties of all sources; a name used by two sources must have one type |
+
+## What is copied
+
+- The **constructor properties** of each source, with their types. A plain constructor parameter and a property declared in the class body are not copied.
+- The **validation annotations** (`io.kest.validation`, and your own `@Constraint` annotations). Other annotations, such as ORM or JSON ones, are not copied.
+- **Default values** are not copied. A picked or omitted property that had a default is required in the new class, unless it is nullable. `PARTIAL` is the exception: its properties default to `null`.
+
+## Partial updates
+
+A partial DTO must accept a body that leaves a field out. Kest validators pass `null` through every constraint except `@NotBlank` and `@NotEmpty`, so the processor changes those two to `@Size(min = 1)` in the partial copy. An absent field is accepted, and a present blank one is still refused.
+
+```kotlin
+@Controller("/users")
+class UsersController {
+    @Patch("/{id}") fun update(@PathParam("id") id: String, @Body dto: UpdateUser): User = users.update(id, dto)
+}
+```
+
+`PATCH /users/7` with `{"name": "Ann"}` updates only the name. `{"name": ""}` is refused with 400, and `{"password": "short"}` is refused by the `@Size(min = 8)` the source declared.
+
+## Rules the processor checks
+
+- A marker must name at least one source class in `of`. `PARTIAL`, `PICK` and `OMIT` take exactly one.
+- `PICK` and `OMIT` must name the properties in `fields`, and each must exist in the source. A mistake is a build error naming the property.
+- The sources must be Kotlin classes with a primary constructor. Java records are not supported yet.
+- The generated class name must not clash with another class in the package.
+
+## Read more
+
+- [Validation](/docs/http/validation): the constraints that are copied
+- [Pipes](/docs/concepts/pipes): how the body is bound and validated
+- [Kest vs NestJS](/docs/reference/nestjs-comparison)

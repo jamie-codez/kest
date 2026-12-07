@@ -4,6 +4,7 @@ import io.kest.core.Threads
 
 import io.kest.microservices.*
 import org.apache.kafka.clients.consumer.ConsumerRebalanceListener
+import org.apache.kafka.clients.consumer.ConsumerRecord
 import org.apache.kafka.clients.consumer.KafkaConsumer
 import org.apache.kafka.clients.producer.KafkaProducer
 import org.apache.kafka.clients.producer.ProducerRecord
@@ -13,7 +14,10 @@ import org.apache.kafka.common.serialization.StringSerializer
 import java.time.Duration
 import java.util.Properties
 import java.util.UUID
+import java.util.concurrent.Callable
 import java.util.concurrent.CountDownLatch
+import java.util.concurrent.ExecutorService
+import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import org.apache.kafka.clients.consumer.OffsetAndMetadata
@@ -39,8 +43,10 @@ class KafkaOptions @JvmOverloads constructor(
     val brokers: String = "localhost:9092", val groupId: String = "kest-service", val fromBeginning: Boolean = false,
     val deadLetterSuffix: String = ".dlq", val retryAttempts: Int = 0, val retryDelay: Duration = Duration.ofSeconds(1),
     override val handlerRetry: HandlerRetry = HandlerRetry.NONE,
+    /** How many partitions of a poll are handled at once (NestJS has no equivalent: one message at a time). 1 keeps the strict sequential order. */
+    val concurrency: Int = 1,
 ) : MicroserviceOptions {
-    override fun createServer(): MicroserviceTransport = KafkaServer(brokers, groupId, fromBeginning, deadLetterSuffix)
+    override fun createServer(): MicroserviceTransport = KafkaServer(brokers, groupId, fromBeginning, deadLetterSuffix, concurrency)
     override fun createClient(): ClientTransport = KafkaClient(brokers)
 }
 
@@ -51,42 +57,92 @@ class KafkaOptions @JvmOverloads constructor(
  * A failed event is retried (see [HandlerRetry]), then copied to `<topic><deadLetterSuffix>` and committed, so one bad message cannot block
  * the partition. The consumer runs under a supervisor: if it fails, it is closed and created again, and it resumes from the last commit.
  * A group that has never read a topic starts at its END (NestJS `fromBeginning: false`) unless [fromBeginning] is set.
+ *
+ * With [concurrency] above 1, each poll's records are handled in parallel across partitions on a pool of that many threads. Records of
+ * one partition are still handled in order. The consumer's own thread stays in the group while they run (it pauses its partitions and keeps
+ * polling), commits each partition as it finishes, and waits for a partition's work before giving it up in a rebalance.
  */
 class KafkaServer @JvmOverloads constructor(
     private val bootstrap: String = "localhost:9092", private val group: String = "kest-service",
-    private val fromBeginning: Boolean = false, private val deadLetterSuffix: String = ".dlq",
+    private val fromBeginning: Boolean = false, private val deadLetterSuffix: String = ".dlq", private val concurrency: Int = 1,
 ) : MicroserviceTransport {
     override val name = "kafka"
     private val running = AtomicBoolean(true)
     private val log = io.kest.core.Logger("KafkaServer")
     @Volatile private var producer: KafkaProducer<String, String>? = null
     @Volatile private var supervisor: io.kest.core.Supervisor? = null
+    @Volatile private var pool: ExecutorService? = null
 
     override fun listen(patterns: Set<String>, handler: (String, MessageMeta) -> Sequence<String>?) {
         val p = producer(bootstrap); producer = p
+        if (concurrency > 1) pool = Executors.newFixedThreadPool(concurrency) { r -> Thread(r, "kafka-worker-$group").apply { isDaemon = true } }
         val assigned = CountDownLatch(1)
-        supervisor = io.kest.core.supervisedThread("kafka-consumer-$group", maxRestarts = 20, withinSeconds = 60) {
+        supervisor = io.kest.core.supervisedThread("kafka-consumer-$group", maxRestarts = 20, withinSeconds = 60) { sup ->
             val c = consumer(bootstrap, group, if (fromBeginning) "earliest" else "latest")
             try {
+                // Used by this thread only. inFlight: the batch of each partition a worker is handling. carried: records a poll returned while
+                // a batch ran. A rebalance can assign partitions the batch did not pause, and their records come back: they are kept, not dropped.
+                val inFlight = HashMap<TopicPartition, java.util.concurrent.Future<Long>>()
+                val carried = LinkedHashMap<TopicPartition, MutableList<ConsumerRecord<String, String>>>()
                 c.subscribe(patterns.toList(), object : ConsumerRebalanceListener {
-                    override fun onPartitionsRevoked(partitions: Collection<TopicPartition>) {}
+                    override fun onPartitionsRevoked(partitions: Collection<TopicPartition>) {
+                        // A partition given up must not be replayed while its records are still being handled: wait for them, then commit what they did.
+                        // Records of it that were not started are dropped: nothing committed them, so the next owner of the partition reads them again.
+                        val commits = HashMap<TopicPartition, OffsetAndMetadata>()
+                        for (tp in partitions) {
+                            carried.remove(tp)
+                            inFlight.remove(tp)?.let { f -> runCatching { f.get() }.getOrDefault(-1L).takeIf { it >= 0 }?.let { commits[tp] = OffsetAndMetadata(it) } }
+                        }
+                        if (commits.isNotEmpty()) runCatching { c.commitSync(commits) }
+                    }
                     override fun onPartitionsAssigned(partitions: Collection<TopicPartition>) {
                         // fix the start position NOW (it is otherwise worked out lazily at the first poll, after a message sent right after start-up could have gone by)
                         partitions.forEach { runCatching { c.position(it) } }
                         if (partitions.isNotEmpty()) assigned.countDown()
                     }
                 })
+                // Hands a poll's partitions to the workers and returns once every record of them, and of the records kept meanwhile, is handled.
+                // The assigned partitions are paused, so no fetch moves on, while the consumer keeps polling: the group sees a live member, and a
+                // rebalance is answered in time. Records a poll returns anyway are kept per partition, in order, and handled as the next batch.
+                fun runBatches(first: Map<TopicPartition, List<ConsumerRecord<String, String>>>, workers: ExecutorService) {
+                    var batch = first
+                    c.pause(c.assignment())
+                    try {
+                        while (batch.isNotEmpty() && running.get()) {
+                            for ((tp, list) in batch) inFlight[tp] = workers.submit(Callable {
+                                var next = -1L
+                                for (r in list) { deliver(r, handler, p); next = r.offset() + 1 }
+                                next
+                            })
+                            while (inFlight.isNotEmpty() && running.get()) {
+                                sup.heartbeat()
+                                for (r in c.poll(Duration.ofMillis(100))) carried.getOrPut(TopicPartition(r.topic(), r.partition())) { ArrayList() }.add(r)
+                                c.pause(c.assignment())     // including partitions a rebalance has just assigned
+                                val commits = HashMap<TopicPartition, OffsetAndMetadata>()
+                                for ((tp, f) in inFlight.entries.toList()) if (f.isDone) {
+                                    inFlight.remove(tp)
+                                    runCatching { f.get() }.getOrDefault(-1L).takeIf { it >= 0 }?.let { commits[tp] = OffsetAndMetadata(it) }
+                                }
+                                if (commits.isNotEmpty()) c.commitSync(commits)
+                            }
+                            batch = carried.mapValues { it.value.toList() }
+                            carried.clear()
+                        }
+                    } finally {
+                        runCatching { c.resume(c.paused()) }
+                    }
+                }
                 while (running.get()) {
-                    it.heartbeat()
-                    for (r in c.poll(Duration.ofMillis(200))) {
-                        val headers = r.headers().associate { h: Header -> h.key() to String(h.value() ?: ByteArray(0), Charsets.UTF_8) }
-                        val meta = MessageMeta(name, KafkaContext(r.topic(), r.partition(), r.offset(), r.key(), headers))
-                        val resp = try { handler(r.value(), meta) } catch (e: Throwable) { log.error("handler failed: $e"); null }
-                        // the answer goes out before the offset is committed: a crash in between means the request is handled again, never lost
-                        val replyTo = if (resp != null) Envelope.parse(r.value()).replyTo else null
-                        if (resp != null && replyTo != null) resp.forEach { answer -> runCatching { p.send(ProducerRecord(replyTo, r.key(), answer)).get(10, TimeUnit.SECONDS) } }
-                        if (!meta.succeeded) runCatching { p.send(ProducerRecord(r.topic() + deadLetterSuffix, r.key(), r.value())).get(10, TimeUnit.SECONDS) }
-                        c.commitSync(mapOf(TopicPartition(r.topic(), r.partition()) to OffsetAndMetadata(r.offset() + 1)))
+                    sup.heartbeat()
+                    val records = c.poll(Duration.ofMillis(200))
+                    val workers = pool
+                    if (workers == null) {
+                        for (r in records) {
+                            deliver(r, handler, p)
+                            c.commitSync(mapOf(TopicPartition(r.topic(), r.partition()) to OffsetAndMetadata(r.offset() + 1)))
+                        }
+                    } else if (!records.isEmpty) {
+                        runBatches(records.partitions().associateWith { tp -> records.records(tp).toList() }, workers)
                     }
                 }
             } finally { runCatching { c.close(Duration.ofSeconds(2)) } }
@@ -94,7 +150,18 @@ class KafkaServer @JvmOverloads constructor(
         check(assigned.await(60, TimeUnit.SECONDS)) { "Kafka consumer did not get partitions assigned" }
     }
 
-    override fun close() { running.set(false); supervisor?.stop(); runCatching { producer?.close(Duration.ofSeconds(2)) } }
+    /** Handles one record: the handler, the answer (if it asked for one), and the dead letter (if it failed for good). Does not commit. */
+    private fun deliver(r: ConsumerRecord<String, String>, handler: (String, MessageMeta) -> Sequence<String>?, p: KafkaProducer<String, String>) {
+        val headers = r.headers().associate { h: Header -> h.key() to String(h.value() ?: ByteArray(0), Charsets.UTF_8) }
+        val meta = MessageMeta(name, KafkaContext(r.topic(), r.partition(), r.offset(), r.key(), headers))
+        val resp = try { handler(r.value(), meta) } catch (e: Throwable) { log.error("handler failed: $e"); null }
+        // the answer goes out before the offset is committed: a crash in between means the request is handled again, never lost
+        val replyTo = if (resp != null) Envelope.parse(r.value()).replyTo else null
+        if (resp != null && replyTo != null) resp.forEach { answer -> runCatching { p.send(ProducerRecord(replyTo, r.key(), answer)).get(10, TimeUnit.SECONDS) } }
+        if (!meta.succeeded) runCatching { p.send(ProducerRecord(r.topic() + deadLetterSuffix, r.key(), r.value())).get(10, TimeUnit.SECONDS) }
+    }
+
+    override fun close() { running.set(false); supervisor?.stop(); pool?.shutdownNow(); runCatching { producer?.close(Duration.ofSeconds(2)) } }
 }
 
 class KafkaClient @JvmOverloads constructor(private val bootstrap: String = "localhost:9092") : ClientTransport {

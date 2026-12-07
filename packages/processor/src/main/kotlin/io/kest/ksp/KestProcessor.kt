@@ -19,18 +19,25 @@ class KestProcessorProvider : SymbolProcessorProvider {
  */
 class KestProcessor(codegen: CodeGenerator, logger: KSPLogger) : SymbolProcessor {
     private val env = Env(codegen, logger)
+    // @MappedType writes classes that other contributors refer to, so when it writes any, the rest waits for the next round (see process)
+    private val mapped = MappedTypesContributor()
+    private var fullRound = false
     private val contributors: List<Contributor> = listOf(
         ModuleContributor(),       // io.kest.core: @Module, @Injectable, @Controller, routes
         ValidationContributor(),   // io.kest.validation: constraint annotations
         OrmContributor(),          // io.kest.orm: @Entity mappers, @Repository implementations
         TransactionalContributor(),// io.kest.orm: @Transactional wrapper subclasses
-        HandlerContributor(),      // io.kest.microservices: @MessagePattern / @EventPattern / @Ctx only in @Handler or @Controller classes
+        HandlerContributor(),      // io.kest.microservices: @MessagePattern / @EventPattern / @Ctx only in @Injectable, @Handler or @Controller classes
         // OpenApiContributor(), TransformerContributor() ... as those packages arrive
     )
 
     override fun process(resolver: Resolver): List<KSAnnotated> {
         Features.docs = resolver.getClassDeclarationByName(resolver.getKSNameFromString("io.kest.apidocs.ControllerDoc")) != null
-        contributors.forEach { it.process(resolver, env) }
+        // the classes just written are not visible to this round's other contributors: they wait for the next round, which sees every file
+        if (mapped.run(resolver, env)) { fullRound = true; return emptyList() }
+        val view = if (fullRound) FullRoundResolver(resolver) else resolver
+        fullRound = false
+        contributors.forEach { it.process(view, env) }
         return emptyList()
     }
 }

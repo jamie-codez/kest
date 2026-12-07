@@ -78,7 +78,3 @@ object MySqlDialect : SqlDialect {
     override fun isDuplicateKey(e: SQLException) = e.errorCode == 1062
 }
 
-/** `mysql("reports", "jdbc:mysql://localhost/reports", user = "ro", password = "secret")` inside `Orm { ... }`. */
-@JvmOverloads
-fun Orm.Builder.mysql(name: String, url: String, user: String? = null, password: String? = null, poolSize: Int = 10) =
-    add(SqlDatastore.create(name, MySqlDialect, url, user, password, poolSize))

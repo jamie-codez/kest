@@ -8,7 +8,6 @@ import io.kest.http.KestHttp;
 import io.kest.http.RunningServer;
 import io.kest.http.netty.NettyHttpAdapter;
 import io.kest.orm.OrmModule;
-import io.kest.orm.postgres.Postgres;
 
 public class Application {
 
@@ -21,7 +20,7 @@ public class Application {
     static DynamicModule orm() {
         return OrmModule.forRoot(b -> {
             b.setSynchronize(true);
-            Postgres.postgres(b, "main", env("PG_URL", "jdbc:postgresql://localhost:55432/kest"),
+            b.postgres("main", env("PG_URL", "jdbc:postgresql://localhost:55432/kest"),
                     env("PG_USER", "kest"), env("PG_PASSWORD", "kest"), 10);
         });
     }

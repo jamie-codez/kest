@@ -45,7 +45,7 @@ annotation class Context
 /**
  * A class that handles messages and events, as a controller handles HTTP requests: `@Handler class OrderHandler(...) { @MessagePattern("order.get") fun get(...) }`.
  * Guards, interceptors, filters, pipes and pre-request hooks apply to its handlers as they do to controllers. [MessagePattern], [EventPattern],
- * [Ctx] and [Context] are allowed only in a class that is `@Handler` or `@Controller`; the build reports any other place.
+ * [Ctx] and [Context] are allowed in a class that is `@Injectable` (`@Handler` is one), or `@Controller`; the build reports any other place.
  */
 @Injectable
 @Target(AnnotationTarget.CLASS) @Retention(AnnotationRetention.RUNTIME)
@@ -270,7 +270,7 @@ class MessageRouter(
     private fun guardedBody(b: BoundMethod<*>, msg: Envelope.Parsed, pattern: String, meta: MessageMeta, body: suspend (HttpContext?) -> Any?): Any? {
         val p = pipeline ?: return runSuspend { body(null) }
         val request = HttpRequest(HttpMethod.POST, "/$pattern", headers = msg.headers.entries.associate { it.key.lowercase() to listOf(it.value) })
-        return runSuspend { p.run(b, request, codec) { ctx -> body(ctx) } }
+        return runSuspend { p.run(b, request, codec, type = "rpc", data = msg.dataJson, transportContext = meta.context) { ctx -> body(ctx) } }
     }
 
     private fun call(m: MethodRef, dataJson: String, ctx: MessageContext, meta: MessageMeta, pipeCtx: HttpContext?, invoke: suspend (Array<Any?>) -> Any?): Any? {

@@ -42,7 +42,7 @@ internal class ResilientSubscriber(
                 if (!closed) { nap(pause); pause = minOf(pause * 2, 3000) }
             }
         }
-        check(first.await(10, TimeUnit.SECONDS)) { "Redis subscriptions did not become ready" }
+        check(first.await(30, TimeUnit.SECONDS)) { "Redis subscriptions did not become ready" }
     }
 
     private fun nap(ms: Long) { try { Thread.sleep(ms) } catch (_: InterruptedException) { } }

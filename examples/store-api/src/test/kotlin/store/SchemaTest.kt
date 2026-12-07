@@ -4,7 +4,6 @@ import io.kest.orm.*
 import io.kest.orm.migrations.*
 import io.kest.orm.mysql.MySqlDialect
 import io.kest.orm.mongo.MongoDatastore
-import io.kest.orm.mongo.mongo
 import io.kest.orm.postgres.PostgresDialect
 import io.kest.orm.sql.SqlDatastore
 import org.junit.jupiter.api.Assumptions.assumeTrue

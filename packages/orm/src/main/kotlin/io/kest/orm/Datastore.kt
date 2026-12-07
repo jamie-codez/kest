@@ -24,6 +24,13 @@ interface Datastore : AutoCloseable {
     /** Marks the open transaction so it rolls back when it ends. */
     fun setRollbackOnly() {}
 
+    /**
+     * The repository this datastore offers for an entity, which `OrmModule.forFeature` registers: a `Repository<T>` on SQL, a
+     * `MongoRepository<T>` on MongoDB. Each plugin implements it; the default refuses.
+     */
+    fun <T : Any> repositoryFor(orm: Orm, meta: EntityMeta<T>): Any =
+        throw OrmException("Datastore '$name' does not offer repositories, so ${meta.type.simpleName} cannot be registered here")
+
     /** A connection held across calls, see [QueryRunner]. Only SQL datastores offer one. */
     fun createQueryRunner(): QueryRunner = throw OrmException("Datastore '$name' does not offer a QueryRunner: use transaction(...) instead")
 

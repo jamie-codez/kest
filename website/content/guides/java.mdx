@@ -69,7 +69,7 @@ public class Application {
     static DynamicModule orm() {
         return OrmModule.forRoot(b -> {
             b.setSynchronize(true);
-            Postgres.postgres(b, "main", System.getenv("PG_URL"), "app", "secret", 10);
+            b.postgres("main", System.getenv("PG_URL"), "app", "secret", 10);
         });
     }
 

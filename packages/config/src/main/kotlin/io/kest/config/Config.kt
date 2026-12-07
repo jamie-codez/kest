@@ -326,6 +326,6 @@ object ConditionalModule {
     /** Registers [module] when [condition] holds for the loaded configuration. */
     @JvmStatic fun registerWhen(module: DynamicModule, condition: (ConfigService) -> Boolean): DynamicModule {
         val on = condition(ConfigService(ConfigModule.load(ConfigOptions())))
-        return if (on) module else DynamicModule(module.module, emptyList(), emptyList(), emptyList(), module.global)
+        return if (on) module else DynamicModule(module.module, inactive = true)
     }
 }
