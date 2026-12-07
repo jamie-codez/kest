@@ -274,10 +274,17 @@ class Container internal constructor(
         modules = seen.toList()
         // NestJS `exports` of a dynamic module: each exported type must be provided by it, or by a module it imports (re-export).
         // Static @Module exports are checked at build time by the processor; a dynamic module is only known here, so it is checked here.
+        // It is checked against the built graph: a provider the module's own @Module declares, and a module only a dynamic import reaches,
+        // both count as provided.
         for (dm in dynamic) {
-            val reachable = dm.flatten().flatMap { it.providers }.flatMap { it.keys }.toSet()
+            val node = dynamicNodes[dm] ?: continue
+            val reach = LinkedHashSet<Node>()
+            fun walk(n: Node) { if (reach.add(n)) n.imports.forEach(::walk) }
+            walk(node)
+            val reachable = reach.flatMap { it.providers }.flatMap { it.keys }.toSet()
+            val reachedModules = reach.map { it.module }.toSet()
             for (e in dm.exports) {
-                if (e in reachable || modules.any { it.type == e }) continue
+                if (e in reachable || e in reachedModules || modules.any { it.type == e }) continue
                 throw KestException("${dm.module.simpleName} exports ${e.simpleName}, but does not provide it and does not import a module that does.")
             }
             for (t in dm.exportTokens) {
