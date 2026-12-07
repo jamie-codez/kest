@@ -42,4 +42,35 @@ class DynamicExportTest {
             assertNotNull(c.get(DeInner::class))
         }
     }
+
+    @Test fun `a dynamic module re-exports a configurable module whose exports are in its definition`() {
+        // the consumer resolves DeStore through its own imports. Note: the application-level lookup can still find DeStore in any module,
+        // so this test does not tell a missing re-export apart from that fallback.
+        val consumer = DynamicModule.create(DeConsumerModule::class) {
+            provide(DeConsumer::class) { r -> DeConsumer(r.get(DeStore::class)) }
+            imports(DeWrapper.forRoot())
+        }
+        Kest.create<DeRoot> { import(consumer) }.use { c ->
+            assertEquals("store", c.get(DeConsumer::class).id())
+        }
+    }
 }
+
+// A configurable object whose exports are declared in definition(), re-exported by a dynamic wrapper.
+class DeStore { fun id() = "store" }
+
+@Module object DeStoreFeature : ConfigurableModule {
+    override fun definition() = DynamicModule.create(DeStoreFeature::class) {
+        global = false
+        provide(DeStore::class) { DeStore() }
+        exports(DeStore::class)
+    }
+}
+
+@Module(imports = [DeStoreFeature::class]) class DeWrapper { companion object {
+    fun forRoot(): DynamicModule = DynamicModule.create(DeWrapper::class) { exports(DeStoreFeature::class) }
+} }
+
+class DeConsumer(val store: DeStore) { fun id() = store.id() }
+
+@Module class DeConsumerModule

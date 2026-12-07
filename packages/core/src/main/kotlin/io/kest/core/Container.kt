@@ -396,8 +396,10 @@ class Container internal constructor(
         for (type in node.exports) {
             val own = node.providers.firstOrNull { type in it.keys }
             if (own != null) { out.putIfAbsent(type, own); continue }
-            val reexport = node.imports.firstOrNull { it.module == type }
-            if (reexport != null) { for ((k, d) in exported(reexport)) out.putIfAbsent(k, d); continue }
+            // a module class re-exports what each import of that class shows: a configurable object's static node and its configured registration
+            // both count (the static node alone has no exports when they are declared in its definition())
+            val reexports = node.imports.filter { it.module == type }
+            if (reexports.isNotEmpty()) { for (re in reexports) for ((k, d) in exported(re)) out.putIfAbsent(k, d); continue }
             // a provider class that an import exports (a non-global import is visible here only through its exports)
             for (imported in node.imports) exported(imported)[type]?.let { out.putIfAbsent(type, it) }
         }
