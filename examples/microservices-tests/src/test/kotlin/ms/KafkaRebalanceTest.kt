@@ -1,5 +1,6 @@
 package ms
 
+import io.kest.core.Container
 import io.kest.core.Kest
 import io.kest.core.Module
 import io.kest.http.Codec
@@ -23,24 +24,18 @@ import java.util.UUID
 import java.util.concurrent.ExecutionException
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
-import java.util.concurrent.atomic.AtomicInteger
 import kotlin.test.assertEquals
 
-// A second consumer joins a group while the first is handling records of several partitions. The rebalance takes partitions from the
-// first consumer mid-batch: every request must still get its reply. A record kept for a revoked partition and dropped would time out.
+// Members of one group join and leave again and again while requests are being handled. Every rebalance takes partitions from a member that
+// has handlers running and gives them to another. A member that leaves must answer the requests it has taken, not lose them to its own shutdown.
+// Before the shutdown ordering fix, a leaving member closed its producer while its handlers were still answering: about one request in 25 got no reply.
 // Needs the test broker (tools/test-infra.sh up brokers).
 
 private const val RB_TOPIC = "kest.rebalance.work"
 private const val RB_BOOTSTRAP = "localhost:59092"
 
-object RebalanceStats { val handled = AtomicInteger() }
-
 @Handler class RebalanceService {
-    @MessagePattern(RB_TOPIC) fun work(id: String): String {
-        Thread.sleep(150)
-        RebalanceStats.handled.incrementAndGet()
-        return "done $id"
-    }
+    @MessagePattern(RB_TOPIC) fun work(id: String): String { Thread.sleep(400); return "done $id" }
 }
 
 @Module(imports = [JacksonJsonModule::class], providers = [RebalanceService::class]) class RebalanceModule
@@ -58,35 +53,29 @@ class KafkaRebalanceTest {
         }
     }
 
-    @Test fun `members that join and leave the group mid-batch do not lose the records of the partitions they take`() {
+    @Test fun `a member that leaves a group during a rebalance answers the requests it has taken`() {
         assumeTrue(up, "kafka is not running (tools/test-infra.sh up brokers)")
         ensurePartitions(6)
-        RebalanceStats.handled.set(0)
         val group = "kest-rebalance-" + UUID.randomUUID()
-        val calls = 120
+        val calls = 200
 
         // each member is a whole application with its own consumer; every join or leave rebalances the partitions
-        val members = mutableListOf<Pair<io.kest.core.Container, RunningMicroservice>>()
+        val members = mutableListOf<Pair<Container, RunningMicroservice>>()
         fun join() {
             val app = Kest.create<RebalanceModule>()
             members += app to app.microservice(KafkaServer(RB_BOOTSTRAP, group, concurrency = 3))
         }
         fun leave() { val (app, running) = members.removeAt(1); running.close(); app.close() }
-        val client = ClientProxy(KafkaClient(RB_BOOTSTRAP), { members.first().first.get(Codec::class) }, Duration.ofSeconds(60))
-        val pool = Executors.newFixedThreadPool(12)
+        val client = ClientProxy(KafkaClient(RB_BOOTSTRAP), { members.first().first.get(Codec::class) }, Duration.ofSeconds(30))
+        val pool = Executors.newFixedThreadPool(16)
         try {
             join()
-            // requests keep arriving across the joins and leave, so partitions that change hands still have records to hand over
-            val replies = (1..calls).map { n -> Thread.sleep(25); pool.submit<String> { client.send<String>(RB_TOPIC, "job$n") } }
+            // requests keep arriving across the whole run, so the partitions that change hands always have work in flight
+            val replies = (1..calls).map { n -> Thread.sleep(30); pool.submit<String> { client.send<String>(RB_TOPIC, "job$n") } }
+            // sixteen joins and leaves, each member running for about 500 ms, so most leaves happen while batches are in flight
+            repeat(16) { join(); Thread.sleep(500); leave(); Thread.sleep(500) }
 
-            // joins and a leave, spread over the run: several rebalances land while batches are in flight
-            for ((threshold, step) in listOf<Pair<Int, () -> Unit>>(20 to ::join, 40 to ::join, 60 to ::join, 80 to ::leave)) {
-                val until = System.currentTimeMillis() + 60_000
-                while (RebalanceStats.handled.get() < threshold && System.currentTimeMillis() < until) Thread.sleep(20)
-                step()
-            }
-
-            for ((i, f) in replies.withIndex()) assertEquals("done job${i + 1}", f.get(60, TimeUnit.SECONDS), "request ${i + 1} gets its reply: no record was lost in a rebalance")
+            for ((i, f) in replies.withIndex()) assertEquals("done job${i + 1}", f.get(60, TimeUnit.SECONDS), "request ${i + 1} gets its reply")
         } finally {
             pool.shutdownNow(); client.close()
             members.forEach { (app, running) -> running.close(); app.close() }

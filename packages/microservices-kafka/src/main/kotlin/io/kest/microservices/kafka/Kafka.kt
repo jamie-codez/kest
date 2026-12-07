@@ -45,8 +45,10 @@ class KafkaOptions @JvmOverloads constructor(
     override val handlerRetry: HandlerRetry = HandlerRetry.NONE,
     /** How many partitions of a poll are handled at once (NestJS has no equivalent: one message at a time). 1 keeps the strict sequential order. */
     val concurrency: Int = 1,
+    /** How long [KafkaServer.close] waits for the batches in flight. Keep it below the orchestrator's termination grace period, less the time the container's shutdown hooks need. */
+    val shutdownTimeout: Duration = Duration.ofSeconds(20),
 ) : MicroserviceOptions {
-    override fun createServer(): MicroserviceTransport = KafkaServer(brokers, groupId, fromBeginning, deadLetterSuffix, concurrency)
+    override fun createServer(): MicroserviceTransport = KafkaServer(brokers, groupId, fromBeginning, deadLetterSuffix, concurrency, shutdownTimeout)
     override fun createClient(): ClientTransport = KafkaClient(brokers)
 }
 
@@ -65,6 +67,7 @@ class KafkaOptions @JvmOverloads constructor(
 class KafkaServer @JvmOverloads constructor(
     private val bootstrap: String = "localhost:9092", private val group: String = "kest-service",
     private val fromBeginning: Boolean = false, private val deadLetterSuffix: String = ".dlq", private val concurrency: Int = 1,
+    private val shutdownTimeout: Duration = Duration.ofSeconds(20),
 ) : MicroserviceTransport {
     override val name = "kafka"
     private val running = AtomicBoolean(true)
@@ -72,12 +75,16 @@ class KafkaServer @JvmOverloads constructor(
     @Volatile private var producer: KafkaProducer<String, String>? = null
     @Volatile private var supervisor: io.kest.core.Supervisor? = null
     @Volatile private var pool: ExecutorService? = null
+    // Counted down when the consumer thread that is current has closed its consumer. There is one per consumer thread: a restarted consumer
+    // gets a new latch, so a thread that already exited cannot let close() skip the drain of its replacement.
+    @Volatile private var consumerDone: CountDownLatch = CountDownLatch(0)
 
     override fun listen(patterns: Set<String>, handler: (String, MessageMeta) -> Sequence<String>?) {
         val p = producer(bootstrap); producer = p
         if (concurrency > 1) pool = Executors.newFixedThreadPool(concurrency) { r -> Thread(r, "kafka-worker-$group").apply { isDaemon = true } }
         val assigned = CountDownLatch(1)
-        supervisor = io.kest.core.supervisedThread("kafka-consumer-$group", maxRestarts = 20, withinSeconds = 60) { sup ->
+        supervisor = startConsumer("kafka-consumer-$group") { sup ->
+            val done = CountDownLatch(1).also { consumerDone = it }
             val c = consumer(bootstrap, group, if (fromBeginning) "earliest" else "latest")
             try {
                 // Used by this thread only. inFlight: the batch of each partition a worker is handling. carried: records a poll returned while
@@ -108,15 +115,16 @@ class KafkaServer @JvmOverloads constructor(
                         }
                     }
                     override fun onPartitionsAssigned(partitions: Collection<TopicPartition>) {
-                        // fix the start position NOW (it is otherwise worked out lazily at the first poll, after a message sent right after start-up could have gone by)
-                        // A partition with no group commit yet is committed at that position now: if its owner is lost before any record is handled,
-                        // the next owner starts here, not at the end of the partition under the latest reset, and the lost records are read again.
+                        // Fix the start position NOW (it is otherwise worked out lazily at the first poll, after a message sent right after start-up could have gone by).
+                        // A partition with no group commit yet is committed at that position: if its owner is lost before any record is handled, the next
+                        // owner starts here, not at the end of the partition under the latest reset, and the lost records are read again.
+                        // A failed lookup or commit throws out of the poll: the consumer is restarted and the partitions are assigned again. The start-up
+                        // is reported ready only after the start positions are committed. A failed lookup is never taken for "no commit yet".
                         val starts = HashMap<TopicPartition, OffsetAndMetadata>()
                         for (tp in partitions) {
-                            val position = runCatching { c.position(tp) }.getOrNull() ?: continue
-                            if (runCatching { c.committed(setOf(tp))[tp] }.getOrNull() == null) starts[tp] = OffsetAndMetadata(position)
+                            if (c.committed(setOf(tp))[tp] == null) starts[tp] = OffsetAndMetadata(c.position(tp))
                         }
-                        if (starts.isNotEmpty()) runCatching { c.commitSync(starts) }
+                        if (starts.isNotEmpty()) c.commitSync(starts)
                         if (partitions.isNotEmpty()) assigned.countDown()
                     }
                 })
@@ -164,7 +172,12 @@ class KafkaServer @JvmOverloads constructor(
                         runBatches(records.partitions().associateWith { tp -> records.records(tp).toList() }, workers)
                     }
                 }
-            } finally { runCatching { c.close(Duration.ofSeconds(2)) } }
+            } finally {
+                runCatching { c.close(Duration.ofSeconds(2)) }
+                done.countDown()
+                // a drain that close() gave up waiting for still answers through this producer: it is closed when the drain is over
+                if (!running.get()) runCatching { producer?.close(Duration.ofSeconds(2)) }
+            }
         }
         check(assigned.await(60, TimeUnit.SECONDS)) { "Kafka consumer did not get partitions assigned" }
     }
@@ -180,7 +193,28 @@ class KafkaServer @JvmOverloads constructor(
         if (!meta.succeeded) runCatching { p.send(ProducerRecord(r.topic() + deadLetterSuffix, r.key(), r.value())).get(10, TimeUnit.SECONDS) }
     }
 
-    override fun close() { running.set(false); supervisor?.stop(); pool?.shutdownNow(); runCatching { producer?.close(Duration.ofSeconds(2)) } }
+    // A consumer that exits on purpose is not restarted (TRANSIENT): restarting it would join the group again after the close.
+    private fun startConsumer(name: String, body: (io.kest.core.ProcessContext) -> Unit): io.kest.core.Supervisor =
+        io.kest.core.Supervisor(name, maxRestarts = 20, withinSeconds = 60).add(io.kest.core.ChildSpec(name, io.kest.core.Restart.TRANSIENT, body)).also { it.start() }
+
+    /**
+     * Stops taking records and gives the consumer thread [shutdownTimeout] to finish: it completes the batches in flight, answers them, commits them
+     * and leaves the group. Within that time the workers are shut down (not interrupted) and the producer is closed. When the time runs out, the drain
+     * carries on in the background, and nothing is interrupted: a handler is not failed and sent to the dead-letter topic. A record that was not
+     * committed is read again by the next owner of its partition. Keep the budget below the orchestrator's termination grace period, less the time its
+     * container shutdown hooks need.
+     */
+    override fun close() {
+        val deadline = System.nanoTime() + shutdownTimeout.toNanos()
+        fun remaining(): Long = maxOf(0L, deadline - System.nanoTime())
+        running.set(false)
+        if (consumerDone.await(remaining(), TimeUnit.NANOSECONDS)) {
+            supervisor?.stop()
+            pool?.shutdown()
+            pool?.awaitTermination(remaining(), TimeUnit.NANOSECONDS)
+            runCatching { producer?.close(Duration.ofSeconds(2)) }
+        } else log.error("Kafka consumer '$group' is still draining after $shutdownTimeout; the drain continues in the background")
+    }
 }
 
 class KafkaClient @JvmOverloads constructor(private val bootstrap: String = "localhost:9092") : ClientTransport {
