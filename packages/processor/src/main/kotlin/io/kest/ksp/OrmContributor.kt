@@ -31,6 +31,7 @@ private const val ORM_SQL_QUERY = "io.kest.orm.jdbc.SqlQuery"
 private const val ORM_MODIFYING = "io.kest.orm.jdbc.Modifying"
 internal const val ORM_PARAM = "io.kest.orm.jdbc.Param"
 private const val ORM_QUERY_CACHE = "io.kest.orm.QueryCache"
+private const val ORM_SELECT = "io.kest.orm.Select"
 private const val CRUD = "io.kest.orm.CrudRepository"
 
 /**
@@ -205,6 +206,11 @@ internal class EntityModel(val decl: KSClassDeclaration, val table: String, val 
                 }
             }
             appendLine()
+            appendLine("    override fun readProperty(r: RowReader, property: String, at: Int): Any? = when (property) {")
+            for (c in cols) appendLine("        ${kstr(c.property)} -> ${readExpr(c, "at")}")
+            appendLine("        else -> throw io.kest.orm.OrmException(\"$fqn has no stored property '\$property'\")")
+            appendLine("    }")
+            appendLine()
             appendLine("    override fun write(e: $fqn, w: RowWriter) {")
             for (c in cols) appendLine("        ${writeStmt(c)}")
             appendLine("    }")
@@ -257,6 +263,10 @@ internal class EntityModel(val decl: KSClassDeclaration, val table: String, val 
             appendLine("    override fun read(r: RowReader): $fqn = $fqn(")
             for (c in own) appendLine("        ${c.property} = ${readExpr(c)},")
             appendLine("    )")
+            appendLine("    override fun readProperty(r: RowReader, property: String, at: Int): Any? = when (property) {")
+            for (c in own) appendLine("        ${kstr(c.property)} -> ${readExpr(c, "at")}")
+            appendLine("        else -> throw io.kest.orm.OrmException(\"$fqn has no stored property '\$property'\")")
+            appendLine("    }")
             appendLine("    override fun write(e: $fqn, w: RowWriter) {")
             for (u in union) appendLine("        " + (own.firstOrNull { it.property == u.property }?.let { writeStmt(it) } ?: "w.setNull(${u.index})"))
             appendLine("        w.string($kindIndex, ${kstr(kind)})")
@@ -266,8 +276,8 @@ internal class EntityModel(val decl: KSClassDeclaration, val table: String, val 
         }
     }
 
-    private fun readExpr(c: Col): String {
-        val i = c.index
+    private fun readExpr(c: Col, at: String = c.index.toString()): String {
+        val i = at
         val value = when (c.type) {
             "STRING" -> "r.string($i)"
             "ENUM" -> "${c.enumFqn}.valueOf(r.string($i))"
@@ -586,6 +596,12 @@ private fun method(fn: KSFunctionDeclaration, entity: KSClassDeclaration, props:
     val cacheSpec = fn.annotation(ORM_QUERY_CACHE)?.let { a ->
         "io.kest.orm.QueryCacheSpec(${(a.arg("seconds") as? Long) ?: -1L}L, ${kstr((a.arg("id") as? String) ?: "")})"
     }
+    // @Select: a find method that returns only the named columns, as Projection rows
+    val selectAnn = fn.annotation(ORM_SELECT)
+    if (selectAnn != null) {
+        if (fn.annotation(ORM_SQL_QUERY) != null || fn.annotation(ORM_NATIVE) != null) throw IllegalArgumentException("@Select is not used with @SqlQuery on '$name': a SQL query already names its columns")
+        return projectedMethod(fn, head, ret, retQ, toRet, entity, qparams.map { it.first }, pageParam?.first, sortParam?.first, selectAnn.strings("columns"), props, relationProps, cacheSpec, queries, argsArray)
+    }
     // @SqlQuery (io.kest.orm.jdbc) and @NativeQuery both run raw SQL; @NativeQuery is the older form with only the statement
     val spec = fn.annotation(ORM_SQL_QUERY) ?: fn.annotation(ORM_NATIVE)
     if (spec != null) {
@@ -619,6 +635,46 @@ private fun method(fn: KSFunctionDeclaration, entity: KSClassDeclaration, props:
                 else "$head = queryOne($q, $argsArray) ?: throw io.kest.orm.EntityNotFoundException(\"${entity.simpleName.asString()} not found\")"
             else -> throw IllegalArgumentException("a find method must return List<${entity.simpleName.asString()}> or ${entity.simpleName.asString()}?")
         }
+    }
+}
+
+/**
+ * A derived find that returns [io.kest.orm.Projection] rows of the named [columns]. The query carries the columns, and the generated method reads
+ * only those (`projectedList`, `projectedPage`, ... in the base repository). Compile-time checks: the names are properties, the verb is a find,
+ * the result is a projection, and no @QueryCache (the cache holds whole entities).
+ */
+private fun projectedMethod(
+    fn: KSFunctionDeclaration, head: String, ret: KSType?, retQ: String, toRet: String, entity: KSClassDeclaration,
+    qparams: List<String>, pageParam: String?, sortParam: String?, columns: List<String>, props: List<String>,
+    relationProps: Map<String, RelNode>, cacheSpec: String?, queries: MutableList<String>, argsArray: String,
+): String {
+    val name = fn.simpleName.asString()
+    val entityName = entity.simpleName.asString()
+    if (columns.isEmpty()) throw IllegalArgumentException("@Select on '$name' names no column")
+    columns.firstOrNull { it !in props }?.let { throw IllegalArgumentException("@Select on '$name' names '$it', which is not a property of $entityName. Properties: ${props.joinToString()}") }
+    if (cacheSpec != null) throw IllegalArgumentException("@QueryCache is not supported with @Select on '$name': the cache holds whole entities")
+    val d = parseName(name, props)
+    if (d.verb !in setOf("find", "read", "get", "query")) throw IllegalArgumentException("@Select on '$name': only a find method returns columns, and a ${d.verb} method does not")
+    val (cond, order, limit, used) = buildQuery(d, props, relationProps, qparams.size)
+    if (used != qparams.size) throw IllegalArgumentException("the name '$name' needs $used argument(s) but the method declares ${qparams.size}" + if (pageParam != null || sortParam != null) " (not counting the Pageable or Sort)" else "")
+    val q = "Q${queries.size}"
+    queries += "io.kest.orm.Query(where = $cond, order = $order, limit = $limit, select = listOf(${columns.joinToString { kstr(it) }}))"
+    val projection = "io.kest.orm.Projection"
+    val element = ret?.arguments?.firstOrNull()?.type?.resolve()?.declaration?.qualifiedName?.asString()
+    val lists = setOf("kotlin.collections.List", "kotlin.collections.Collection", "kotlin.collections.Iterable", "java.util.List")
+    return when {
+        retQ == "io.kest.core.Page" && element == projection -> if (pageParam != null) "$head = projectedPage($q, $argsArray, $pageParam)"
+            else throw IllegalArgumentException("a @Select method returning a Page needs a Pageable parameter")
+        retQ == "io.kest.core.Slice" && element == projection -> if (pageParam != null) "$head = projectedSlice($q, $argsArray, $pageParam)"
+            else throw IllegalArgumentException("a @Select method returning a Slice needs a Pageable parameter")
+        retQ in lists && element == projection -> when {
+            pageParam != null -> "$head = projectedPagedList($q, $argsArray, $pageParam)$toRet"
+            sortParam != null -> "$head = projectedSortedList($q, $argsArray, $sortParam)$toRet"
+            else -> "$head = projectedList($q, $argsArray)$toRet"
+        }
+        retQ == projection -> if (ret!!.isMarkedNullable) "$head = projectedOne($q, $argsArray)"
+            else "$head = projectedOne($q, $argsArray) ?: throw io.kest.orm.EntityNotFoundException(\"$entityName not found\")"
+        else -> throw IllegalArgumentException("a @Select method must return List<Projection<$entityName>>, Page<Projection<$entityName>>, Slice<Projection<$entityName>> or Projection<$entityName>?")
     }
 }
 
