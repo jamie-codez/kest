@@ -306,6 +306,69 @@ val rows = orm.queryRunner("main").use { it.query("select holder, balance from d
 Subqueries, ordering by a joined property, and grouped queries on MongoDB are still to come. Use `@SqlQuery`, `@NativeQuery` or a query runner for them in the meantime. There is no separate insert builder: `insert`, `insertAll` and `upsert` cover it.
 </Callout>
 
+## Selecting columns
+
+A read can return only the columns it needs. The rows come back as **projections**: each is a `Projection<T>` that holds the named columns, read with their own types and transformers, so `row[Order::total]` is a `Long`, not an `Any?`. Asking for a column that was not named throws.
+
+```kotlin
+val rows: List<Projection<Order>> = orders.findSelected(Order::id, Order::total) {
+    where(Order::status eq "open")
+    orderBy(Order::createdAt.desc())
+    take(20)
+}
+rows.map { it[Order::id] to it[Order::total] }
+```
+
+Every feature that reads rows has a selection form, with the same filters, ordering, soft-delete scope and paging as the whole-entity read:
+
+| Whole entities | Selection of columns | What it returns |
+|---|---|---|
+| `query { }` | `findSelected(columns) { }` | `List<Projection<T>>` |
+| `queryOne { }` | `findSelectedOne(columns) { }` | `Projection<T>?` |
+| `queryPage(page) { }` | `findSelectedPage(page, columns) { }` | `Page<Projection<T>>` |
+| `querySlice(page) { }` | `findSelectedSlice(page, columns) { }` | `Slice<Projection<T>>` |
+| `findCursor(...)` | `findSelectedCursor(sort, size, after, descending, columns) { }` | `CursorPage<Projection<T>>` |
+| `findById(id)` | `findSelectedById(id, columns)` | `Projection<T>?` |
+| a derived method | `@Select("...")` on the method | `List`, `Page`, `Slice` or one `Projection<T>` |
+
+```kotlin
+val page = orders.findSelectedPage(PageRequest.of(1, 20, Sort.by("createdAt")), Order::id, Order::status) {
+    where(Order::status eq "open")
+}
+
+val next = orders.findSelectedCursor(Order::createdAt, size = 50, after = cursor, descending = false, Order::id) {
+    where(Order::status eq "open")          // the block's where is kept; its ordering and paging are the cursor's
+}
+```
+
+**Derived methods.** Name the columns with `@Select` and return a projection. The name and the return type are checked when the code is built: a name that is not a property, a method that is not a find, or a return type that is not a projection is a compile error. Use the same derived names as any finder.
+
+```kotlin
+@Repository interface OrderRepository : CrudRepository<Order, String> {
+    @Select("id", "total") fun findByStatus(status: String): List<Projection<Order>>
+    @Select("id", "total") fun findByStatus(status: String, pageable: Pageable): Page<Projection<Order>>
+    @Select("id", "customerId") fun findOneByReference(reference: String): Projection<Order>?
+}
+```
+
+A `Projection` is the same for each: `contains(Order::total)` says whether a column was selected, and `toMap()` gives the selected columns by property name, for Java callers.
+
+**Stored columns that are hidden.** A column with `@Column(select = false)` is left out of whole-entity reads (see [Column options](#column-options-like-typeorm)). Naming it in a selection reads it, so a selection is the way to read it when you need it:
+
+```kotlin
+val hash = accounts.findSelectedById(id, Account::passwordHash)?.get(Account::passwordHash)
+```
+
+On MongoDB the flag is ignored, as it is for every other `@Column` flag, so the column is read by whole-entity reads too.
+
+**Relations.** A selection reads the parent's columns only: it does not load relations. Combining a selection with `leftJoinAndSelect` throws. To load relations, read the parents as entities (with `query` and `queryWith`, or `fetch`). Relation conditions in the filter (`where` with a related property, `findByPlayersName`) work as they do for entities.
+
+**Raw SQL.** A `@SqlQuery` already names its own columns, so it returns a map or an entity as before; use `Projection` for the derived and typed reads.
+
+**Not combined.** A selection cannot use `@QueryCache`: the cache holds whole entities. A whole-entity read given a selection throws, so a selection is never silently widened into entities.
+
+**How it reads.** On SQL the statement names only the selected columns, so the database reads less. On MongoDB it is the server's field projection, so only the selected fields are sent. Either way each column is converted by the same code the entity uses, so an enum or a transformer comes back as it does on the entity.
+
 ## Query caching
 
 Like TypeORM's `cache` option: the results of the queries you mark are kept in a cache, and a write through a repository drops the cached results of its connection. The provider is any `CacheStore`, so the same code runs on memory, Caffeine, files, Redis or Memcached.
