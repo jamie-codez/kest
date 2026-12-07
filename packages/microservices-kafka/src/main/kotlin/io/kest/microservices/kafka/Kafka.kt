@@ -86,12 +86,16 @@ class KafkaServer @JvmOverloads constructor(
                 val carried = LinkedHashMap<TopicPartition, MutableList<ConsumerRecord<String, String>>>()
                 c.subscribe(patterns.toList(), object : ConsumerRebalanceListener {
                     override fun onPartitionsRevoked(partitions: Collection<TopicPartition>) {
-                        // A partition given up must not be replayed while its records are still being handled: wait for them, then commit what they did.
-                        // Records of it that were not started are dropped: nothing committed them, so the next owner of the partition reads them again.
+                        // A partition given up must not be replayed while its records are still being handled: wait for them. This consumer still owns
+                        // the partition until this callback returns, so the records kept for it are handled here, in order, before it is given up.
+                        // Otherwise they would be lost: nothing committed them, and a new owner with no commit starts at the end of the partition.
                         val commits = HashMap<TopicPartition, OffsetAndMetadata>()
                         for (tp in partitions) {
-                            carried.remove(tp)
                             inFlight.remove(tp)?.let { f -> runCatching { f.get() }.getOrDefault(-1L).takeIf { it >= 0 }?.let { commits[tp] = OffsetAndMetadata(it) } }
+                            val kept = carried.remove(tp) ?: continue
+                            var next = -1L
+                            for (r in kept) { deliver(r, handler, p); next = r.offset() + 1 }
+                            commits[tp] = OffsetAndMetadata(next)
                         }
                         if (commits.isNotEmpty()) runCatching { c.commitSync(commits) }
                     }
