@@ -72,12 +72,14 @@ class KafkaServer @JvmOverloads constructor(
     @Volatile private var producer: KafkaProducer<String, String>? = null
     @Volatile private var supervisor: io.kest.core.Supervisor? = null
     @Volatile private var pool: ExecutorService? = null
+    // Counted down when the consumer thread has closed its consumer: close() waits for it, so the records it still answers are answered.
+    private val consumerDone = CountDownLatch(1)
 
     override fun listen(patterns: Set<String>, handler: (String, MessageMeta) -> Sequence<String>?) {
         val p = producer(bootstrap); producer = p
         if (concurrency > 1) pool = Executors.newFixedThreadPool(concurrency) { r -> Thread(r, "kafka-worker-$group").apply { isDaemon = true } }
         val assigned = CountDownLatch(1)
-        supervisor = io.kest.core.supervisedThread("kafka-consumer-$group", maxRestarts = 20, withinSeconds = 60) { sup ->
+        supervisor = startConsumer("kafka-consumer-$group") { sup ->
             val c = consumer(bootstrap, group, if (fromBeginning) "earliest" else "latest")
             try {
                 // Used by this thread only. inFlight: the batch of each partition a worker is handling. carried: records a poll returned while
@@ -164,7 +166,7 @@ class KafkaServer @JvmOverloads constructor(
                         runBatches(records.partitions().associateWith { tp -> records.records(tp).toList() }, workers)
                     }
                 }
-            } finally { runCatching { c.close(Duration.ofSeconds(2)) } }
+            } finally { runCatching { c.close(Duration.ofSeconds(2)) }; consumerDone.countDown() }
         }
         check(assigned.await(60, TimeUnit.SECONDS)) { "Kafka consumer did not get partitions assigned" }
     }
@@ -180,7 +182,23 @@ class KafkaServer @JvmOverloads constructor(
         if (!meta.succeeded) runCatching { p.send(ProducerRecord(r.topic() + deadLetterSuffix, r.key(), r.value())).get(10, TimeUnit.SECONDS) }
     }
 
-    override fun close() { running.set(false); supervisor?.stop(); pool?.shutdownNow(); runCatching { producer?.close(Duration.ofSeconds(2)) } }
+    // A consumer that exits on purpose is not restarted (TRANSIENT): restarting it would join the group again after the close.
+    private fun startConsumer(name: String, body: (io.kest.core.ProcessContext) -> Unit): io.kest.core.Supervisor =
+        io.kest.core.Supervisor(name, maxRestarts = 20, withinSeconds = 60).add(io.kest.core.ChildSpec(name, io.kest.core.Restart.TRANSIENT, body)).also { it.start() }
+
+    /**
+     * Stops taking records, then waits for the consumer thread: it finishes the batches in flight, answers them, commits them and leaves the group.
+     * Its rebalance listener handles the records it still holds on the way out, so the producer and the workers stay open until it has returned.
+     * Only then are the workers shut down (not interrupted: a handler is not cut off half way) and the producer closed.
+     */
+    override fun close() {
+        running.set(false)
+        if (supervisor != null) consumerDone.await(30, TimeUnit.SECONDS)
+        supervisor?.stop()
+        pool?.shutdown()
+        pool?.awaitTermination(10, TimeUnit.SECONDS)
+        runCatching { producer?.close(Duration.ofSeconds(2)) }
+    }
 }
 
 class KafkaClient @JvmOverloads constructor(private val bootstrap: String = "localhost:9092") : ClientTransport {
