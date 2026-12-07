@@ -24,6 +24,7 @@ dependencies {
 | `deadLetterSuffix` | `.dlq` | a failed event is copied to the topic with this suffix |
 | `retryAttempts`, `retryDelay` | `0`, 1 second | retries for the first connection, and for event handlers |
 | `concurrency` | `1` | how many partitions of a poll are handled at once, on a pool of this many threads (see below) |
+| `shutdownTimeout` | 20 seconds | how long closing the server waits for the batches in flight: they are answered and committed before it returns. Past this, the drain carries on in the background and the records not yet committed are read again by the next owner. Keep it below the orchestrator's termination grace period (Kubernetes: 30 seconds by default), less the time the container's shutdown hooks need |
 
 ## Declare the service
 
