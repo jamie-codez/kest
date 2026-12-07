@@ -255,8 +255,11 @@ class GrpcApiDocsTest {
         val out = ArrayList<Pair<Int, ByteArray>>()
         var i = 0
         while (i < bytes.size) {
+            // a reply cut short must fail here with where it stopped, not as an index error deep in the copy
+            check(bytes.size >= i + 5) { "gRPC-Web reply ends inside a frame header at byte $i of ${bytes.size}" }
             val flag = bytes[i].toInt() and 0xFF
             val length = ByteBuffer.wrap(bytes, i + 1, 4).int
+            check(length >= 0 && bytes.size >= i + 5 + length) { "gRPC-Web frame at byte $i claims $length bytes but the reply is ${bytes.size}" }
             out += flag to bytes.copyOfRange(i + 5, i + 5 + length)
             i += 5 + length
         }

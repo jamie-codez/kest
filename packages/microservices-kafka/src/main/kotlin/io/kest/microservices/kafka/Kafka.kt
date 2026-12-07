@@ -109,7 +109,14 @@ class KafkaServer @JvmOverloads constructor(
                     }
                     override fun onPartitionsAssigned(partitions: Collection<TopicPartition>) {
                         // fix the start position NOW (it is otherwise worked out lazily at the first poll, after a message sent right after start-up could have gone by)
-                        partitions.forEach { runCatching { c.position(it) } }
+                        // A partition with no group commit yet is committed at that position now: if its owner is lost before any record is handled,
+                        // the next owner starts here, not at the end of the partition under the latest reset, and the lost records are read again.
+                        val starts = HashMap<TopicPartition, OffsetAndMetadata>()
+                        for (tp in partitions) {
+                            val position = runCatching { c.position(tp) }.getOrNull() ?: continue
+                            if (runCatching { c.committed(setOf(tp))[tp] }.getOrNull() == null) starts[tp] = OffsetAndMetadata(position)
+                        }
+                        if (starts.isNotEmpty()) runCatching { c.commitSync(starts) }
                         if (partitions.isNotEmpty()) assigned.countDown()
                     }
                 })
