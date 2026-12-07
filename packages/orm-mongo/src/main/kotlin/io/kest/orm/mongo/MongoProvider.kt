@@ -16,9 +16,11 @@ import io.kest.orm.OrmException
 class MongoProvider : DatastoreProvider {
     override val kind = "mongo"
     override fun create(settings: DatabaseSettings): MongoDatastore {
-        val database = settings.database ?: throw OrmException("mongo(\"${settings.name}\") needs database = \"...\"")
+        val connection = ConnectionString(settings.url)
+        // the database is the one the options name, else the one the URL names (mongodb://host/database)
+        val database = settings.database ?: connection.database ?: throw OrmException("mongo(\"${settings.name}\") needs database = \"...\" or a database in its url")
         val builder = MongoClientSettings.builder()
-            .applyConnectionString(ConnectionString(settings.url))
+            .applyConnectionString(connection)
             .uuidRepresentation(UuidRepresentation.STANDARD)
         // a username and password from DataSourceOptions are checked against the admin database, MongoDB's default
         settings.user?.let { user -> builder.credential(MongoCredential.createCredential(user, "admin", (settings.password ?: "").toCharArray())) }
