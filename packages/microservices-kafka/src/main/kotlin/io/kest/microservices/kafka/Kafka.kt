@@ -3,6 +3,7 @@ package io.kest.microservices.kafka
 import io.kest.core.Threads
 
 import io.kest.microservices.*
+import org.apache.kafka.clients.consumer.Consumer
 import org.apache.kafka.clients.consumer.ConsumerRebalanceListener
 import org.apache.kafka.clients.consumer.ConsumerRecord
 import org.apache.kafka.clients.consumer.KafkaConsumer
@@ -78,6 +79,8 @@ class KafkaServer @JvmOverloads constructor(
     // Counted down when the consumer thread that is current has closed its consumer. There is one per consumer thread: a restarted consumer
     // gets a new latch, so a thread that already exited cannot let close() skip the drain of its replacement.
     @Volatile private var consumerDone: CountDownLatch = CountDownLatch(0)
+    // Creates the consumer each time the consumer thread starts (a restart creates a new one). Tests replace it to inject faults.
+    internal var consumerFactory: (bootstrap: String, group: String, offsetReset: String) -> Consumer<String, String> = { b, g, r -> consumer(b, g, r) }
 
     override fun listen(patterns: Set<String>, handler: (String, MessageMeta) -> Sequence<String>?) {
         val p = producer(bootstrap); producer = p
@@ -85,7 +88,7 @@ class KafkaServer @JvmOverloads constructor(
         val assigned = CountDownLatch(1)
         supervisor = startConsumer("kafka-consumer-$group") { sup ->
             val done = CountDownLatch(1).also { consumerDone = it }
-            val c = consumer(bootstrap, group, if (fromBeginning) "earliest" else "latest")
+            val c: Consumer<String, String> = consumerFactory(bootstrap, group, if (fromBeginning) "earliest" else "latest")
             try {
                 // Used by this thread only. inFlight: the batch of each partition a worker is handling. carried: records a poll returned while
                 // a batch ran. A rebalance can assign partitions the batch did not pause, and their records come back: they are kept, not dropped.
@@ -141,7 +144,8 @@ class KafkaServer @JvmOverloads constructor(
                                 for (r in list) { deliver(r, handler, p); next = r.offset() + 1 }
                                 next
                             })
-                            while (inFlight.isNotEmpty() && running.get()) {
+                            // Runs until the batch is done even when the server is closing: the batch is committed, and only then is the consumer left.
+                            while (inFlight.isNotEmpty()) {
                                 sup.heartbeat()
                                 for (r in c.poll(Duration.ofMillis(100))) carried.getOrPut(TopicPartition(r.topic(), r.partition())) { ArrayList() }.add(r)
                                 c.pause(c.assignment())     // including partitions a rebalance has just assigned
