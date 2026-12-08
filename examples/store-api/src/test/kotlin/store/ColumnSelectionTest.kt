@@ -150,6 +150,19 @@ class ColumnSelectionTest {
         assertEquals(listOf("ada", "bo"), pageOut.items.map { it[SelectAccount::name] })
     }
 
+    @Test fun `the typed reads take a column list, and return projections of those columns`() = forEachDb { c, g, _ ->
+        seed(g)
+        val ada = g.query { where(SelectAccount::name eq "ada") }.single()
+        assertEquals("ada@x.io", g.findById(ada.id!!, listOf("name", "email"))?.get(SelectAccount::email), "[$c] findById with columns")
+        assertNull(g.findById("missing-id", listOf("name")), "[$c] findById with columns: no row")
+        assertEquals(4, g.findAll(listOf("name")).size, "[$c] findAll with columns")
+        assertEquals(listOf("di", "bo", "cy", "ada"), g.findAll(Sort.by("score"), listOf("name")).map { it[SelectAccount::name] }, "[$c] findAll with a sort and columns")
+        val page = g.findAll(PageRequest.of(1, 2, Sort.by("name")), listOf("name"))
+        assertEquals(listOf("ada", "bo"), page.items.map { it[SelectAccount::name] }, "[$c] findAll with a page and columns")
+        assertEquals(4L, page.total, "[$c] its total")
+        assertFalse(SelectAccount::email in g.findAll(listOf("name")).first(), "[$c] unnamed columns are not read")
+    }
+
     @Test fun `a whole-entity read refuses a selection instead of ignoring it`() = forEachDb { c, g, _ ->
         seed(g)
         assertFailsWith<OrmException>("[$c] findWhere with a select") { g.findWhere(Query(select = listOf("name"))) }
