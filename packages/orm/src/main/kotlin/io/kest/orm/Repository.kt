@@ -82,6 +82,18 @@ interface CrudRepository<T : Any, ID : Any> {
     /** The row with [id] as a [Projection] of [select] (stored property names), or null. */
     fun findProjectedById(id: ID, select: List<String>): Projection<T>? = throw OrmException("This repository does not support column selection")
 
+    // ---- the same reads with an optional column list: pass `columns` and the rows come back as Projections of those columns ----
+    // Kotlin cannot give one method two return types, so a read with columns is an overload, not a default argument.
+
+    /** [findById] as a [Projection] of [columns] (stored property names), or null. */
+    fun findById(id: ID, columns: List<String>): Projection<T>? = findProjectedById(id, columns)
+    /** Every row as a [Projection] of [columns]. */
+    fun findAll(columns: List<String>): List<Projection<T>> = findProjected(Query(select = columns))
+    /** Every row in [sort] order, as a [Projection] of [columns]. */
+    fun findAll(sort: io.kest.core.Sort, columns: List<String>): List<Projection<T>>
+    /** One page of every row, as a [Projection] of [columns], with the total. */
+    fun findAll(pageable: io.kest.core.Pageable, columns: List<String>): io.kest.core.Page<Projection<T>> = findProjectedPage(Query(select = columns), pageable)
+
     /**
      * Bulk `UPDATE ... SET ... WHERE` on the rows matching [query], with [set] assignments (see `updateWhere { }`). Soft-deleted rows are left alone.
      * A `@Version` is neither checked nor bumped, and entities are not loaded, so use it for set-based changes, not to save an entity.
@@ -193,6 +205,7 @@ abstract class BaseRepository<T : Any, ID : Any>(
     }
     override fun findAll(sort: io.kest.core.Sort): List<T> = findWhere(Query(null, orderFor(emptyList(), sort)))
     override fun findAll(pageable: io.kest.core.Pageable): io.kest.core.Page<T> = findPage(Query.ALL, pageable)
+    override fun findAll(sort: io.kest.core.Sort, columns: List<String>): List<Projection<T>> = findProjected(Query(null, orderFor(emptyList(), sort), select = columns))
     override fun findPage(query: Query, pageable: io.kest.core.Pageable, vararg args: Any?): io.kest.core.Page<T> = pageOf(query, arrayOf(*args), pageable)
     override fun findSlice(query: Query, pageable: io.kest.core.Pageable, vararg args: Any?): io.kest.core.Slice<T> = sliceOf(query, arrayOf(*args), pageable)
     override fun countWhere(query: Query, vararg args: Any?): Long = queryCount(query, arrayOf(*args))

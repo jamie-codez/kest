@@ -31,6 +31,30 @@ class InjectRepositoryTest {
         mongo("events", env("MONGO_URI", "mongodb://localhost:57017/?replicaSet=rs0"), database = "kest_ir")
     }
 
+    @Test fun `EntityRepository reads take a column list, and return projections of those columns`() {
+        val o = try { orm().also { it.connection("main").ping() } } catch (e: Exception) { assumeTrue(false, "databases not reachable"); return }
+        val app = Kest.create<GadgetModule> { import(OrmModule.forRoot { synchronize = true; o.connections.forEach { add(o.connection(it)) } }) }
+        try {
+            val svc = app.get(GadgetService::class)
+            listOf<Pair<String, EntityRepository<Gadget>>>("main" to svc.bound, "events" to svc.events).forEach { (c, repo) ->
+                repo.deleteAll()
+                val a = repo.save(Gadget(name = "a", price = 10, colour = "red")); val b = repo.save(Gadget(name = "b", price = 20, colour = "red")); repo.save(Gadget(name = "c", price = 30))
+                assertEquals("b", repo.findById(b.id!!, listOf("name"))?.get(Gadget::name), "[$c] findById with columns")
+                assertEquals(listOf("a", "b"), repo.findBy("colour", "red", listOf("name")).map { it[Gadget::name] }.sorted(), "[$c] findBy with columns")
+                assertEquals(listOf("c"), repo.findBy(mapOf("colour" to null), listOf("name")).map { it[Gadget::name] }, "[$c] null matches missing")
+                assertEquals("b", repo.findOneBy(mapOf("colour" to "red", "price" to 20), listOf("name"))?.get(Gadget::name), "[$c] findOneBy with columns")
+                assertNull(repo.findOneBy("name", "zzz", listOf("name")))
+                assertEquals(2, repo.findByIds(listOf(a.id!!, b.id!!), listOf("name")).size, "[$c] findByIds with columns")
+                assertEquals(emptyList(), repo.findByIds(emptyList(), listOf("name")))
+                assertEquals(listOf("c", "b"), repo.findPage(orderBy = "price", descending = true, limit = 2, columns = listOf("name")).map { it[Gadget::name] }, "[$c] findPage with columns")
+                assertEquals(listOf("b"), repo.findPage(orderBy = "price", limit = 1, offset = 1, columns = listOf("name")).map { it[Gadget::name] })
+                val (rows, total) = repo.findAndCount(mapOf("colour" to "red"), "name", limit = 1, columns = listOf("name"))
+                assertEquals(listOf("a"), rows.map { it[Gadget::name] }, "[$c] findAndCount with columns"); assertEquals(2L, total)
+                assertFailsWith<OrmException> { repo.findBy("nope", 1, listOf("name")) }
+            }
+        } finally { app.close() }
+    }
+
     @Test fun `InjectRepository gives Repository for SQL and MongoRepository for MongoDB, bound to their data sources`() {
         val o = try { orm().also { it.connection("main").ping() } } catch (e: Exception) { assumeTrue(false, "databases not reachable"); return }
         val app = Kest.create<GadgetModule> { import(OrmModule.forRoot { synchronize = true; o.connections.forEach { add(o.connection(it)) } }) }
