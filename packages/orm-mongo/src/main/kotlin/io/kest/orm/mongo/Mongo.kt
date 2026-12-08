@@ -341,12 +341,13 @@ class MongoDatastore(
     /** Only the selected fields of the matching documents (MongoDB's projection), each read as the entity reads that property. */
     override fun <T : Any> project(meta: EntityMeta<T>, query: Query, args: Array<Any?>): List<Map<String, Any?>> = guard {
         if (query.lock != null) throw OrmException("MongoDB has no row locks: lock() is for SQL datastores")
-        val cols = query.select.orEmpty().map { meta.column(it) }
-        if (cols.isEmpty()) throw OrmException("No column is selected for ${meta.type.simpleName}")
-        val positions = IntArray(cols.size) { meta.columns.indexOf(cols[it]) }
+        if (meta.kindColumn != null) throw OrmException("Column selection on a @TableInheritance base is not supported on MongoDB yet: select from a child repository")
+        val picks = query.select.orEmpty().map { SelectPick.of(meta, it) }
+        if (picks.isEmpty()) throw OrmException("No column is selected for ${meta.type.simpleName}")
+        val positions = IntArray(picks.size) { meta.columns.indexOf(picks[it].column) }
         val s = current.get()
         val f = filter(meta, query.where, args)
-        var it = (if (s != null) col(meta).find(s, f) else col(meta).find(f)).projection(Projections.include(cols.map { fieldOf(it) }))
+        var it = (if (s != null) col(meta).find(s, f) else col(meta).find(f)).projection(Projections.include(picks.map { fieldOf(it.column) }.distinct()))
         if (query.order.isNotEmpty()) {
             it = it.sort(Sorts.orderBy(query.order.map { o -> val fld = fieldOf(meta.column(o.property)); if (o.desc) Sorts.descending(fld) else Sorts.ascending(fld) }))
         }
@@ -355,7 +356,7 @@ class MongoDatastore(
         it.map { d ->
             val reader = DocReader(meta, d, positions)
             val row = LinkedHashMap<String, Any?>()
-            cols.forEachIndexed { i, col -> row[col.property] = meta.readProperty(reader, col.property, i) }
+            picks.forEachIndexed { i, p -> row[p.key] = p.read(meta, reader, i) }
             row
         }.into(ArrayList())
     }

@@ -76,6 +76,8 @@ class KestMicroservice internal constructor(val container: Container) : AutoClos
     override fun close() {
         if (!closed.compareAndSet(false, true)) return
         running.forEach { runCatching { it.close() } }
+        // a transport whose close gave up at its deadline is still handling messages: its providers stay up until it is done
+        running.forEach { it.awaitDrained() }
         runCatching { container.close("SIGTERM") }
         done.countDown()
     }
