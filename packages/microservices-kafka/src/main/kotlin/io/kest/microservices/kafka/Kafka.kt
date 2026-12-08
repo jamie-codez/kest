@@ -204,7 +204,14 @@ class KafkaServer @JvmOverloads constructor(
     // Counted down once the release after close() is done: awaitDrained waits for it, so a drain that outlived close() is still waited for.
     @Volatile private var released: CountDownLatch = CountDownLatch(0)
 
-    override fun awaitDrained() { released.await() }
+    // Waits through interrupts: the container must not be destroyed while the drain still runs, so an interrupt does not end the wait.
+    override fun awaitDrained() {
+        var interrupted = false
+        while (true) {
+            try { released.await(); break } catch (e: InterruptedException) { interrupted = true }
+        }
+        if (interrupted) Thread.currentThread().interrupt()
+    }
 
     /**
      * Stops taking records and gives the consumer thread [shutdownTimeout] to finish: it completes the batches in flight, answers them, commits them
@@ -225,11 +232,13 @@ class KafkaServer @JvmOverloads constructor(
             try {
                 supervisor?.stop()
                 pool?.shutdown()
-                if (wait > 0) pool?.awaitTermination(wait, TimeUnit.NANOSECONDS)
+                if (wait > 0) try { pool?.awaitTermination(wait, TimeUnit.NANOSECONDS) } catch (e: InterruptedException) { Thread.currentThread().interrupt() }
                 runCatching { producer?.close(Duration.ofSeconds(2)) }
             } finally { finished.countDown() }
         }
-        if (drained.await(remaining(), TimeUnit.NANOSECONDS)) release(remaining())
+        // an interrupted wait still schedules the release below: without it awaitDrained would never return
+        val drainedInTime = try { drained.await(remaining(), TimeUnit.NANOSECONDS) } catch (e: InterruptedException) { Thread.currentThread().interrupt(); false }
+        if (drainedInTime) release(remaining())
         else {
             log.error("Kafka consumer '$group' is still draining after $shutdownTimeout; the drain continues in the background")
             Thread({ drained.await(); release(0) }, "kafka-close-$group").apply { isDaemon = true }.start()

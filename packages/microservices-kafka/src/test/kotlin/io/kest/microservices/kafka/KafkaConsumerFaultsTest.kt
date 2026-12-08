@@ -164,4 +164,35 @@ class KafkaConsumerFaultsTest {
         assertFalse(waiter.isAlive, "awaitDrained returns once the drain is over")
         assertEquals(listOf("job1"), handled.toList())
     }
+
+    @Test fun `an interrupted close still schedules the release, so awaitDrained returns once the handler finishes`() {
+        val consumer = FaultyConsumer()
+        val started = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        val handled = ConcurrentLinkedQueue<String>()
+        val server = KafkaServer("localhost:1", "faults-interrupt-close", concurrency = 2, shutdownTimeout = Duration.ofSeconds(30))
+        server.consumerFactory = { _, _, _ -> consumer }
+        server.listen(setOf("kest.faults"), { payload, _ ->
+            started.countDown()
+            release.await()
+            handled.add(payload)
+            null
+        })
+        consumer.addRecord(ConsumerRecord("kest.faults", 0, 5L, "k", "job1"))
+        assertTrue(started.await(10, TimeUnit.SECONDS), "the handler should have started")
+
+        val closer = Thread { server.close() }.apply { start() }
+        Thread.sleep(200)
+        closer.interrupt()                                   // close() is waiting for the drain when it is interrupted
+        closer.join(10_000)
+        assertFalse(closer.isAlive, "close returns when it is interrupted")
+
+        val waiter = Thread { server.awaitDrained() }.apply { start() }
+        Thread.sleep(200)
+        assertTrue(waiter.isAlive, "awaitDrained waits for the handler in flight")
+        release.countDown()
+        waiter.join(10_000)
+        assertFalse(waiter.isAlive, "awaitDrained returns once the drain is over")
+        assertEquals(listOf("job1"), handled.toList())
+    }
 }
