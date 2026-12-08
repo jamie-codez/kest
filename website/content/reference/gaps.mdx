@@ -24,7 +24,7 @@ This is the short version of [Kest vs NestJS](/docs/reference/nestjs-comparison)
 - **ORM**: relations are not supported on Java records. A junction table has its own surrogate key, not a composite primary key. Deleting the target side of a junction leaves links that reads ignore. Migrations report a renamed column as a drop plus an add. Column flags and transformers are verified on PostgreSQL and MySQL; MongoDB support for the flags is not built; spatial types are tested as text on PostgreSQL and MySQL, not against PostGIS.
 - **Typed queries**: the DSL covers conditions, ordering, paging, joins (`innerJoin`, `leftJoinAndSelect`) and grouped queries (`queryRaw`). Entity queries return whole entities, so a custom column list goes through `queryRaw` or `@SqlQuery`.
 - **Messaging**: broker transports give one reply per request (no streaming replies); gRPC has no reflection or health service, and its Wire dependency is pinned.
-- **CQRS sagas**: a small push stream (no backpressure, `switchMap`, `combineLatest`, `retry`).
+- **CQRS sagas**: a small push stream (no backpressure, `switchMap`, `combineLatest`, `retry`), and no durable sagas (`@nestjs/workflows`).
 - **Queues**: no flows or job dependencies, pausing, or progress reporting.
 - **Security**: social-login presets (Google, GitHub, Microsoft, Facebook, X, Apple) are tested against a local fake provider, not the real services; no SAML, LDAP or policy engine.
 - **Caching**: no write-behind or stampede protection (concurrent misses may each compute once).

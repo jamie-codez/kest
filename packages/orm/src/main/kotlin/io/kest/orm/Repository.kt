@@ -224,10 +224,28 @@ abstract class BaseRepository<T : Any, ID : Any>(
             where = if (where == null) keyset else And(listOf(where, keyset))
         }
         val order = listOf(Order(sort, descending)) + if (sort == idCol.property) emptyList() else listOf(Order(idCol.property, descending))
-        val rows = queryList(Query(where, order, size + 1, cache = query.cache, lock = query.lock), a.toTypedArray())
-        val items = rows.take(size)
-        val next = if (rows.size > size) items.last().let { last -> meta.get(last, sort)?.let { Cursors.encode(it, meta.idOf(last)!!) } ?: throw io.kest.core.InvalidPagingException("'$sort' is null on a row: cursor paging needs a column that is never null") } else null
-        return io.kest.core.CursorPage(items, size, next)
+        val pageQuery = Query(where, order, size + 1, lock = query.lock)
+        val args = a.toTypedArray()
+        // The page and its next cursor are read as one result. A cached page keeps the cursor it was read with, so the cursor never outlives the
+        // boundary row it was computed from, and an uncached page reads that boundary in the same call. A locked read is never cached.
+        val read = {
+            val rows = prepared(pageQuery, args).let { (q, pa) -> store.find(meta, q, pa) }
+            val items = rows.take(size)
+            // The next cursor keys on the row's stored sort value and id, read as the database holds them. The entity above was read through the
+            // column's read converter, which need not invert its write converter (a pass-through reader with a prefixing writer does not), so the
+            // value is read again here rather than converted back.
+            val next = if (rows.size > size) items.last().let { last ->
+                val stored = projectedRows(Query(byId.where, limit = 1, select = listOf(STORED_PREFIX + sort, STORED_PREFIX + idCol.property)), arrayOf(meta.idOf(last)))
+                    .firstOrNull() ?: throw io.kest.core.InvalidPagingException("the last row of the page was deleted before its cursor was read: read the page again")
+                val sortValue = stored[STORED_PREFIX + sort] ?: throw io.kest.core.InvalidPagingException("'$sort' is null on a row: cursor paging needs a column that is never null")
+                Cursors.encode(sortValue, stored[STORED_PREFIX + idCol.property]!!)
+            } else null
+            io.kest.core.CursorPage(items, size, next)
+        }
+        // attached after the cache, as every other read is: a cached page holds the rows as the database returned them
+        val page = if (query.lock != null) read() else cachedRead<io.kest.core.CursorPage<T>>(query.cache, { shapeOf(meta, pageQuery) + "|cursor" }, args,
+            { encodeCursorPage(meta, it) }, { decodeCursorPage(meta, it, size) }, read)
+        return io.kest.core.CursorPage(attach(page.items), size, page.nextCursor)
     }
 
     protected fun pageOf(q: Query, args: Array<Any?>, p: io.kest.core.Pageable): io.kest.core.Page<T> {
@@ -272,11 +290,15 @@ abstract class BaseRepository<T : Any, ID : Any>(
     override fun findProjectedById(id: ID, select: List<String>): Projection<T>? = projectedList(Query(byId.where, limit = 1, select = select), arrayOf(id)).firstOrNull()
 
     /** The rows of [q] as projections of its `select`, with the same soft-delete scope, discriminator and relation filters as entities. */
-    protected fun projectedList(q: Query, args: Array<Any?>): List<Projection<T>> {
+    protected fun projectedList(q: Query, args: Array<Any?>): List<Projection<T>> =
+        projectedRows(q, args).map { row -> Projection(row.filterKeys { !it.startsWith(STORED_PREFIX) }) }
+
+    /** The rows of [q] as raw maps: a name with [STORED_PREFIX] comes back as that column's stored value. */
+    private fun projectedRows(q: Query, args: Array<Any?>): List<Map<String, Any?>> {
         val cols = q.select ?: throw OrmException("No columns are selected: use findSelected, or @Select on a derived method")
         if (q.cache != null) throw OrmException("@QueryCache does not apply to a column selection: it caches whole entities")
         val (pq, pa) = prepared(Query(q.where, q.order, q.limit, q.offset, lock = q.lock), args)
-        return store.project(meta, Query(pq.where, pq.order, pq.limit, pq.offset, lock = pq.lock, select = cols), pa).map { Projection(it) }
+        return store.project(meta, Query(pq.where, pq.order, pq.limit, pq.offset, lock = pq.lock, select = cols), pa)
     }
     protected fun projectedPage(q: Query, args: Array<Any?>, p: io.kest.core.Pageable): io.kest.core.Page<Projection<T>> {
         val items = projectedList(windowed(q, p), args)
@@ -305,13 +327,14 @@ abstract class BaseRepository<T : Any, ID : Any>(
             where = if (where == null) keyset else And(listOf(where, keyset))
         }
         val order = listOf(Order(sort, descending)) + if (sort == idCol.property) emptyList() else listOf(Order(idCol.property, descending))
-        // the sort and id columns are read too, whatever was selected: the next cursor is built from them
+        // the sort and id columns are read too, whatever was selected, and as stored: the next cursor keeps the value the database compares
         val cols = (q.select ?: throw OrmException("No columns are selected: use findSelected, or @Select on a derived method")) + listOfNotNull(sort, idCol.property)
-        val rows = projectedList(Query(where, order, size + 1, lock = q.lock, select = cols.distinct()), a.toTypedArray())
-        val items = rows.take(size)
-        val next = if (rows.size > size) items.last().let { last ->
-            val value = last.toMap()[sort]
-            value?.let { Cursors.encode(it, last.toMap()[idCol.property]!!) } ?: throw io.kest.core.InvalidPagingException("'$sort' is null on a row: cursor paging needs a column that is never null")
+        val stored = listOf(STORED_PREFIX + sort, STORED_PREFIX + idCol.property)
+        val rows = projectedRows(Query(where, order, size + 1, lock = q.lock, select = (cols.distinct() + stored).distinct()), a.toTypedArray())
+        val items = rows.take(size).map { row -> Projection<T>(row.filterKeys { !it.startsWith(STORED_PREFIX) }) }
+        val next = if (rows.size > size) rows[size - 1].let { last ->
+            val sortValue = last[STORED_PREFIX + sort] ?: throw io.kest.core.InvalidPagingException("'$sort' is null on a row: cursor paging needs a column that is never null")
+            Cursors.encode(sortValue, last[STORED_PREFIX + idCol.property]!!)
         } else null
         return io.kest.core.CursorPage(items, size, next)
     }

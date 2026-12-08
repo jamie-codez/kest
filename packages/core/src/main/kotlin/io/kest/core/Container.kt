@@ -460,6 +460,12 @@ class Container internal constructor(
             .distinctBy { it.token ?: it.type }
             .map { def -> def to instance(def) }
 
+    /**
+     * Every provider definition with its attachments, request-scoped ones included (they have no shared instance, see [RequestScope]).
+     * Packages that route to handlers by annotation (CQRS) use this to build request-scoped handlers per request.
+     */
+    fun providerDefs(): List<ProviderDef> = liveDefs().distinctBy { it.token ?: it.type }
+
     /** Every controller instance with its definition, in module order. Transport packages read `def.attachments`. Request-scoped controllers are not here, see [controllerDefs]. */
     fun controllers(): List<Pair<ProviderDef, Any>> =
         controllerDefs().filter { !isRequestScoped(it) }.map { def -> def to instance(def) }

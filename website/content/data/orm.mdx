@@ -526,6 +526,7 @@ data class Cat(@Id @Generated val id: Long? = null, override val name: String, v
 - `animals.findAll()` returns `Dog`s and `Cat`s. `dogs.findAll()` returns only the dogs. A dog repository cannot find, update or delete a cat, and `save` through a dog repository never changes a row's kind.
 - A column that only some children have is nullable in the shared table, and the other children's rows hold `NULL` there. A property that several children share (here `id` and `name`) is one column in the table.
 - Derived finders work on the base and on each child (`findByName` above).
+- Column selection works on the base too: `animals.findAll(listOf("name", "breed"))` reads each row with its own class's columns, and a column that only one child has is `null` for the other rows.
 - Put `@Entity` on the base, not on the children: the table and connection come from it. Children are data classes and must be in the same module as the base.
 - Children cannot have relations or `@Index`; put `@Column(index = true)` on a column instead.
 - Tested on PostgreSQL and MySQL. It is an SQL feature: MongoDB has no table to share.
@@ -613,7 +614,7 @@ page.nextCursor       // an opaque string, or null on the last page
 page = orders.findCursor(Query.ALL, "createdAt", true, page.nextCursor, 50)      // the next 50
 ```
 
-Send `nextCursor` to the client and take it back as `?after=...`. The sort property must be a stored property that is never null (the id is added as a tie-breaker). It works on PostgreSQL, MySQL and MongoDB. `CursorPage` has `items`, `size`, `nextCursor` and `hasNext`.
+Send `nextCursor` to the client and take it back as `?after=...`. The sort property must be a stored property that is never null (the id is added as a tie-breaker). A sort property with a transformer pages correctly: the cursor keeps the value as it is stored. It works on PostgreSQL, MySQL and MongoDB. `CursorPage` has `items`, `size`, `nextCursor` and `hasNext`.
 
 ### Typed queries with paging
 
