@@ -72,6 +72,22 @@ internal class Inheritance(
         dispatch(simple, "withId(e: $fqn, id: Any): $fqn") { m -> "$m.withId(e, id)" }
         dispatch(simple, "versionOf(e: $fqn): Long") { m -> "$m.versionOf(e)" }
         dispatch(simple, "withVersion(e: $fqn, v: Long): $fqn") { m -> "$m.withVersion(e, v)" }
+        appendLine("    override val kindColumn: io.kest.orm.ColumnMeta get() = columns[$kindIndex]")
+        appendLine("    override fun subtypeOf(kind: String): io.kest.orm.EntityMeta<*>? = when (kind) {")
+        for (k in kids) appendLine("        ${kstr(k.value)} -> ${metaFqn(k.decl)}")
+        appendLine("        else -> null")
+        appendLine("    }")
+        appendLine("    override fun storedOf(value: Any?, property: String): Any? = when (property) {")
+        for (u in union) {
+            val owners = kids.mapNotNull { k -> k.model.cols.firstOrNull { it.property == u.property && it.toDb != null }?.let { k to it } }
+            if (owners.isEmpty()) continue
+            // a shared column converted differently by its subtypes has no one stored form for the cursor: refused, not guessed
+            if (owners.map { (_, c) -> c.toDb!!("v") }.distinct().size > 1)
+                appendLine("        ${kstr(u.property)} -> throw io.kest.orm.OrmException(${kstr("cursor paging on '${u.property}': the subtypes convert it differently")})")
+            else appendLine("        ${kstr(u.property)} -> ${metaFqn(owners.first().first.decl)}.storedOf(value, property)")
+        }
+        appendLine("        else -> value")
+        appendLine("    }")
         appendLine("}")
     }
 

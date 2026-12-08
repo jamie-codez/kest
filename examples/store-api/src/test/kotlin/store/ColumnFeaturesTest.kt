@@ -117,4 +117,46 @@ class ColumnFeaturesTest {
         assertNull(repo.save(FxPlace(name = "nowhere")).let { repo.findById(it.id!!)!!.where })
         ds.nativeUpdate("DROP TABLE IF EXISTS fx_places", emptyArray())
     }
+
+    @Test fun `a projected cursor over a converted column pages through every row, in order`() {
+        val orm = orm()
+        for (c in listOf("pg", "my")) {
+            val ds = orm.connection(c) as SqlDatastore
+            ds.nativeUpdate("DROP TABLE IF EXISTS fx_things", emptyArray()); ds.register(FxThing_Entity)
+            val repo: CrudRepository<FxThing, String> = if (c == "pg") FxPgThings_Impl(orm) else FxMyThings_Impl(orm)
+            // price is a Double stored as cents: the cursor must keep the stored value, or the next page cannot parse it
+            listOf(12.34, 1.0, 99.99, 5.5).forEachIndexed { i, p ->
+                repo.save(FxThing(name = "n$i", secret = "s", note = "x", owner = "o", code = "c$i", price = p, tags = emptyList(), scores = emptySet(),
+                    levels = emptyList(), settings = FxSettings("d"), raw = "{}", typed = FxSettings("l")))
+            }
+            val seen = ArrayList<String>(); var cursor: String? = null
+            do {
+                val page = repo.findSelectedCursor(FxThing::price, size = 2, after = cursor, descending = false, FxThing::name)
+                seen += page.items.map { it[FxThing::name] }; cursor = page.nextCursor
+            } while (cursor != null)
+            assertEquals(listOf("n1", "n3", "n0", "n2"), seen, "[$c] prices 1.0, 5.5, 12.34, 99.99 in order, across cursors")
+        }
+    }
+
+    @Test fun `a projected cursor pages on the stored value, so a row written outside the transformer keeps its place`() {
+        val orm = orm()
+        for (c in listOf("pg", "my")) {
+            val ds = orm.connection(c) as SqlDatastore
+            ds.nativeUpdate("DROP TABLE IF EXISTS fx_things", emptyArray()); ds.register(FxThing_Entity)
+            val repo: CrudRepository<FxThing, String> = if (c == "pg") FxPgThings_Impl(orm) else FxMyThings_Impl(orm)
+            listOf("a1", "b2", "c3", "d4", "e5").forEachIndexed { i, code ->
+                repo.save(FxThing(name = "n$i", secret = "s", note = "x", owner = "o", code = code, price = 1.0, tags = emptyList(), scores = emptySet(),
+                    levels = emptyList(), settings = FxSettings("d"), raw = "{}", typed = FxSettings("l")))
+            }
+            // written outside the transformer: the stored value 'zz' reads back as 'zz' and would convert to 'ZZ', not its stored form
+            ds.nativeUpdate("UPDATE fx_things SET code = 'zz' WHERE name = 'n1'", emptyArray())
+            val expected = repo.findSelected(FxThing::name) { orderBy(FxThing::code.asc()) }.map { it[FxThing::name] }
+            val seen = ArrayList<String>(); var cursor: String? = null
+            do {
+                val page = repo.findSelectedCursor(FxThing::code, size = 1, after = cursor, descending = false, FxThing::name)
+                seen += page.items.map { it[FxThing::name] }; cursor = page.nextCursor
+            } while (cursor != null)
+            assertEquals(expected, seen, "[$c] the cursor walks the rows in the database's order")
+        }
+    }
 }

@@ -147,4 +147,11 @@ class TableInheritanceTest {
         trees.save(TiTree("oak1", "Oak, pruned", 21))            // the same kind: an update
         assertEquals(TiTree("oak1", "Oak, pruned", 21), trees.findById("oak1"))
     }
+
+    @Test fun `a projection of the base reads each row's own subtype, and a property only another subtype stores is null`() = bothDatabases { c, r ->
+        r.dogs.save(TiDog(name = "rex", breed = "lab")); r.cats.save(TiCat(name = "tom", lives = 7))
+        val byName = r.animals.findAll(listOf("name", "breed")).associate { it.toMap()["name"] to it.toMap()["breed"] }
+        assertEquals(mapOf<Any?, Any?>("rex" to "lab", "tom" to null), byName, "[$c] the dog's breed, and null for the cat")
+        assertEquals("tom", r.animals.findById(r.cats.findByName("tom").single().id!!, listOf("name"))?.toMap()?.get("name"), "[$c] by id, on the base")
+    }
 }

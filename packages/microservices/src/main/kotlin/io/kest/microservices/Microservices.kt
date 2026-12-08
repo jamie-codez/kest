@@ -157,6 +157,11 @@ interface MicroserviceTransport : AutoCloseable {
      * A transport calls `meta.settle()` after it has published the answer (or decided not to).
      */
     fun listen(patterns: Set<String>, handler: (String, MessageMeta) -> Sequence<String>?)
+    /**
+     * Blocks until the work this transport still has after [close] has finished. A transport whose close gave up at its deadline keeps its
+     * batches in flight, and the container must not be destroyed under them. A transport that finishes inside [close] has nothing to wait for.
+     */
+    fun awaitDrained() {}
 }
 
 /** The calling side of a transport. */
@@ -307,6 +312,7 @@ class MessageRouter(
 class RunningMicroservice(private val transport: MicroserviceTransport, val patterns: Set<String>) : AutoCloseable {
     val name: String get() = transport.name
     override fun close() = transport.close()
+    fun awaitDrained() = transport.awaitDrained()
 }
 
 /**
