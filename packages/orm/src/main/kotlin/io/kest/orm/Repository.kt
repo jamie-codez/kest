@@ -224,18 +224,28 @@ abstract class BaseRepository<T : Any, ID : Any>(
             where = if (where == null) keyset else And(listOf(where, keyset))
         }
         val order = listOf(Order(sort, descending)) + if (sort == idCol.property) emptyList() else listOf(Order(idCol.property, descending))
-        val rows = queryList(Query(where, order, size + 1, cache = query.cache, lock = query.lock), a.toTypedArray())
-        val items = rows.take(size)
-        // The next cursor keys on the row's stored sort value and id, read as the database holds them. The entity above was read through the
-        // column's read converter, which need not invert its write converter (a pass-through reader with a prefixing writer does not), so the
-        // value is read again here rather than converted back.
-        val next = if (rows.size > size) items.last().let { last ->
-            val stored = projectedRows(Query(byId.where, limit = 1, select = listOf(STORED_PREFIX + sort, STORED_PREFIX + idCol.property)), arrayOf(meta.idOf(last)))
-                .firstOrNull() ?: throw io.kest.core.InvalidPagingException("the last row of the page was deleted before its cursor was read: read the page again")
-            val sortValue = stored[STORED_PREFIX + sort] ?: throw io.kest.core.InvalidPagingException("'$sort' is null on a row: cursor paging needs a column that is never null")
-            Cursors.encode(sortValue, stored[STORED_PREFIX + idCol.property]!!)
-        } else null
-        return io.kest.core.CursorPage(items, size, next)
+        val pageQuery = Query(where, order, size + 1, lock = query.lock)
+        val args = a.toTypedArray()
+        // The page and its next cursor are read as one result. A cached page keeps the cursor it was read with, so the cursor never outlives the
+        // boundary row it was computed from, and an uncached page reads that boundary in the same call. A locked read is never cached.
+        val read = {
+            val rows = prepared(pageQuery, args).let { (q, pa) -> store.find(meta, q, pa) }
+            val items = rows.take(size)
+            // The next cursor keys on the row's stored sort value and id, read as the database holds them. The entity above was read through the
+            // column's read converter, which need not invert its write converter (a pass-through reader with a prefixing writer does not), so the
+            // value is read again here rather than converted back.
+            val next = if (rows.size > size) items.last().let { last ->
+                val stored = projectedRows(Query(byId.where, limit = 1, select = listOf(STORED_PREFIX + sort, STORED_PREFIX + idCol.property)), arrayOf(meta.idOf(last)))
+                    .firstOrNull() ?: throw io.kest.core.InvalidPagingException("the last row of the page was deleted before its cursor was read: read the page again")
+                val sortValue = stored[STORED_PREFIX + sort] ?: throw io.kest.core.InvalidPagingException("'$sort' is null on a row: cursor paging needs a column that is never null")
+                Cursors.encode(sortValue, stored[STORED_PREFIX + idCol.property]!!)
+            } else null
+            io.kest.core.CursorPage(items, size, next)
+        }
+        // attached after the cache, as every other read is: a cached page holds the rows as the database returned them
+        val page = if (query.lock != null) read() else cachedRead<io.kest.core.CursorPage<T>>(query.cache, { shapeOf(meta, pageQuery) + "|cursor" }, args,
+            { encodeCursorPage(meta, it) }, { decodeCursorPage(meta, it, size) }, read)
+        return io.kest.core.CursorPage(attach(page.items), size, page.nextCursor)
     }
 
     protected fun pageOf(q: Query, args: Array<Any?>, p: io.kest.core.Pageable): io.kest.core.Page<T> {
