@@ -1,3 +1,25 @@
+## [2.1.0](https://github.com/jamie-codez/kest/compare/v2.0.2...v2.1.0) (2026-12-08)
+
+### Features
+
+* **cqrs:** model the CQRS module on NestJS @nestjs/cqrs ([#63](https://github.com/jamie-codez/kest/issues/63)) ([c47f9c2](https://github.com/jamie-codez/kest/commit/c47f9c223e130bd41d6d782463a75fcffd1e92c5))
+* **orm:** read a selection of columns as projections ([606b478](https://github.com/jamie-codez/kest/commit/606b478070e2f66bb1a23553f57f2e19f147e584))
+* **orm:** typed repositories read a column list as projections ([83c7158](https://github.com/jamie-codez/kest/commit/83c715860621f86319d03fd8031b3c8989d0ecf4))
+
+### Bug Fixes
+
+* **microservices-kafka:** an interrupted close still releases the drain ([c809313](https://github.com/jamie-codez/kest/commit/c809313d148752e1d292ebbe0071195c56b48031))
+* **microservices-kafka:** release the workers and supervisor when a close times out ([a49eec3](https://github.com/jamie-codez/kest/commit/a49eec386b77701386136cca4378c4753ebba012))
+* **microservices:** an interrupted close still releases the TCP port ([2057da0](https://github.com/jamie-codez/kest/commit/2057da0ea88330a21069940e2e93288be7bff372))
+* **microservices:** close waits for a drain that outlived its deadline ([9c311d5](https://github.com/jamie-codez/kest/commit/9c311d5a4a2e8e80c1ecd1cc9a5367c4b66223e2))
+* **orm-mongo:** column selection on a @TableInheritance base ([00a1e0f](https://github.com/jamie-codez/kest/commit/00a1e0f9ae257842e9449049c3398ed7e8af5b5f))
+* **orm-sql:** a projection of an inheritance base returns the row kind ([6ffcdbe](https://github.com/jamie-codez/kest/commit/6ffcdbe0a461260697aa6412e58ce957d3036a0d))
+* **orm:** a cached cursor page keeps the cursor it was read with ([cbadc14](https://github.com/jamie-codez/kest/commit/cbadc1460ad75ae40161db1e1716307d331e6e76))
+* **orm:** entity cursors key on the stored sort value ([61129dc](https://github.com/jamie-codez/kest/commit/61129dc0858767074286cb404f87f82d048debf3))
+* **orm:** projected cursors page on the stored sort value ([ab953ae](https://github.com/jamie-codez/kest/commit/ab953aeab34434300fdb5c769287c057f1b26a47))
+* **orm:** projected cursors take the row lock, and projected pages count fresh rows ([624a1fe](https://github.com/jamie-codez/kest/commit/624a1fecdf17071c468b79d95143eccec65a9720))
+* **orm:** projections on an inheritance base, and cursor paging on converted sort values ([aa58716](https://github.com/jamie-codez/kest/commit/aa58716f20e5d45d3eceb3599cf8ee4eb85631cb))
+
 ## [2.0.2](https://github.com/jamie-codez/kest/compare/v2.0.1...v2.0.2) (2026-12-07)
 
 ### Bug Fixes
