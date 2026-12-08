@@ -12,6 +12,8 @@ data class FxSettings(val theme: String, val tags: List<String> = emptyList(), v
 enum class FxLevel { LOW, HIGH }
 class FxUpper : ColumnTransformer<String, String> { override fun to(value: String) = value.uppercase(); override fun from(value: String) = value.lowercase() }
 class FxCents : ColumnTransformer<Double, Long> { override fun to(value: Double) = Math.round(value * 100); override fun from(value: Long) = value / 100.0 }
+/** Writes with a prefix and reads the stored text unchanged: writing a loaded value does not recreate the stored one. */
+class FxPrefix : ColumnTransformer<String, String> { override fun to(value: String) = "x-$value"; override fun from(value: String) = value }
 
 @Entity("fx_things") data class FxThing(
     @Id @Generated val id: String? = null,
@@ -42,6 +44,10 @@ class FxCents : ColumnTransformer<Double, Long> { override fun to(value: Double)
 
 @Entity("fx_places") data class FxPlace(@Id @Generated val id: String? = null, val name: String, val where: Point? = null, @Column(type = "GEOMETRY") val shape: Geometry? = null)
 @Repository("my") interface FxMyPlaces : CrudRepository<FxPlace, String>
+
+@Entity("fx_prefixed") data class FxPrefixed(@Id @Generated val id: String? = null, @Column(transformer = FxPrefix::class) val code: String)
+@Repository("pg") interface FxPgPrefixed : CrudRepository<FxPrefixed, String>
+@Repository("my") interface FxMyPrefixed : CrudRepository<FxPrefixed, String>
 
 class ColumnFeaturesTest {
     private val opened = mutableListOf<Orm>()
@@ -157,6 +163,23 @@ class ColumnFeaturesTest {
                 seen += page.items.map { it[FxThing::name] }; cursor = page.nextCursor
             } while (cursor != null)
             assertEquals(expected, seen, "[$c] the cursor walks the rows in the database's order")
+        }
+    }
+
+    @Test fun `an entity cursor over a converter that does not invert on read pages every row once`() {
+        val orm = orm()
+        for (c in listOf("pg", "my")) {
+            val ds = orm.connection(c) as SqlDatastore
+            ds.nativeUpdate("DROP TABLE IF EXISTS fx_prefixed", emptyArray()); ds.register(FxPrefixed_Entity)
+            val repo: CrudRepository<FxPrefixed, String> = if (c == "pg") FxPgPrefixed_Impl(orm) else FxMyPrefixed_Impl(orm)
+            listOf("a", "b", "c").forEach { repo.save(FxPrefixed(code = it)) }
+            // the read returns the stored text ('x-a'), and writing that again would give 'x-x-a': the cursor must key on the stored text itself
+            val seen = ArrayList<String>(); var cursor: String? = null
+            do {
+                val page = repo.findCursor(Query.ALL, "code", false, cursor, 1)
+                seen += page.items.map { it.code }; cursor = page.nextCursor
+            } while (cursor != null)
+            assertEquals(listOf("x-a", "x-b", "x-c"), seen, "[$c] every row, once, in order")
         }
     }
 }
