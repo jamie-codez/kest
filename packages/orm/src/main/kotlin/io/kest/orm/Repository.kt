@@ -226,7 +226,15 @@ abstract class BaseRepository<T : Any, ID : Any>(
         val order = listOf(Order(sort, descending)) + if (sort == idCol.property) emptyList() else listOf(Order(idCol.property, descending))
         val rows = queryList(Query(where, order, size + 1, cache = query.cache, lock = query.lock), a.toTypedArray())
         val items = rows.take(size)
-        val next = if (rows.size > size) items.last().let { last -> meta.get(last, sort)?.let { Cursors.encode(meta.storedOf(it, sort)!!, meta.idOf(last)!!) } ?: throw io.kest.core.InvalidPagingException("'$sort' is null on a row: cursor paging needs a column that is never null") } else null
+        // The next cursor keys on the row's stored sort value and id, read as the database holds them. The entity above was read through the
+        // column's read converter, which need not invert its write converter (a pass-through reader with a prefixing writer does not), so the
+        // value is read again here rather than converted back.
+        val next = if (rows.size > size) items.last().let { last ->
+            val stored = projectedRows(Query(byId.where, limit = 1, select = listOf(STORED_PREFIX + sort, STORED_PREFIX + idCol.property)), arrayOf(meta.idOf(last)))
+                .firstOrNull() ?: throw io.kest.core.InvalidPagingException("the last row of the page was deleted before its cursor was read: read the page again")
+            val sortValue = stored[STORED_PREFIX + sort] ?: throw io.kest.core.InvalidPagingException("'$sort' is null on a row: cursor paging needs a column that is never null")
+            Cursors.encode(sortValue, stored[STORED_PREFIX + idCol.property]!!)
+        } else null
         return io.kest.core.CursorPage(items, size, next)
     }
 
