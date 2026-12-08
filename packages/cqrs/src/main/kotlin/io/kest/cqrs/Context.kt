@@ -3,6 +3,7 @@ package io.kest.cqrs
 import java.lang.ref.ReferenceQueue
 import java.lang.ref.WeakReference
 import java.util.UUID
+import java.util.concurrent.CopyOnWriteArrayList
 
 /**
  * NestJS `AsyncContext`: the identity of one asynchronous operation, such as one request. Attach it to a command, query or event and
@@ -15,11 +16,25 @@ import java.util.UUID
  * ```
  * Attaching a context to a message keeps the message identity, not its value: two equal commands are two messages.
  */
-class AsyncContext {
+class AsyncContext : AutoCloseable {
     val id: String = UUID.randomUUID().toString()
+    private val closers = CopyOnWriteArrayList<() -> Unit>()
 
     /** Attaches this context to [target], a command, query or event. Attaching again replaces the earlier context. */
     fun attachTo(target: Any) = AttachedContexts.put(target, this)
+
+    /** Runs [action] when this context is closed. The request-scoped handlers built for the context are closed that way. */
+    internal fun onClose(action: () -> Unit) { closers += action }
+
+    /**
+     * Ends the operation: the request-scoped handlers built for this context are closed now. Without it they close when the context is
+     * garbage collected, or when the container shuts down.
+     */
+    override fun close() {
+        val actions = closers.toList()
+        closers.clear()
+        actions.forEach { runCatching { it() } }
+    }
 
     companion object {
         /** True when [target] carries a context. */

@@ -1,6 +1,7 @@
 package io.kest.cqrs
 
 import io.kest.core.*
+import java.lang.ref.Cleaner
 import java.util.WeakHashMap
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
@@ -90,17 +91,41 @@ private inline fun <reified A : Annotation> ProviderDef.classAnnotation(): A? =
     attachments.filterIsInstance<Handlers>().flatMap { it.classAnnotations }.filterIsInstance<A>().firstOrNull()
 
 /**
- * Finds the instance that handles a message: the shared singleton, or for a request-scoped handler one instance per [AsyncContext]
- * (a message without a context gets a new one each time).
+ * The request-scoped handlers of one container, shared by the command, query and event buses. A message with an [AsyncContext] gets the handler
+ * built for that context, so a command and a query in one context see the same request-scoped dependency. A message without a context gets a
+ * handler of its own, closed when the call returns. A context's handlers close when the context is closed, when it is garbage collected, or when
+ * the container shuts down.
  */
-internal class HandlerLocator(private val container: Container) {
-    private val scopes = WeakHashMap<AsyncContext, RequestScope>()
+class RequestScopes internal constructor(private val container: Container) : OnModuleDestroy {
+    private val byContext = WeakHashMap<AsyncContext, RequestScope>()
 
-    @Synchronized fun instance(def: ProviderDef, message: Any): Any {
-        if (!container.isRequestScoped(def)) return container.instance(def)
-        val context = AsyncContext.of(message)
-        val scope = if (context == null) container.newRequestScope() else scopes.getOrPut(context) { container.newRequestScope() }
-        return scope.instance(def)
+    /** Runs [handle] with the instance of [def] that [message] gets. The instance is built under the lock; [handle] runs outside it. */
+    fun <R> run(def: ProviderDef, message: Any, handle: (Any) -> R): R {
+        if (!container.isRequestScoped(def)) return handle(container.instance(def))
+        val context = AsyncContext.of(message) ?: return runWithOwnScope(def, handle)
+        val instance = synchronized(byContext) { byContext.getOrPut(context) { openFor(context) }.instance(def) }
+        return handle(instance)
+    }
+
+    private fun <R> runWithOwnScope(def: ProviderDef, handle: (Any) -> R): R {
+        val scope = container.newRequestScope()
+        try { return handle(scope.instance(def)) } finally { scope.close() }
+    }
+
+    private fun openFor(context: AsyncContext): RequestScope {
+        val scope = container.newRequestScope()
+        context.onClose { synchronized(byContext) { byContext.remove(context); scope.close() } }
+        // the cleaner holds the scope, never the context, so it runs once the context is unreachable
+        cleaner.register(context, Runnable { scope.close() })
+        return scope
+    }
+
+    override fun onModuleDestroy() {
+        synchronized(byContext) { byContext.values.forEach { it.close() }; byContext.clear() }
+    }
+
+    private companion object {
+        val cleaner: Cleaner by lazy { Cleaner.create() }
     }
 }
 
@@ -109,9 +134,8 @@ internal class HandlerLocator(private val container: Container) {
  * [commands] is a stream of every command, as it is executed and before its handler runs.
  */
 @Provided
-class CommandBus(private val container: Container) : OnApplicationBootstrap {
+class CommandBus(private val container: Container, private val scopes: RequestScopes) : OnApplicationBootstrap {
     private val handlers = HashMap<KClass<*>, ProviderDef>()
-    private val locator = HandlerLocator(container)
     private val executed = Stream.source<ICommand<*>>()
 
     val commands: Stream<ICommand<*>> get() = executed.first
@@ -124,12 +148,11 @@ class CommandBus(private val container: Container) : OnApplicationBootstrap {
         }
     }
 
+    @Suppress("UNCHECKED_CAST")
     fun <R> execute(command: ICommand<R>): R {
         val def = handlers[command::class] ?: throw CqrsException("No @CommandHandler for ${command::class.qualifiedName}")
         executed.second(command)
-        @Suppress("UNCHECKED_CAST")
-        val handler = locator.instance(def, command) as ICommandHandler<ICommand<R>, R>
-        return handler.execute(command)
+        return scopes.run(def, command) { handler -> (handler as ICommandHandler<ICommand<R>, R>).execute(command) }
     }
 }
 
@@ -138,9 +161,8 @@ class CommandBus(private val container: Container) : OnApplicationBootstrap {
  * [queries] is a stream of every query, as it is executed.
  */
 @Provided
-class QueryBus(private val container: Container) : OnApplicationBootstrap {
+class QueryBus(private val container: Container, private val scopes: RequestScopes) : OnApplicationBootstrap {
     private val handlers = HashMap<KClass<*>, ProviderDef>()
-    private val locator = HandlerLocator(container)
     private val executed = Stream.source<IQuery<*>>()
 
     val queries: Stream<IQuery<*>> get() = executed.first
@@ -153,12 +175,11 @@ class QueryBus(private val container: Container) : OnApplicationBootstrap {
         }
     }
 
+    @Suppress("UNCHECKED_CAST")
     fun <R> execute(query: IQuery<R>): R {
         val def = handlers[query::class] ?: throw CqrsException("No @QueryHandler for ${query::class.qualifiedName}")
         executed.second(query)
-        @Suppress("UNCHECKED_CAST")
-        val handler = locator.instance(def, query) as IQueryHandler<IQuery<R>, R>
-        return handler.execute(query)
+        return scopes.run(def, query) { handler -> (handler as IQueryHandler<IQuery<R>, R>).execute(query) }
     }
 }
 
@@ -173,9 +194,9 @@ class EventBus(
     private val commands: CommandBus,
     private val unhandled: UnhandledExceptionBus,
     private val options: CqrsOptions,
+    private val scopes: RequestScopes,
 ) : OnApplicationBootstrap, OnModuleDestroy {
     private val handlers = HashMap<KClass<*>, MutableList<ProviderDef>>()
-    private val locator = HandlerLocator(container)
     private val published = Stream.source<IEvent>()
     private val retries = Executors.newSingleThreadScheduledExecutor { r -> Thread(r, "kest-cqrs-saga").also { it.isDaemon = true } }
 
@@ -192,12 +213,11 @@ class EventBus(
 
     override fun onModuleDestroy() { retries.shutdownNow() }
 
+    @Suppress("UNCHECKED_CAST")
     fun publish(event: IEvent) {
         for (def in handlers[event::class].orEmpty()) {
             try {
-                @Suppress("UNCHECKED_CAST")
-                val handler = locator.instance(def, event) as IEventHandler<IEvent>
-                handler.handle(event)
+                scopes.run(def, event) { handler -> (handler as IEventHandler<IEvent>).handle(event) }
             } catch (e: Throwable) {
                 unhandled.publish(UnhandledException(e, event, "event handler ${def.type.simpleName}"))
             }
@@ -219,7 +239,7 @@ class EventBus(
             out.connect(
                 onValue = { command -> runCommand(name, command) },
                 onError = { failure ->
-                    unhandled.publish(UnhandledException(failure, null, "saga $name"))   // throws instead when rethrowUnhandled is set
+                    // the retry is scheduled before the failure is published: with rethrowUnhandled, publishing throws to the publisher, and the saga is subscribed again all the same
                     if (options.sagaErrorStrategy == SagaErrorStrategy.RESUBSCRIBE) {
                         val wait = synchronized(this@EventBus) {
                             val now = System.nanoTime()
@@ -231,6 +251,7 @@ class EventBus(
                             try { subscribe() } catch (e: Throwable) { unhandled.publish(UnhandledException(e, null, "saga $name")) }
                         }, wait, TimeUnit.MILLISECONDS)
                     }
+                    unhandled.publish(UnhandledException(failure, null, "saga $name"))
                 },
             )
         }
@@ -257,9 +278,10 @@ class CqrsModule {
             val options = CqrsOptions().apply(configure)
             return DynamicModule(CqrsModule::class, listOf(
                 ProviderDef(type = UnhandledExceptionBus::class, factory = { _ -> UnhandledExceptionBus(options.rethrowUnhandled) }),
-                ProviderDef(type = CommandBus::class, factory = { r -> CommandBus(r.get(Container::class)) }),
-                ProviderDef(type = QueryBus::class, factory = { r -> QueryBus(r.get(Container::class)) }),
-                ProviderDef(type = EventBus::class, factory = { r -> EventBus(r.get(Container::class), r.get(CommandBus::class), r.get(UnhandledExceptionBus::class), options) }),
+                ProviderDef(type = RequestScopes::class, factory = { r -> RequestScopes(r.get(Container::class)) }),
+                ProviderDef(type = CommandBus::class, factory = { r -> CommandBus(r.get(Container::class), r.get(RequestScopes::class)) }),
+                ProviderDef(type = QueryBus::class, factory = { r -> QueryBus(r.get(Container::class), r.get(RequestScopes::class)) }),
+                ProviderDef(type = EventBus::class, factory = { r -> EventBus(r.get(Container::class), r.get(CommandBus::class), r.get(UnhandledExceptionBus::class), options, r.get(RequestScopes::class)) }),
                 ProviderDef(type = EventPublisher::class, factory = { r -> EventPublisher(r.get(EventBus::class)) }),
             ))
         }

@@ -24,12 +24,16 @@ import kotlin.reflect.KClass
  * and hand values on from it; stateful operators are synchronised, so events published from many threads at once are safe.
  *
  * A failure is an error in one of the stream's operators (a lambda that throws, say). It ends the stream: a saga's error goes to the
- * [UnhandledExceptionBus], and [EventBus] then either stops the saga or subscribes to it again, per `sagaErrorStrategy`.
+ * [UnhandledExceptionBus], and [EventBus] then either stops the saga or subscribes to it again, per `sagaErrorStrategy`. Once a subscription has
+ * ended, its operators do not run again and it stops receiving from the source.
  */
 class Stream<T : Any> internal constructor(internal val attach: (Sink<T>) -> Unit) {
 
-    /** Receives what a stream emits, and the failure that ends it. */
-    internal class Sink<T>(val emit: (T) -> Unit, val fail: (Throwable) -> Unit)
+    /**
+     * Receives what a stream emits, and the failure that ends it. [open] turns false once the subscription the sink belongs to has ended:
+     * from then on nothing runs for it.
+     */
+    internal class Sink<T>(val emit: (T) -> Unit, val fail: (Throwable) -> Unit, val open: () -> Boolean = { true })
 
     @Suppress("UNCHECKED_CAST")
     fun <R : Any> ofType(type: KClass<R>): Stream<R> = Stream { out -> attach(out.step { v: T -> if (type.isInstance(v)) out.emit(v as R) }) }
@@ -53,14 +57,14 @@ class Stream<T : Any> internal constructor(internal val attach: (Sink<T>) -> Uni
     }
 
     /** Passes every value on after [by], keeping their order. */
-    fun delay(by: Duration): Stream<T> = Stream { out -> attach(out.step { v: T -> timer.schedule(Runnable { out.deliver(v) }, by.toMillis(), TimeUnit.MILLISECONDS) }) }
+    fun delay(by: Duration): Stream<T> = Stream { out -> attach(out.step { v: T -> timer.schedule(Runnable { out.deliverLater(v) }, by.toMillis(), TimeUnit.MILLISECONDS) }) }
 
     /** Emits a value only once [quiet] has passed with no newer one (a burst of cart edits becomes one reminder). */
     fun debounce(quiet: Duration): Stream<T> = Stream { out ->
         val lock = Any()
         var pending: ScheduledFuture<*>? = null
         attach(out.step { v: T ->
-            synchronized(lock) { pending?.cancel(false); pending = timer.schedule(Runnable { out.deliver(v) }, quiet.toMillis(), TimeUnit.MILLISECONDS) }
+            synchronized(lock) { pending?.cancel(false); pending = timer.schedule(Runnable { out.deliverLater(v) }, quiet.toMillis(), TimeUnit.MILLISECONDS) }
         })
     }
 
@@ -87,9 +91,12 @@ class Stream<T : Any> internal constructor(internal val attach: (Sink<T>) -> Uni
     /** Collects values for [window] and emits them as a list (nothing is emitted for an empty window). */
     fun bufferTime(window: Duration): Stream<List<T>> = Stream { out ->
         val items = ArrayList<T>()
-        timer.scheduleAtFixedRate(Runnable {
+        lateinit var flush: ScheduledFuture<*>
+        flush = timer.scheduleAtFixedRate(Runnable {
+            // once the subscription has ended, its timer stops with its next tick
+            if (!out.open()) { flush.cancel(false); return@Runnable }
             val batch = synchronized(items) { items.toList().also { items.clear() } }
-            if (batch.isNotEmpty()) out.deliver(batch)
+            if (batch.isNotEmpty()) out.deliverLater(batch)
         }, window.toMillis(), window.toMillis(), TimeUnit.MILLISECONDS)
         attach(out.step { v: T -> synchronized(items) { items += v } })
     }
@@ -100,34 +107,70 @@ class Stream<T : Any> internal constructor(internal val attach: (Sink<T>) -> Uni
     /** Calls [sink] with each value, from the thread that emits it. A failure of the stream is reported to ErrorHooks and ends the subscription. */
     fun subscribe(sink: (T) -> Unit) = connect(sink) { e -> ErrorHooks.report(e, "cqrs", mapOf("stream" to "subscribe")) }
 
-    /** Calls [onValue] for each value, and [onError] once if the stream fails. After a failure the subscription ignores everything else. */
+    /**
+     * Calls [onValue] for each value, and [onError] once if the stream fails. After a failure the subscription ignores everything else, and its
+     * operators stop running. If [onError] throws, the throw goes to whoever published the value that failed the stream.
+     */
     internal fun connect(onValue: (T) -> Unit, onError: (Throwable) -> Unit) {
         val closed = AtomicBoolean(false)
         attach(Sink(
             emit = { v -> if (!closed.get()) onValue(v) },
-            fail = { e -> if (closed.compareAndSet(false, true)) onError(e) },
+            fail = { e ->
+                if (closed.compareAndSet(false, true)) {
+                    try { onError(e) } catch (thrown: Throwable) { throw Escaped(thrown) }
+                }
+            },
+            open = { !closed.get() },
         ))
     }
 
     companion object {
         private val timer = Executors.newScheduledThreadPool(1) { r -> Thread(r, "kest-cqrs-stream").also { it.isDaemon = true } }
 
-        /** A stream you push into, for the event bus and for tests. */
+        /**
+         * A stream you push into, for the event bus and for tests. A push delivers to every subscription that is still open, and drops the others.
+         * A subscriber's rethrown failure does not stop the other subscribers: the push throws the first one after all have received the value.
+         */
         internal fun <T : Any> source(): Pair<Stream<T>, (T) -> Unit> {
             val listeners = CopyOnWriteArrayList<Sink<T>>()
-            return Stream<T> { listeners += it } to { v -> listeners.forEach { it.deliver(v) } }
+            return Stream<T> { listeners += it } to { v ->
+                listeners.removeIf { !it.open() }
+                var escaped: Escaped? = null
+                for (listener in listeners) {
+                    try { listener.deliver(v) } catch (e: Escaped) { if (escaped == null) escaped = e }
+                }
+                escaped?.let { throw it.failure }
+            }
         }
     }
 }
 
 /**
- * The sink an operator hands upstream: [onValue] runs for each value, and anything it throws fails the stream downstream of [this]
- * instead of being lost.
+ * A failure thrown out of a stream's error callback, the way [CqrsOptions.rethrowUnhandled] rethrows. Operators pass it on untouched, so it is
+ * not taken for a second failure of the stream, and the publisher receives [failure] itself.
+ */
+internal class Escaped(val failure: Throwable) : RuntimeException(failure)
+
+/**
+ * The sink an operator hands upstream: [onValue] runs for each value while the subscription is open, and anything it throws fails the stream
+ * downstream of [this] instead of being lost. A rethrow from downstream is not caught here.
  */
 private fun <R, V> Stream.Sink<R>.step(onValue: (V) -> Unit): Stream.Sink<V> =
-    Stream.Sink({ v -> try { onValue(v) } catch (e: Throwable) { fail(e) } }, fail)
+    Stream.Sink({ v ->
+        if (open()) {
+            try { onValue(v) } catch (e: Escaped) { throw e } catch (e: Throwable) { fail(e) }
+        }
+    }, fail, open)
 
-/** Pushes one value on; a failure of the downstream is passed to [Stream.Sink.fail] rather than thrown into the emitter. */
+/** Pushes one value on, if the subscription is still open. A failure downstream fails the stream, except a rethrow, which goes to the publisher. */
 private fun <R> Stream.Sink<R>.deliver(value: R) {
-    try { emit(value) } catch (e: Throwable) { fail(e) }
+    if (!open()) return
+    try { emit(value) } catch (e: Escaped) { throw e } catch (e: Throwable) { fail(e) }
+}
+
+/**
+ * [deliver] from a timer thread: a timed stage has no publisher on the stack to throw to, so a rethrown failure is reported to ErrorHooks.
+ */
+private fun <R> Stream.Sink<R>.deliverLater(value: R) {
+    try { deliver(value) } catch (e: Escaped) { ErrorHooks.report(e.failure, "cqrs", mapOf("stream" to "timed")) }
 }

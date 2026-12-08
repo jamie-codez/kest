@@ -1,5 +1,6 @@
 package io.kest.cqrs
 
+import java.util.concurrent.atomic.AtomicInteger
 import kotlin.test.*
 
 class StreamTest {
@@ -27,5 +28,33 @@ class StreamTest {
         stream.connect(onValue = { error("subscriber") }, onError = { failures += it })
         push(1)
         assertEquals("subscriber", failures.single().message)
+    }
+
+    @Test fun `a failed subscription runs no operator again and leaves the source`() {
+        val (stream, push) = Stream.source<Int>()
+        val calls = AtomicInteger()
+        val failures = ArrayList<Throwable>()
+        stream.map { calls.incrementAndGet(); if (it == 1) error("bad $it") else it }.connect(onValue = {}, onError = { failures += it })
+        push(1); push(2); push(3)
+        assertEquals(1, calls.get(), "the operator ran for the failing value only")
+        assertEquals(1, failures.size)
+    }
+
+    @Test fun `a rethrow from the error callback reaches the publisher, past the operators`() {
+        val (stream, push) = Stream.source<Int>()
+        stream.map { if (it == 2) error("operator") else it }.connect(onValue = {}, onError = { throw IllegalStateException("rethrown: ${it.message}") })
+        push(1)
+        val thrown = assertFailsWith<IllegalStateException> { push(2) }
+        assertEquals("rethrown: operator", thrown.message)
+    }
+
+    @Test fun `a rethrow does not stop the other subscribers of the source`() {
+        val (stream, push) = Stream.source<Int>()
+        stream.map { if (it == 2) error("bad") else it }.connect(onValue = {}, onError = { throw IllegalStateException("rethrown") })
+        val seen = ArrayList<Int>()
+        stream.subscribe { seen += it }
+        assertFailsWith<IllegalStateException> { push(2) }
+        push(3)
+        assertEquals(listOf(2, 3), seen)
     }
 }

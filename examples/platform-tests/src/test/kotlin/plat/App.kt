@@ -123,6 +123,28 @@ class RequestCounterHandler : ICommandHandler<CountHandled, Int> {
     override fun execute(command: CountHandled): Int = count.incrementAndGet()
 }
 
+/** A request-scoped dependency that counts its closes: the tests read the count. */
+@Injectable(scope = Scope.REQUEST)
+class Draft : AutoCloseable {
+    var text = ""
+    override fun close() { DraftLog.closed.incrementAndGet() }
+}
+object DraftLog { val closed = AtomicInteger() }
+
+class SetDraft(val text: String) : ICommand<Unit>
+class ReadDraft : IQuery<String>
+
+/** The command and the query share one draft when they share an AsyncContext: that is the point of one registry per container. */
+@Injectable(scope = Scope.REQUEST) @CommandHandler(SetDraft::class)
+class SetDraftHandler(private val draft: Draft) : ICommandHandler<SetDraft, Unit> {
+    override fun execute(command: SetDraft) { draft.text = command.text }
+}
+
+@Injectable(scope = Scope.REQUEST) @QueryHandler(ReadDraft::class)
+class ReadDraftHandler(private val draft: Draft) : IQueryHandler<ReadDraft, String> {
+    override fun execute(query: ReadDraft): String = draft.text
+}
+
 @Injectable @EventsHandler(OrderCreated::class)
 class OrderCreatedHandler : IEventHandler<OrderCreated> {
     override fun handle(event: OrderCreated) { Orders.log += "event:${event.id}" }
@@ -201,6 +223,6 @@ class CartController {
 
 @Module(
     imports = [JacksonJsonModule::class, io.kest.websocket.WebSocketModule::class, io.kest.queue.QueueModule::class, io.kest.cqrs.CqrsModule::class],
-    providers = [EmailProcessor::class, PrioProcessor::class, TickProcessor::class, LimitedProcessor::class, CreateOrderHandler::class, NotifyCustomerHandler::class, GetOrderHandler::class, OrderCreatedHandler::class, OrderSagas::class, StreamSagas::class, RemindHandler::class, BatchHandler::class, PongHandler::class, BoomHandler::class, TickHandler::class, RequestCounterHandler::class, QueryTokenGuard::class], controllers = [CartController::class, GraphResolvers::class, ChatGateway::class, SecureGateway::class],
+    providers = [EmailProcessor::class, PrioProcessor::class, TickProcessor::class, LimitedProcessor::class, CreateOrderHandler::class, NotifyCustomerHandler::class, GetOrderHandler::class, OrderCreatedHandler::class, OrderSagas::class, StreamSagas::class, RemindHandler::class, BatchHandler::class, PongHandler::class, BoomHandler::class, TickHandler::class, RequestCounterHandler::class, SetDraftHandler::class, ReadDraftHandler::class, Draft::class, QueryTokenGuard::class], controllers = [CartController::class, GraphResolvers::class, ChatGateway::class, SecureGateway::class],
 )
 class PlatformModule

@@ -296,6 +296,46 @@ class PlatformTest {
         assertEquals(1, commands.execute(CountHandled()), "a message without a context gets a fresh handler")
     }
 
+    @Test fun `a command and a query in one context share a request-scoped dependency`() {
+        val commands = module.get<CommandBus>(); val queries = module.get<QueryBus>()
+        val context = AsyncContext()
+        commands.execute(SetDraft("hello").also { context.attachTo(it) })
+        assertEquals("hello", queries.execute(ReadDraft().also { context.attachTo(it) }), "the query reads what the command wrote")
+        assertEquals("", queries.execute(ReadDraft()), "a message without the context gets a draft of its own")
+        context.close()
+    }
+
+    @Test fun `a request-scoped dependency closes when its call returns, or when its context closes`() {
+        val queries = module.get<QueryBus>()
+        val before = DraftLog.closed.get()
+        queries.execute(ReadDraft())
+        assertEquals(before + 1, DraftLog.closed.get(), "a message without a context closes its dependency when the call returns")
+        val context = AsyncContext()
+        queries.execute(ReadDraft().also { context.attachTo(it) })
+        assertEquals(before + 1, DraftLog.closed.get(), "a context's dependency stays open while the context lives")
+        context.close()
+        assertEquals(before + 2, DraftLog.closed.get(), "closing the context closes it")
+    }
+
+    @Test fun `closing the container closes the request-scoped dependencies still open`() {
+        val m = Testing.createModule<PlatformModule> { import(WebSocketModule.forRoot(), QueueModule.forRoot(), CqrsModule.forRoot()) }
+        val before = DraftLog.closed.get()
+        val context = AsyncContext()
+        m.get<QueryBus>().execute(ReadDraft().also { context.attachTo(it) })
+        m.close()
+        assertEquals(before + 1, DraftLog.closed.get(), "shutdown closes the dependency of a context that was still open")
+        context.close()
+        assertEquals(before + 1, DraftLog.closed.get(), "closing the context after shutdown does not close it twice")
+    }
+
+    @Test fun `with rethrowUnhandled, a saga's failing command is thrown to the publisher`() {
+        val m = Testing.createModule<PlatformModule> { import(WebSocketModule.forRoot(), QueueModule.forRoot(), CqrsModule.forRoot { rethrowUnhandled = true }) }
+        try {
+            val thrown = kotlin.test.assertFailsWith<IllegalStateException> { m.get<EventBus>().publish(Explode(7)) }
+            assertEquals("boom 7", thrown.message)
+        } finally { m.close() }
+    }
+
     @Test fun `a saga that fails stops, unless sagaErrorStrategy subscribes it again`() {
         StreamSagas.log.clear()
         val stopping = Testing.createModule<PlatformModule> { import(WebSocketModule.forRoot(), QueueModule.forRoot(), CqrsModule.forRoot()) }
