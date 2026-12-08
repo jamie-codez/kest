@@ -7,6 +7,7 @@ Entries are listed newest first. See [Changelog](/docs/reference/changelog) for 
 
 ## Unreleased
 
+- **orm**: column selection. A read can name the columns it needs and return `Projection<T>` rows, read with each column's own type and transformer: `findSelected`, `findSelectedPage`, `findSelectedSlice`, `findSelectedCursor`, `findSelectedOne` and `findSelectedById` on any repository, and `@Select("name", ...)` on a derived method. A named `select = false` column is read; whole-entity reads still hide it on SQL. Selections are refused on a whole-entity read rather than widened, and combining one with a relation join or `@QueryCache` is an error. Supported on PostgreSQL, MySQL and MongoDB. See [Selecting columns](/docs/data/orm#selecting-columns).
 - **fix(core)**: a dynamic module's `exports` is checked against what it builds. A provider its own `@Module` declares, and a module that only its dynamic import reaches, are accepted; before, start-up refused both. A module class re-exported this way shows the providers of its configured registration too, not only its static exports.
 - **fix(http)**: a request-scoped controller is built from the module that declares its route. Two modules that declare a controller of the same class each serve their own instance.
 - **fix(http, grpc, json-kotlinx)**: a guard or filter on a gRPC unary call reads the request message and the gRPC context through `switchToRpc()`. With the kotlinx codec, a guard reads a decoded payload, not the raw JSON text.

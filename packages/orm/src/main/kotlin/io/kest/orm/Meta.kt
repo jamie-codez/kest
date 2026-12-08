@@ -103,6 +103,14 @@ interface EntityMeta<T : Any> {
     fun get(e: T, property: String): Any? = throw OrmException("${type.simpleName}.get is not generated")
 
     fun read(r: RowReader): T
+
+    /**
+     * Reads one stored property ([property], a property name) from the value at position [at] of [r], converted as the entity reads it. Generated
+     * for column selection, where the positions are those of the selected columns, not of the table.
+     */
+    fun readProperty(r: RowReader, property: String, at: Int): Any? =
+        throw OrmException("${type.simpleName} does not support column selection (generated metadata is needed)")
+
     fun write(e: T, w: RowWriter)
     fun idOf(e: T): Any?
     fun withId(e: T, id: Any): T

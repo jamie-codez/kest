@@ -22,7 +22,7 @@ internal object RelationFilters {
         if (!hasPaths(query)) return query to args
         val extra = ArrayList<Any?>(args.toList())
         val where = query.where?.let { rewrite(it, meta, store, args, extra, storeFor) }
-        return Query(where, query.order, query.limit, query.offset, lock = query.lock) to extra.toTypedArray()
+        return Query(where, query.order, query.limit, query.offset, lock = query.lock, select = query.select) to extra.toTypedArray()
     }
 
     @Suppress("UNCHECKED_CAST")
