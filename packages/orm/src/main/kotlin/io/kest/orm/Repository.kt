@@ -280,7 +280,8 @@ abstract class BaseRepository<T : Any, ID : Any>(
     }
     protected fun projectedPage(q: Query, args: Array<Any?>, p: io.kest.core.Pageable): io.kest.core.Page<Projection<T>> {
         val items = projectedList(windowed(q, p), args)
-        val total = if (items.isNotEmpty() && items.size < p.size) p.offset + items.size else if (items.isEmpty() && p.page == 1) 0L else queryCount(Query(q.where, cache = q.cache), args)
+        // read fresh: a result cache would keep a total that a write on a related connection has made stale
+        val total = if (items.isNotEmpty() && items.size < p.size) p.offset + items.size else if (items.isEmpty() && p.page == 1) 0L else prepared(Query(q.where), args).let { (pq, pa) -> store.count(meta, pq, pa) }
         return io.kest.core.Page(items, p.page, p.size, total, p.sort)
     }
     protected fun projectedSlice(q: Query, args: Array<Any?>, p: io.kest.core.Pageable): io.kest.core.Slice<Projection<T>> {
@@ -306,7 +307,7 @@ abstract class BaseRepository<T : Any, ID : Any>(
         val order = listOf(Order(sort, descending)) + if (sort == idCol.property) emptyList() else listOf(Order(idCol.property, descending))
         // the sort and id columns are read too, whatever was selected: the next cursor is built from them
         val cols = (q.select ?: throw OrmException("No columns are selected: use findSelected, or @Select on a derived method")) + listOfNotNull(sort, idCol.property)
-        val rows = projectedList(Query(where, order, size + 1, select = cols.distinct()), a.toTypedArray())
+        val rows = projectedList(Query(where, order, size + 1, lock = q.lock, select = cols.distinct()), a.toTypedArray())
         val items = rows.take(size)
         val next = if (rows.size > size) items.last().let { last ->
             val value = last.toMap()[sort]
