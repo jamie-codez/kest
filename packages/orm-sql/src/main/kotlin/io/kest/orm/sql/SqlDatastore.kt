@@ -427,6 +427,29 @@ class SqlDatastore(
         }
     }
 
+    /** Only the selected columns: a column named here is read even when it is `select = false`; spatial columns come back as WKT text. */
+    override fun <T : Any> project(meta: EntityMeta<T>, query: Query, args: Array<Any?>): List<Map<String, Any?>> = withConnection { c ->
+        val q = dialect::quote
+        if (query.lock != null && !inTransaction()) throw OrmException("A row lock needs a transaction: run the read inside transaction { }")
+        val cols = query.select.orEmpty().map { meta.column(it) }
+        if (cols.isEmpty()) throw OrmException("No column is selected for ${meta.type.simpleName}")
+        val list = cols.joinToString(", ") { if (it.sqlKind == "wkt") "ST_AsText(${q(it.name)}) AS ${q(it.name)}" else q(it.name) }
+        val built = build(meta, query, args, selectFrom = "SELECT $list FROM ${q(meta.name)}")
+        c.prepareStatement(built.sql).use { ps ->
+            bindAll(ps, meta, built, args)
+            ps.executeQuery().use { rs ->
+                val out = ArrayList<Map<String, Any?>>()
+                val reader = JdbcReader(rs, dialect)
+                while (rs.next()) {
+                    val row = LinkedHashMap<String, Any?>()
+                    cols.forEachIndexed { i, col -> row[col.property] = meta.readProperty(reader, col.property, i) }
+                    out += row
+                }
+                out
+            }
+        }
+    }
+
     override fun count(meta: EntityMeta<*>, query: Query, args: Array<Any?>): Long = withConnection { c ->
         val built = build(meta, Query(query.where, emptyList(), query.limit, query.offset), args, selectFrom = "SELECT COUNT(*) FROM ${dialect.quote(meta.name)}")
         c.prepareStatement(built.sql).use { ps ->

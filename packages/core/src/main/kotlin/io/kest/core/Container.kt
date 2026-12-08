@@ -274,10 +274,17 @@ class Container internal constructor(
         modules = seen.toList()
         // NestJS `exports` of a dynamic module: each exported type must be provided by it, or by a module it imports (re-export).
         // Static @Module exports are checked at build time by the processor; a dynamic module is only known here, so it is checked here.
+        // It is checked against the built graph: a provider the module's own @Module declares, and a module only a dynamic import reaches,
+        // both count as provided.
         for (dm in dynamic) {
-            val reachable = dm.flatten().flatMap { it.providers }.flatMap { it.keys }.toSet()
+            val node = dynamicNodes[dm] ?: continue
+            val reach = LinkedHashSet<Node>()
+            fun walk(n: Node) { if (reach.add(n)) n.imports.forEach(::walk) }
+            walk(node)
+            val reachable = reach.flatMap { it.providers }.flatMap { it.keys }.toSet()
+            val reachedModules = reach.map { it.module }.toSet()
             for (e in dm.exports) {
-                if (e in reachable || modules.any { it.type == e }) continue
+                if (e in reachable || e in reachedModules || modules.any { it.type == e }) continue
                 throw KestException("${dm.module.simpleName} exports ${e.simpleName}, but does not provide it and does not import a module that does.")
             }
             for (t in dm.exportTokens) {
@@ -389,8 +396,10 @@ class Container internal constructor(
         for (type in node.exports) {
             val own = node.providers.firstOrNull { type in it.keys }
             if (own != null) { out.putIfAbsent(type, own); continue }
-            val reexport = node.imports.firstOrNull { it.module == type }
-            if (reexport != null) { for ((k, d) in exported(reexport)) out.putIfAbsent(k, d); continue }
+            // a module class re-exports what each import of that class shows: a configurable object's static node and its configured registration
+            // both count (the static node alone has no exports when they are declared in its definition())
+            val reexports = node.imports.filter { it.module == type }
+            if (reexports.isNotEmpty()) { for (re in reexports) for ((k, d) in exported(re)) out.putIfAbsent(k, d); continue }
             // a provider class that an import exports (a non-global import is visible here only through its exports)
             for (imported in node.imports) exported(imported)[type]?.let { out.putIfAbsent(type, it) }
         }

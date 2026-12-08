@@ -37,6 +37,11 @@ class Query(
     val cache: QueryCacheSpec? = null,
     /** Set by [QueryBuilder.lock]: the rows read are locked until the transaction ends. */
     val lock: RowLock? = null,
+    /**
+     * The stored property names to read, when the read returns a [Projection] of some columns instead of whole entities
+     * (`findSelected`, `@Select`). Null for a whole-entity read. Relations are not loaded for a projection.
+     */
+    val select: List<String>? = null,
 ) {
     private val compiled = ConcurrentHashMap<Any, Any>()
 

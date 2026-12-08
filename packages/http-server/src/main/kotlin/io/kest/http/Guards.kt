@@ -69,10 +69,16 @@ class ExecutionContext(
 ) : ArgumentsHost {
     val request: HttpRequest get() = http.request
 
-    /** The payload decoded with the transport's codec, once; text that is not JSON is returned as it is. */
+    /**
+     * The payload as a plain tree (maps, lists, scalars): decoded with the transport's codec when it can do that, else parsed as generic JSON
+     * (a codec such as kotlinx cannot decode an untyped value). Text that is not JSON is returned as it is.
+     */
     private val payload: Any? by lazy {
         val raw = data
-        if (raw is String) runCatching { http.codec.decode(raw.toByteArray(), typeOf<Any?>()) }.getOrDefault(raw) else raw
+        if (raw is String) runCatching { http.codec.decode(raw.toByteArray(), typeOf<Any?>()) }
+            .recoverCatching { io.kest.core.Json.parse(raw) }
+            .getOrDefault(raw)
+        else raw
     }
 
     override fun getType(): String = type

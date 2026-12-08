@@ -326,6 +326,8 @@ internal class Route(
     val requestScoped: Boolean = false,
     val nonBlocking: Boolean = false,
     val host: String = "",
+    /** The controller's own definition: a request-scoped controller is built from the module that declares it, not from another one of its class. */
+    val provider: ProviderDef? = null,
 ) {
     /** Matches `:name` labels of [host] against a request host: the captured names, or null when it does not match (an empty [host] matches everything). */
     private val hostRegex: Regex? = if (host.isEmpty()) null else Regex("^" + host.lowercase().split('.').joinToString("\\.") { l -> if (l.startsWith(":")) "(?<${l.substring(1).replace(Regex("[^A-Za-z0-9]"), "")}>[^.]+)" else Regex.escape(l) } + "$")
@@ -507,7 +509,7 @@ class HttpApplication(
                         versions.map { v -> joinPaths("/${versioning.prefix}$v", base) to listOf(v) } else listOf(base to versions)
                     templates.map { (path, vs) ->
                         val prefixed = if (options.globalPrefix.isEmpty() || options.prefixExclude.any { ex -> path == ex || path.startsWith("$ex/") }) path else joinPaths("/${options.globalPrefix.trim('/')}", path)
-                        Route(r.method, prefixed, r, instance, def.type, guards, http.metadata, interceptors, filters, pipes, vs, perRequest, r.nonBlocking || http.nonBlocking, http.host.lowercase())
+                        Route(r.method, prefixed, r, instance, def.type, guards, http.metadata, interceptors, filters, pipes, vs, perRequest, r.nonBlocking || http.nonBlocking, http.host.lowercase(), def)
                     }
                 }
             }
@@ -629,7 +631,12 @@ class HttpApplication(
             for (g in route.guards) if (!g.canActivate(exec)) throw ForbiddenException("Forbidden resource")
             val result = intercept(route, exec, 0) {
                 @Suppress("UNCHECKED_CAST")
-                route.def.handler(if (route.requestScoped) ctx.scope.get(route.controllerType as kotlin.reflect.KClass<Any>) else route.controller, ctx)
+                val controller = if (route.requestScoped) {
+                    val type = route.controllerType as kotlin.reflect.KClass<Any>
+                    // built from the module that declares this controller; the application's instance only when that module does not see it
+                    route.provider?.let { ctx.scope.resolverOf(it).getOrNull(type) } ?: ctx.scope.get(type)
+                } else route.controller
+                route.def.handler(controller, ctx)
             }
             toResponse(route, ctx, result)
         } catch (e: kotlin.coroutines.cancellation.CancellationException) {

@@ -44,16 +44,16 @@ internal class GrpcCalls(private val codec: Codec, private val pipeline: Handler
 
     fun call(b: BoundMethod<GrpcMethod>, path: String, inbox: Inbox?, unaryRequest: Map<String, Any?>?, caller: Inbound): Any? = runSuspend {
         val request = HttpRequest(HttpMethod.POST, path, headers = caller.headers.mapValues { listOf(it.value) })
-        pipeline.run(b, request, codec) { ctx ->
+        // a guard or filter reads the call through switchToRpc(): the request message as JSON, and the gRPC context (service, method, metadata)
+        val (service, method) = path.trim('/').split('/', limit = 2).let { it[0] to it.getOrElse(1) { "" } }
+        val grpcContext = GrpcContext(service, method, GrpcMetadata(caller.headers, caller.deadline))
+        pipeline.run(b, request, codec, data = unaryRequest?.let { Json.stringify(it) }, transportContext = grpcContext) { ctx ->
             var used = false
             val args = Array<Any?>(b.method.params.size) { null }
             b.method.params.forEachIndexed { i, p ->
                 args[i] = when {
                     p.type.classifier == GrpcMetadata::class -> GrpcMetadata(caller.headers, caller.deadline)
-                    p.type.classifier == GrpcContext::class || p.annotations.any { it is io.kest.microservices.Ctx || it is io.kest.microservices.Context } -> {
-                        val (service, method) = path.trim('/').split('/', limit = 2).let { it[0] to it.getOrElse(1) { "" } }
-                        GrpcContext(service, method, GrpcMetadata(caller.headers, caller.deadline))
-                    }
+                    p.type.classifier == GrpcContext::class || p.annotations.any { it is io.kest.microservices.Ctx || it is io.kest.microservices.Context } -> grpcContext
                     used -> null
                     else -> { used = true
                         if (inbox == null) fromMap(unaryRequest ?: emptyMap(), p.type).let { ctx.piped(it, ParamKind.BODY, p.name, p.type) ?: it }
