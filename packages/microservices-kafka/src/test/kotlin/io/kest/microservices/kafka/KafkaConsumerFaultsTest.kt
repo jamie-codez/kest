@@ -136,4 +136,32 @@ class KafkaConsumerFaultsTest {
         val committedAfterStart = consumer.commits.drop(1).mapNotNull { it[TP]?.offset() }
         assertTrue(committedAfterStart.isEmpty(), "a lost partition is not committed past its start, but got $committedAfterStart")
     }
+
+    @Test fun `a close that gives up at its deadline returns, and awaitDrained waits for the handler still in flight`() {
+        val consumer = FaultyConsumer()
+        val started = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        val handled = ConcurrentLinkedQueue<String>()
+        val server = KafkaServer("localhost:1", "faults-drain-deadline", concurrency = 2, shutdownTimeout = Duration.ofMillis(200))
+        server.consumerFactory = { _, _, _ -> consumer }
+        server.listen(setOf("kest.faults"), { payload, _ ->
+            started.countDown()
+            release.await()
+            handled.add(payload)
+            null
+        })
+        consumer.addRecord(ConsumerRecord("kest.faults", 0, 5L, "k", "job1"))
+        assertTrue(started.await(10, TimeUnit.SECONDS), "the handler should have started")
+
+        server.close()                                       // returns at its deadline, with the handler still running
+        assertTrue(handled.isEmpty(), "close gave up before the handler finished")
+
+        val waiter = Thread { server.awaitDrained() }.apply { start() }
+        Thread.sleep(300)
+        assertTrue(waiter.isAlive, "awaitDrained must wait for the batch in flight, so the container is not destroyed under it")
+        release.countDown()
+        waiter.join(10_000)
+        assertFalse(waiter.isAlive, "awaitDrained returns once the drain is over")
+        assertEquals(listOf("job1"), handled.toList())
+    }
 }

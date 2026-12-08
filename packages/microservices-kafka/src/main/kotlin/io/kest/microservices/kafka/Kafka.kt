@@ -201,6 +201,11 @@ class KafkaServer @JvmOverloads constructor(
     private fun startConsumer(name: String, body: (io.kest.core.ProcessContext) -> Unit): io.kest.core.Supervisor =
         io.kest.core.Supervisor(name, maxRestarts = 20, withinSeconds = 60).add(io.kest.core.ChildSpec(name, io.kest.core.Restart.TRANSIENT, body)).also { it.start() }
 
+    // Counted down once the release after close() is done: awaitDrained waits for it, so a drain that outlived close() is still waited for.
+    @Volatile private var released: CountDownLatch = CountDownLatch(0)
+
+    override fun awaitDrained() { released.await() }
+
     /**
      * Stops taking records and gives the consumer thread [shutdownTimeout] to finish: it completes the batches in flight, answers them, commits them
      * and leaves the group. Within that time the workers are shut down (not interrupted) and the producer is closed. When the time runs out, the drain
@@ -213,13 +218,16 @@ class KafkaServer @JvmOverloads constructor(
         fun remaining(): Long = maxOf(0L, deadline - System.nanoTime())
         running.set(false)
         val drained = consumerDone
+        val finished = CountDownLatch(1).also { released = it }
         // the supervisor, the worker pool and the producer are released once the drain is over, whether or not close() waited for it: a drain
         // that outlives the deadline must not leave its threads behind. The batches are finished by then, so the pool is shut down, not interrupted.
         fun release(wait: Long) {
-            supervisor?.stop()
-            pool?.shutdown()
-            if (wait > 0) pool?.awaitTermination(wait, TimeUnit.NANOSECONDS)
-            runCatching { producer?.close(Duration.ofSeconds(2)) }
+            try {
+                supervisor?.stop()
+                pool?.shutdown()
+                if (wait > 0) pool?.awaitTermination(wait, TimeUnit.NANOSECONDS)
+                runCatching { producer?.close(Duration.ofSeconds(2)) }
+            } finally { finished.countDown() }
         }
         if (drained.await(remaining(), TimeUnit.NANOSECONDS)) release(remaining())
         else {
