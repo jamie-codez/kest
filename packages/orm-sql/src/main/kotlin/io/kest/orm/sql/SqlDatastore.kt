@@ -451,6 +451,7 @@ class SqlDatastore(
                     val row = LinkedHashMap<String, Any?>()
                     picks.forEachIndexed { i, p ->
                         row[p.key] = when {
+                            kind != null && p.column.name == kind.name -> reader.string(i)   // the kind of the row, selected by the base
                             child == null -> p.read(meta, reader, i)
                             child.storesOwn(p.column.property) -> p.read(child, reader, i)
                             else -> null                                   // a property that only another subtype stores

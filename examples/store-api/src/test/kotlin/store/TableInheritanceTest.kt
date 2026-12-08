@@ -154,4 +154,10 @@ class TableInheritanceTest {
         assertEquals(mapOf<Any?, Any?>("rex" to "lab", "tom" to null), byName, "[$c] the dog's breed, and null for the cat")
         assertEquals("tom", r.animals.findById(r.cats.findByName("tom").single().id!!, listOf("name"))?.toMap()?.get("name"), "[$c] by id, on the base")
     }
+
+    @Test fun `a projection of the base can select the kind of each row`() = bothDatabases { c, r ->
+        r.dogs.save(TiDog(name = "rex", breed = "lab")); r.cats.save(TiCat(name = "tom", lives = 7))
+        val kinds = r.animals.findAll(listOf("name", "kind")).associate { it.toMap()["name"] to it.toMap()["kind"] }
+        assertEquals(mapOf<Any?, Any?>("rex" to "dog", "tom" to "cat"), kinds, "[$c] the kind of each row, and its name")
+    }
 }
