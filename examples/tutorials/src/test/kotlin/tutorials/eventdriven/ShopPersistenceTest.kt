@@ -58,6 +58,26 @@ class ShopPersistenceTest {
         }
     }
 
+    @Test fun `an order ID longer than 80 characters is reserved in a Ktorm table`() {
+        assumeTrue(up(56379) && up(55432), "redis or postgres is not running (tools/test-infra.sh up)")
+        val redis = RedisOptions("localhost", 56379)
+        val orderId = "ktorm-long-" + UUID.randomUUID() + "-" + "x".repeat(100)
+        val inventory = Kest.create<KtormInventoryModule> {
+            import(KtormModule.register { url = "jdbc:postgresql://localhost:55432/kest"; user = "kest"; password = "kest" })
+        }
+        val inventoryService = inventory.serveEvents(redis)
+        val api = apiApp(redis)
+        val server = api.serveApi(JdkHttpAdapter(0))
+        try {
+            placeOrder(server.port, orderId, quantity = 2)
+            val ledger = inventory.get(ReservationLedger::class)
+            awaitTrue { ledger.count(orderId) == 1 }
+            assertEquals(1, ledger.count(orderId), "a long order ID is a row of the Ktorm table, not a rejected insert")
+        } finally {
+            server.stop(); inventoryService.close(); api.close(); inventory.close()
+        }
+    }
+
     @Test fun `an order is reserved in a Ktorm table`() {
         assumeTrue(up(56379) && up(55432), "redis or postgres is not running (tools/test-infra.sh up)")
         val redis = RedisOptions("localhost", 56379)

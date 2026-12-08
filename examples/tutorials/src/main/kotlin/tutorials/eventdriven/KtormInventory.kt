@@ -27,7 +27,9 @@ class ReservationLedger(service: KtormService) : OnApplicationBootstrap {
     override fun onApplicationBootstrap() {
         db.useConnection { c ->
             c.createStatement().use { s ->
-                s.execute("CREATE TABLE IF NOT EXISTS eventdriven_reservations_ktorm(id BIGSERIAL PRIMARY KEY, order_id VARCHAR(80) NOT NULL, quantity BIGINT NOT NULL)")
+                s.execute("CREATE TABLE IF NOT EXISTS eventdriven_reservations_ktorm(id BIGSERIAL PRIMARY KEY, order_id TEXT NOT NULL, quantity BIGINT NOT NULL)")
+                // the shop accepts order IDs of any length, so a table made with the old 80-character column is widened
+                s.execute("ALTER TABLE eventdriven_reservations_ktorm ALTER COLUMN order_id TYPE TEXT")
             }
         }
     }
