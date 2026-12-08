@@ -181,6 +181,7 @@ internal class EntityModel(val decl: KSClassDeclaration, val table: String, val 
             appendLine("        else -> throw io.kest.orm.OrmException(\"$fqn has no stored property '\$property'\")")
             appendLine("    }")
             appendLine()
+            storedOfFn(cols)
             appendLine("    override fun get(e: $fqn, property: String): Any? = when (property) {")
             for (c in cols) appendLine("        ${kstr(c.property)} -> ${get(c)}")
             appendLine("        else -> throw io.kest.orm.OrmException(\"$fqn has no stored property '\$property'\")")
@@ -255,6 +256,7 @@ internal class EntityModel(val decl: KSClassDeclaration, val table: String, val 
             for (u in union) if (u.property !in ownProps) appendLine("        ${kstr(u.property)} -> e")
             appendLine("        else -> throw io.kest.orm.OrmException(\"$fqn has no stored property '\$property'\")")
             appendLine("    }")
+            storedOfFn(own)
             appendLine("    override fun get(e: $fqn, property: String): Any? = when (property) {")
             for (c in own) appendLine("        ${kstr(c.property)} -> ${get(c)}")
             for (u in union) if (u.property !in ownProps) appendLine("        ${kstr(u.property)} -> null")
@@ -267,6 +269,10 @@ internal class EntityModel(val decl: KSClassDeclaration, val table: String, val 
             for (c in own) appendLine("        ${kstr(c.property)} -> ${readExpr(c, "at")}")
             appendLine("        else -> throw io.kest.orm.OrmException(\"$fqn has no stored property '\$property'\")")
             appendLine("    }")
+            appendLine("    override fun storesOwn(property: String): Boolean = when (property) {")
+            for (c in own) appendLine("        ${kstr(c.property)} -> true")
+            appendLine("        else -> false")
+            appendLine("    }")
             appendLine("    override fun write(e: $fqn, w: RowWriter) {")
             for (u in union) appendLine("        " + (own.firstOrNull { it.property == u.property }?.let { writeStmt(it) } ?: "w.setNull(${u.index})"))
             appendLine("        w.string($kindIndex, ${kstr(kind)})")
@@ -274,6 +280,19 @@ internal class EntityModel(val decl: KSClassDeclaration, val table: String, val 
             append(keyAccessors(fqn))
             appendLine("}")
         }
+    }
+
+    /** `storedOf`: the stored form of each property that has a transformer (its write conversion); the others are kept as they are. */
+    private fun StringBuilder.storedOfFn(list: List<Col>) {
+        appendLine("    override fun storedOf(value: Any?, property: String): Any? = when (property) {")
+        for (c in list) {
+            val toDb = c.toDb ?: continue
+            val t = c.kt.makeNotNullable().render()
+            val expr = toDb("v")
+            appendLine("        ${kstr(c.property)} -> " + if (c.nullable) "(value as $t?)?.let { v -> $expr }" else "(value as $t).let { v -> $expr }")
+        }
+        appendLine("        else -> value")
+        appendLine("    }")
     }
 
     private fun readExpr(c: Col, at: String = c.index.toString()): String {

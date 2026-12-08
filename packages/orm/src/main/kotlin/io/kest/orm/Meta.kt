@@ -102,6 +102,18 @@ interface EntityMeta<T : Any> {
     /** Reads a stored property by name (used to follow foreign keys without reflection). */
     fun get(e: T, property: String): Any? = throw OrmException("${type.simpleName}.get is not generated")
 
+    /** A property value as it is stored (the write conversion applied): the form a cursor keeps, so it can be parsed back as the column's type. */
+    fun storedOf(value: Any?, property: String): Any? = value
+
+    /** On a `@TableInheritance` base: the column that names the class of each row. Null on every other entity. */
+    val kindColumn: ColumnMeta? get() = null
+
+    /** Whether this metadata stores [property] itself. A child of a `@TableInheritance` base has the shared columns of all its subtypes, so only its own properties count. */
+    fun storesOwn(property: String): Boolean = columns.any { it.property == property }
+
+    /** On a `@TableInheritance` base: the child metadata for a row whose kind is [kind], or null when no child stores it. */
+    fun subtypeOf(kind: String): EntityMeta<*>? = null
+
     fun read(r: RowReader): T
 
     /**

@@ -341,6 +341,7 @@ class MongoDatastore(
     /** Only the selected fields of the matching documents (MongoDB's projection), each read as the entity reads that property. */
     override fun <T : Any> project(meta: EntityMeta<T>, query: Query, args: Array<Any?>): List<Map<String, Any?>> = guard {
         if (query.lock != null) throw OrmException("MongoDB has no row locks: lock() is for SQL datastores")
+        if (meta.kindColumn != null) throw OrmException("Column selection on a @TableInheritance base is not supported on MongoDB yet: select from a child repository")
         val cols = query.select.orEmpty().map { meta.column(it) }
         if (cols.isEmpty()) throw OrmException("No column is selected for ${meta.type.simpleName}")
         val positions = IntArray(cols.size) { meta.columns.indexOf(cols[it]) }

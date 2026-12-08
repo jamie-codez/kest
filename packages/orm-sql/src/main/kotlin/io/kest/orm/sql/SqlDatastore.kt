@@ -431,8 +431,11 @@ class SqlDatastore(
     override fun <T : Any> project(meta: EntityMeta<T>, query: Query, args: Array<Any?>): List<Map<String, Any?>> = withConnection { c ->
         val q = dialect::quote
         if (query.lock != null && !inTransaction()) throw OrmException("A row lock needs a transaction: run the read inside transaction { }")
-        val cols = query.select.orEmpty().map { meta.column(it) }
-        if (cols.isEmpty()) throw OrmException("No column is selected for ${meta.type.simpleName}")
+        val selected = query.select.orEmpty().map { meta.column(it) }
+        if (selected.isEmpty()) throw OrmException("No column is selected for ${meta.type.simpleName}")
+        // A @TableInheritance base: the kind of each row names the child whose metadata reads its properties, so the kind column is read too
+        val kind = meta.kindColumn
+        val cols = if (kind != null) selected + kind else selected
         val list = cols.joinToString(", ") { if (it.sqlKind == "wkt") "ST_AsText(${q(it.name)}) AS ${q(it.name)}" else q(it.name) }
         val built = build(meta, query, args, selectFrom = "SELECT $list FROM ${q(meta.name)}")
         c.prepareStatement(built.sql).use { ps ->
@@ -441,8 +444,18 @@ class SqlDatastore(
                 val out = ArrayList<Map<String, Any?>>()
                 val reader = JdbcReader(rs, dialect)
                 while (rs.next()) {
+                    val child = if (kind == null) null else {
+                        val k = reader.string(selected.size)
+                        meta.subtypeOf(k) ?: throw OrmException("${meta.type.simpleName} has no subtype for the kind '$k'")
+                    }
                     val row = LinkedHashMap<String, Any?>()
-                    cols.forEachIndexed { i, col -> row[col.property] = meta.readProperty(reader, col.property, i) }
+                    selected.forEachIndexed { i, col ->
+                        row[col.property] = when {
+                            child == null -> meta.readProperty(reader, col.property, i)
+                            child.storesOwn(col.property) -> child.readProperty(reader, col.property, i)
+                            else -> null                                   // a property that only another subtype stores
+                        }
+                    }
                     out += row
                 }
                 out

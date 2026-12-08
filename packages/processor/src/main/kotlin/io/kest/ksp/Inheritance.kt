@@ -72,6 +72,18 @@ internal class Inheritance(
         dispatch(simple, "withId(e: $fqn, id: Any): $fqn") { m -> "$m.withId(e, id)" }
         dispatch(simple, "versionOf(e: $fqn): Long") { m -> "$m.versionOf(e)" }
         dispatch(simple, "withVersion(e: $fqn, v: Long): $fqn") { m -> "$m.withVersion(e, v)" }
+        appendLine("    override val kindColumn: io.kest.orm.ColumnMeta get() = columns[$kindIndex]")
+        appendLine("    override fun subtypeOf(kind: String): io.kest.orm.EntityMeta<*>? = when (kind) {")
+        for (k in kids) appendLine("        ${kstr(k.value)} -> ${metaFqn(k.decl)}")
+        appendLine("        else -> null")
+        appendLine("    }")
+        appendLine("    override fun storedOf(value: Any?, property: String): Any? = when (property) {")
+        for (u in union) {
+            val owner = kids.firstOrNull { k -> k.model.cols.any { it.property == u.property && it.toDb != null } } ?: continue
+            appendLine("        ${kstr(u.property)} -> ${metaFqn(owner.decl)}.storedOf(value, property)")
+        }
+        appendLine("        else -> value")
+        appendLine("    }")
         appendLine("}")
     }
 

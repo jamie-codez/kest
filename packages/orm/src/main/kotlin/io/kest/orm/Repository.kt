@@ -226,7 +226,7 @@ abstract class BaseRepository<T : Any, ID : Any>(
         val order = listOf(Order(sort, descending)) + if (sort == idCol.property) emptyList() else listOf(Order(idCol.property, descending))
         val rows = queryList(Query(where, order, size + 1, cache = query.cache, lock = query.lock), a.toTypedArray())
         val items = rows.take(size)
-        val next = if (rows.size > size) items.last().let { last -> meta.get(last, sort)?.let { Cursors.encode(it, meta.idOf(last)!!) } ?: throw io.kest.core.InvalidPagingException("'$sort' is null on a row: cursor paging needs a column that is never null") } else null
+        val next = if (rows.size > size) items.last().let { last -> meta.get(last, sort)?.let { Cursors.encode(meta.storedOf(it, sort)!!, meta.idOf(last)!!) } ?: throw io.kest.core.InvalidPagingException("'$sort' is null on a row: cursor paging needs a column that is never null") } else null
         return io.kest.core.CursorPage(items, size, next)
     }
 
@@ -311,7 +311,7 @@ abstract class BaseRepository<T : Any, ID : Any>(
         val items = rows.take(size)
         val next = if (rows.size > size) items.last().let { last ->
             val value = last.toMap()[sort]
-            value?.let { Cursors.encode(it, last.toMap()[idCol.property]!!) } ?: throw io.kest.core.InvalidPagingException("'$sort' is null on a row: cursor paging needs a column that is never null")
+            value?.let { Cursors.encode(meta.storedOf(it, sort)!!, last.toMap()[idCol.property]!!) } ?: throw io.kest.core.InvalidPagingException("'$sort' is null on a row: cursor paging needs a column that is never null")
         } else null
         return io.kest.core.CursorPage(items, size, next)
     }
