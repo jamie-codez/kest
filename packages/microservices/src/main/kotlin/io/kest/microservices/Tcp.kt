@@ -81,7 +81,10 @@ class TcpServer @JvmOverloads constructor(
         } catch (e: IOException) { /* connection reset */ } catch (e: Throwable) { log.error("connection failed: $e") } finally { sockets -= s; runCatching { s.close() } }
     }
 
-    override fun close() { supervisor?.stop(); runCatching { server?.close() }; sockets.forEach { runCatching { it.close() } } }
+    // the sockets are closed even when stopping the supervisor throws (an interrupted caller), so the port is released either way
+    override fun close() {
+        try { supervisor?.stop() } finally { runCatching { server?.close() }; sockets.forEach { runCatching { it.close() } } }
+    }
 }
 
 /**

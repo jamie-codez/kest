@@ -201,6 +201,18 @@ class KafkaServer @JvmOverloads constructor(
     private fun startConsumer(name: String, body: (io.kest.core.ProcessContext) -> Unit): io.kest.core.Supervisor =
         io.kest.core.Supervisor(name, maxRestarts = 20, withinSeconds = 60).add(io.kest.core.ChildSpec(name, io.kest.core.Restart.TRANSIENT, body)).also { it.start() }
 
+    // Counted down once the release after close() is done: awaitDrained waits for it, so a drain that outlived close() is still waited for.
+    @Volatile private var released: CountDownLatch = CountDownLatch(0)
+
+    // Waits through interrupts: the container must not be destroyed while the drain still runs, so an interrupt does not end the wait.
+    override fun awaitDrained() {
+        var interrupted = false
+        while (true) {
+            try { released.await(); break } catch (e: InterruptedException) { interrupted = true }
+        }
+        if (interrupted) Thread.currentThread().interrupt()
+    }
+
     /**
      * Stops taking records and gives the consumer thread [shutdownTimeout] to finish: it completes the batches in flight, answers them, commits them
      * and leaves the group. Within that time the workers are shut down (not interrupted) and the producer is closed. When the time runs out, the drain
@@ -212,12 +224,25 @@ class KafkaServer @JvmOverloads constructor(
         val deadline = System.nanoTime() + shutdownTimeout.toNanos()
         fun remaining(): Long = maxOf(0L, deadline - System.nanoTime())
         running.set(false)
-        if (consumerDone.await(remaining(), TimeUnit.NANOSECONDS)) {
-            supervisor?.stop()
-            pool?.shutdown()
-            pool?.awaitTermination(remaining(), TimeUnit.NANOSECONDS)
-            runCatching { producer?.close(Duration.ofSeconds(2)) }
-        } else log.error("Kafka consumer '$group' is still draining after $shutdownTimeout; the drain continues in the background")
+        val drained = consumerDone
+        val finished = CountDownLatch(1).also { released = it }
+        // the supervisor, the worker pool and the producer are released once the drain is over, whether or not close() waited for it: a drain
+        // that outlives the deadline must not leave its threads behind. The batches are finished by then, so the pool is shut down, not interrupted.
+        fun release(wait: Long) {
+            try {
+                supervisor?.stop()
+                pool?.shutdown()
+                if (wait > 0) try { pool?.awaitTermination(wait, TimeUnit.NANOSECONDS) } catch (e: InterruptedException) { Thread.currentThread().interrupt() }
+                runCatching { producer?.close(Duration.ofSeconds(2)) }
+            } finally { finished.countDown() }
+        }
+        // an interrupted wait still schedules the release below: without it awaitDrained would never return
+        val drainedInTime = try { drained.await(remaining(), TimeUnit.NANOSECONDS) } catch (e: InterruptedException) { Thread.currentThread().interrupt(); false }
+        if (drainedInTime) release(remaining())
+        else {
+            log.error("Kafka consumer '$group' is still draining after $shutdownTimeout; the drain continues in the background")
+            Thread({ drained.await(); release(0) }, "kafka-close-$group").apply { isDaemon = true }.start()
+        }
     }
 }
 

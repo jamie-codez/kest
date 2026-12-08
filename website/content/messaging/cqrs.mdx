@@ -1,60 +1,129 @@
 ---
 title: "CQRS"
-description: "Command, query and event buses, aggregates, and sagas written as functions or as event streams."
+description: "Command, query and event buses, aggregate roots and sagas, modelled on NestJS @nestjs/cqrs: handlers are classes, sagas are streams."
 ---
 
-`cqrs` is `@nestjs/cqrs`: one bus per kind of message, found by annotations at build time.
+`cqrs` is `@nestjs/cqrs` for Kest. Commands, queries and events are classes. Each handler is a class registered with an annotation that names the message class it handles, found at build time.
 
 ```kotlin
-class CreateOrder(val id: String, val item: String)
-class GetOrder(val id: String)
-class OrderCreated(val id: String)
+class CreateOrder(val id: String, val item: String) : ICommand<String>
+class GetOrder(val id: String) : IQuery<Order?>
+class OrderCreated(val id: String) : IEvent
 
-@Injectable
-class OrderHandlers(private val publisher: EventPublisher) {
-    @CommandHandler fun create(c: CreateOrder): String {
-        store[c.id] = Order(c.id, c.item)
-        publisher.mergeObjectContext(OrderAggregate(c.id).also { it.place() }).commit()    // publishes what the aggregate recorded
-        return c.id
+@Injectable @CommandHandler(CreateOrder::class)
+class CreateOrderHandler(private val publisher: EventPublisher) : ICommandHandler<CreateOrder, String> {
+    override fun execute(command: CreateOrder): String {
+        store[command.id] = Order(command.id, command.item)
+        publisher.mergeObjectContext(OrderAggregate(command.id).also { it.place() }).commit()    // publishes what the aggregate recorded
+        return command.id
     }
-    @QueryHandler fun get(q: GetOrder): Order? = store[q.id]
-    @EventsHandler fun onCreated(e: OrderCreated) { /* any number of handlers per event */ }
 }
 
-commands.execute<String>(CreateOrder("o1", "boots"))
-queries.execute<Order>(GetOrder("o1"))
-events.publish(OrderCreated("o1"))
+@Injectable @QueryHandler(GetOrder::class)
+class GetOrderHandler : IQueryHandler<GetOrder, Order?> {
+    override fun execute(query: GetOrder): Order? = store[query.id]
+}
+
+@Injectable @EventsHandler(OrderCreated::class)
+class OrderCreatedHandler : IEventHandler<OrderCreated> {
+    override fun handle(event: OrderCreated) { /* any number of handlers may listen to one event */ }
+}
+
+commandBus.execute(CreateOrder("o1", "boots"))    // String, the type the command declares
+queryBus.execute(GetOrder("o1"))                  // Order?
+eventBus.publish(OrderCreated("o1"))
 ```
 
-`@CommandHandler` and `@QueryHandler` allow exactly one handler per type (two is a startup error); events go to every matching handler, subtypes included. Import `CqrsModule.forRoot()`.
+`ICommand<R>` and `IQuery<R>` carry the result type, so `execute` returns it without a cast. Import `CqrsModule.forRoot()` and list the handlers in the module's providers.
+
+- A command or query has exactly one handler. Two for the same class is a startup error, and a command with no handler throws `CqrsException`.
+- Matching is by **exact class**, as in NestJS: a handler for `OrderCreated` does not run for a subclass of it.
+- An event goes to every handler listening for its class.
+- `execute` runs the handler on the calling thread and returns its result.
+- `commandBus.commands`, `queryBus.queries` and `eventBus.events` are streams of every message as it goes through, so you can subscribe to all of them.
+
+## Request scope
+
+Handlers are singletons unless you ask otherwise. Add `scope = Scope.REQUEST` to `@Injectable` and the handler is built once per `AsyncContext`, the NestJS request-scoping model. Attach the context to each message, and every message that carries the same context gets the same handler instance:
+
+```kotlin
+@Injectable(scope = Scope.REQUEST) @CommandHandler(CreateOrder::class)
+class CreateOrderHandler : ICommandHandler<CreateOrder, String> {
+    private val created = ArrayList<String>()           // state shared by the messages of one context
+    override fun execute(command: CreateOrder): String { created += command.id; return command.id }
+}
+
+val context = AsyncContext()
+context.attachTo(CreateOrder("o1", "boots"))            // or AsyncContext.merge(event, command) inside a saga
+```
+
+A message without a context gets a new handler each time it runs. `AsyncContext.of(message)` reads a message's context, and `AsyncContext.isAttached(message)` tells you whether it has one. Attachment is by identity: two equal commands are two messages.
+
+## Aggregates
+
+An aggregate records the events it produces and changes its own state through `on<EventName>` methods:
+
+```kotlin
+class OrderAggregate(val id: String) : AggregateRoot() {
+    var status = "new"; private set
+    fun place() = apply(OrderCreated(id))                     // runs onOrderCreated, then records the event
+    private fun onOrderCreated(e: OrderCreated) { status = "placed" }
+}
+```
+
+- `commit()` publishes the recorded events, in order, on the bus the aggregate was merged with. Committing an aggregate that was never merged is an error, and its events are kept.
+- `uncommit()` drops the recorded events without publishing them.
+- `loadFromHistory(events)` replays past events: state changes, nothing is recorded or published.
+- Set `autoCommit = true` in an `init` block to publish each event as it is applied.
+- `publisher.mergeClassContext { OrderAggregate(id) }` returns a factory whose aggregates are already merged.
 
 ## Sagas
 
-A saga turns events into commands. Two forms.
-
-**A function:** one event in, a command, a list of commands, or null out.
+A saga is a `@Saga` method that takes the event stream and returns a stream of commands, as NestJS sagas take and return an `Observable`:
 
 ```kotlin
-@Saga fun onPaid(e: OrderPaid): Any? = ShipOrder(e.orderId)
-```
-
-**A stream**, as in NestJS where a saga receives and returns an `Observable`:
-
-```kotlin
-@Saga fun reminders(events: Stream<Any>): Stream<*> =
+@Saga fun reminders(events: Stream<IEvent>): Stream<*> =
     events.ofType(CartEdited::class).debounce(Duration.ofMinutes(30)).map { RemindCustomer(it.cart) }
 
-@Saga fun shipLater(events: Stream<Any>): Stream<*> =
+@Saga fun shipLater(events: Stream<IEvent>): Stream<*> =
     events.ofType(OrderPaid::class).delay(Duration.ofSeconds(2)).map { ShipOrder(it.orderId) }
 
-@Saga fun batches(events: Stream<Any>): Stream<*> =
+@Saga fun batches(events: Stream<IEvent>): Stream<*> =
     events.ofType(CartEdited::class).filter { it.n == 0 }.map { it.cart }.buffer(3).map { Batch(it) }
 ```
 
-Operators: `ofType`, `filter`, `map`, `flatMap`, `tap`, `take`, `distinctUntilChanged`, `delay`, `debounce`, `throttleFirst`, `buffer(count)`, `bufferTime(duration)`, `merge`. Whatever the final stream emits (a command, or a collection of commands) runs on the command bus; a failing command is logged and the stream carries on.
+Operators: `ofType`, `filter`, `map`, `flatMap`, `tap`, `take`, `distinctUntilChanged`, `delay`, `debounce`, `throttleFirst`, `buffer(count)`, `bufferTime(duration)`, `merge`. Whatever the stream emits runs on the command bus. The sagas see an event after its handlers have run.
 
 Streams are **hot** and thread-safe: events published from many threads at once are handled, and the stateful operators (`debounce`, `buffer`, `throttleFirst`...) synchronise themselves. Time operators use one shared timer thread and hand values on from it, so `publish` never waits for a delayed saga.
 
+## Failures
+
+A command that throws, inside a saga or not, does not stop anything else. A handler that throws does not stop the other handlers of the same event. The failure is logged, reported to `ErrorHooks`, and published on the `UnhandledExceptionBus`:
+
+```kotlin
+@Injectable
+class FailureAlerts(unhandled: UnhandledExceptionBus) {
+    init { unhandled.events.subscribe { failure -> alert(failure.source, failure.exception) } }
+}
+```
+
+Each `UnhandledException` has the `exception`, the `cause` (the command or event; null when a stream's own operator failed), and a `source` naming the saga or handler.
+
+A saga's stream can also fail: an exception in one of its operators, such as a `map` that throws. That ends the stream, and what happens next is set in `CqrsModule.forRoot`:
+
+```kotlin
+CqrsModule.forRoot {
+    sagaErrorStrategy = SagaErrorStrategy.RESUBSCRIBE   // or COMPLETE, the default: the saga stops
+    rethrowUnhandled = false                            // true: throw failures to the caller instead of publishing them
+}
+```
+
+`RESUBSCRIBE` subscribes the stream again after 100 ms, doubling with each error up to 30 s; the delay starts again from 100 ms after a minute without errors. Events published while it waits are missed.
+
 <Callout type="note" title="Different from RxJS">
-This is a small push stream, not RxJS: there is no backpressure, no `switchMap`, `combineLatest` or `retry`, and no cold streams. For heavier pipelines use a queue.
+Sagas are a small push stream, not RxJS: there is no backpressure, no `switchMap`, `combineLatest` or `retry`, and no cold streams. For heavier pipelines use a queue.
+</Callout>
+
+<Callout type="warning" title="Not ported from NestJS">
+Durable sagas (`@nestjs/workflows`), pluggable command, query and event publishers and the event-id provider (so no custom transport in place of the in-process buses), `forRootAsync`, and the dispatcher's transaction hooks are not available. For a message that must leave the process, publish it on a [queue](/docs/messaging/queues).
 </Callout>

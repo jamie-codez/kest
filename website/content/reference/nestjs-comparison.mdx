@@ -97,7 +97,7 @@ Test modules: `examples/store-api`, `java-api`, `parity`, `microservices-tests`,
 | NestJS | Kest | Status |
 |---|---|---|
 | CQRS: buses, aggregates, events | `cqrs` | Done |
-| CQRS sagas as RxJS streams | `@Saga fun f(events: Stream<Any>): Stream<*>` with `ofType`, `delay`, `debounce`, `buffer`, `merge`... | Partial (a small push stream, not RxJS) |
+| CQRS sagas as RxJS streams | `@Saga fun f(events: Stream<IEvent>): Stream<*>` with `ofType`, `delay`, `debounce`, `buffer`, `merge`... | Partial (a small push stream, not RxJS) |
 | OpenAPI (Swagger) | `api-docs`: annotations, reference site with sandbox, OpenAPI 3 export | Done |
 | Health checks (Terminus) | `health`, `health-orm` (PostgreSQL, MySQL, MongoDB indicators) | Done |
 | OpenTelemetry, metrics | `opentelemetry` (tracing over OTLP), `metrics` (Prometheus) | Partial (no OTel metrics or logs, no ORM or messaging spans) |

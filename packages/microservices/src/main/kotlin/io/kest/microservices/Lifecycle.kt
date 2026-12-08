@@ -75,9 +75,23 @@ class KestMicroservice internal constructor(val container: Container) : AutoClos
     /** Stops every transport, then the container (its destroy hooks run). Safe to call more than once. */
     override fun close() {
         if (!closed.compareAndSet(false, true)) return
-        running.forEach { runCatching { it.close() } }
-        runCatching { container.close("SIGTERM") }
-        done.countDown()
+        // A transport's close can leave this thread interrupted (Kafka restores the flag after an interrupted drain wait), and the next cleanup
+        // step would then fail at its first blocking call: a TCP server would keep its port. Each step runs with the flag cleared, and the flag is
+        // restored once every step has run.
+        var interrupted = false
+        fun step(block: () -> Unit) {
+            if (Thread.interrupted()) interrupted = true
+            try { block() } finally { if (Thread.interrupted()) interrupted = true }
+        }
+        try {
+            running.forEach { t -> step { runCatching { t.close() } } }
+            // a transport whose close gave up at its deadline is still handling messages: its providers stay up until it is done
+            running.forEach { t -> step { t.awaitDrained() } }
+            step { runCatching { container.close("SIGTERM") } }
+        } finally {
+            done.countDown()
+            if (interrupted) Thread.currentThread().interrupt()
+        }
     }
 }
 

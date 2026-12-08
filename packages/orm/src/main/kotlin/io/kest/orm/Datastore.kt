@@ -82,6 +82,14 @@ interface Datastore : AutoCloseable {
     fun aggregate(meta: EntityMeta<*>, spec: AggregateSpec, args: Array<Any?>): List<Map<String, Any?>> =
         throw OrmException("Datastore '$name' does not support grouped queries (groupBy, aggregates): use a SQL connection")
 
+    /**
+     * Reads only the columns named by [query]'s `select` (stored property names) from the rows that match, each as a map from property name to
+     * value, read the way the entity reads that property (transformers included). Relations are not loaded. A column with `select = false` is
+     * read when it is named. Only SQL and MongoDB datastores implement it.
+     */
+    fun <T : Any> project(meta: EntityMeta<T>, query: Query, args: Array<Any?>): List<Map<String, Any?>> =
+        throw OrmException("Datastore '$name' does not support column selection")
+
     /** Round-trips to the database; throws if it cannot be reached. Used by health checks. */
     fun ping() {}
 

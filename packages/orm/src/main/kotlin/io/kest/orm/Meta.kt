@@ -102,7 +102,31 @@ interface EntityMeta<T : Any> {
     /** Reads a stored property by name (used to follow foreign keys without reflection). */
     fun get(e: T, property: String): Any? = throw OrmException("${type.simpleName}.get is not generated")
 
+    /** A property value as it is stored (the write conversion applied): the form a cursor keeps, so it can be parsed back as the column's type. */
+    fun storedOf(value: Any?, property: String): Any? = value
+
+    /** On a `@TableInheritance` base: the column that names the class of each row. Null on every other entity. */
+    val kindColumn: ColumnMeta? get() = null
+
+    /** The stored value at [at] of [r], unconverted: what the database holds, which cursor paging keys on. Generated with the entity. */
+    fun readStored(r: RowReader, property: String, at: Int): Any? =
+        throw OrmException("${type.simpleName} does not support column selection (generated metadata is needed)")
+
+    /** Whether this metadata stores [property] itself. A child of a `@TableInheritance` base has the shared columns of all its subtypes, so only its own properties count. */
+    fun storesOwn(property: String): Boolean = columns.any { it.property == property }
+
+    /** On a `@TableInheritance` base: the child metadata for a row whose kind is [kind], or null when no child stores it. */
+    fun subtypeOf(kind: String): EntityMeta<*>? = null
+
     fun read(r: RowReader): T
+
+    /**
+     * Reads one stored property ([property], a property name) from the value at position [at] of [r], converted as the entity reads it. Generated
+     * for column selection, where the positions are those of the selected columns, not of the table.
+     */
+    fun readProperty(r: RowReader, property: String, at: Int): Any? =
+        throw OrmException("${type.simpleName} does not support column selection (generated metadata is needed)")
+
     fun write(e: T, w: RowWriter)
     fun idOf(e: T): Any?
     fun withId(e: T, id: Any): T
@@ -120,3 +144,20 @@ interface EntityMeta<T : Any> {
     fun column(property: String): ColumnMeta =
         columns.firstOrNull { it.property == property } ?: throw OrmException("${type.simpleName} has no property '$property'")
 }
+
+/** The prefix that asks a column selection for a column's stored value (unconverted) under the name after it. Cursor paging reads its keys this way. */
+const val STORED_PREFIX = "stored:"
+
+/** One name of a column selection: a property, or with [STORED_PREFIX] the stored value of that property. */
+class SelectPick(val key: String, val column: ColumnMeta, val raw: Boolean) {
+    /** Reads this pick at position [at] of [r], as [m] reads its columns. */
+    fun read(m: EntityMeta<*>, r: RowReader, at: Int): Any? = if (raw) m.readStored(r, column.property, at) else m.readProperty(r, column.property, at)
+
+    companion object {
+        fun of(meta: EntityMeta<*>, name: String): SelectPick {
+            val raw = name.startsWith(STORED_PREFIX)
+            return SelectPick(name, meta.column(if (raw) name.removePrefix(STORED_PREFIX) else name), raw)
+        }
+    }
+}
+

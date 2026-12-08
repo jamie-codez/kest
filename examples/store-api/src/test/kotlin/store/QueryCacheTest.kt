@@ -178,6 +178,22 @@ class QueryCacheTest {
         assertEquals(2, repo.findByStatus("open").size)
     }
 
+    @Test fun `a cursor page served from the cache keeps the cursor it was read with, after a row it reached is deleted`() {
+        val (orm, _) = open(prefix = "kest:cursor:") { invalidateOnWrite = false; alwaysEnabled = true }
+        val repo = repoOf(orm)
+        repo.save(QcItem(name = "a", status = "open", rank = 1))
+        val b = repo.save(QcItem(name = "b", status = "open", rank = 2))
+        repo.save(QcItem(name = "c", status = "open", rank = 3))
+        val first = repo.findCursor(Query.ALL, "rank", false, null, 2)
+        assertEquals(listOf("a", "b"), first.items.map { it.name })
+        assertTrue(repo.deleteById(b.id!!))
+        // the write did not drop the cached page, and the boundary row is gone: the page must still come back whole, with its cursor
+        val again = repo.findCursor(Query.ALL, "rank", false, null, 2)
+        assertEquals(first.items, again.items)
+        assertEquals(first.nextCursor, again.nextCursor)
+        assertEquals(listOf("c"), repo.findCursor(Query.ALL, "rank", false, again.nextCursor, 2).items.map { it.name })
+    }
+
     @Test fun `alwaysEnabled caches every find, count and findById, not only the marked ones`() {
         val (orm, db) = open(prefix = "kest:always:") { alwaysEnabled = true }
         val repo = repoOf(orm)

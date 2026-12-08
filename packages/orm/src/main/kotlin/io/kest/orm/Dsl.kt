@@ -137,6 +137,52 @@ fun <T : Any> CrudRepository<T, *>.queryManyAndCount(block: QueryBuilder<T>.() -
     return rows(c) to countWhere(Query(c.query.where), *c.args)
 }
 
+// ---- column selection ----
+
+/** The query of a selection: the block's filters and ordering, reading only [columns]. A selection does not load relations. */
+private fun <T : Any> selectedQuery(columns: Array<out KProperty1<T, *>>, block: QueryBuilder<T>.() -> Unit): Pair<Query, Array<Any?>> {
+    if (columns.isEmpty()) throw OrmException("A column selection names at least one column")
+    val c = QueryBuilder<T>().apply(block).compile()
+    if (c.loads.isNotEmpty()) throw OrmException("A column selection does not load relations: leftJoinAndSelect and a selection cannot be combined")
+    val q = c.query
+    return Query(q.where, q.order, q.limit, q.offset, lock = q.lock, select = columns.map { it.name }) to c.args
+}
+
+/**
+ * The rows matching the block, each as a [Projection] of [columns]: only those columns are read (a `select = false` column too, when named).
+ * ```
+ * products.findSelected(Product::name, Product::price) { where(Product::active eq true); orderBy(Product::name.asc()) }
+ * ```
+ */
+fun <T : Any> CrudRepository<T, *>.findSelected(vararg columns: KProperty1<T, *>, block: QueryBuilder<T>.() -> Unit = {}): List<Projection<T>> =
+    selectedQuery(columns, block).let { (q, a) -> findProjected(q, *a) }
+
+/** One page of [findSelected], with the total (`take` and `skip` in the block are replaced by the page). */
+fun <T : Any> CrudRepository<T, *>.findSelectedPage(pageable: Pageable, vararg columns: KProperty1<T, *>, block: QueryBuilder<T>.() -> Unit = {}): Page<Projection<T>> =
+    selectedQuery(columns, block).let { (q, a) -> findProjectedPage(q, pageable, *a) }
+
+/** One slice of [findSelected]: knows only whether another page exists. */
+fun <T : Any> CrudRepository<T, *>.findSelectedSlice(pageable: Pageable, vararg columns: KProperty1<T, *>, block: QueryBuilder<T>.() -> Unit = {}): Slice<Projection<T>> =
+    selectedQuery(columns, block).let { (q, a) -> findProjectedSlice(q, pageable, *a) }
+
+/** The first row matching the block as a [Projection] of [columns], or null. */
+fun <T : Any> CrudRepository<T, *>.findSelectedOne(vararg columns: KProperty1<T, *>, block: QueryBuilder<T>.() -> Unit = {}): Projection<T>? =
+    selectedQuery(columns, block).let { (q, a) -> findProjected(Query(q.where, q.order, 1, q.offset, lock = q.lock, select = q.select), *a).firstOrNull() }
+
+/**
+ * One cursor page of [findSelected], ordered by [sort] (then the id), after the cursor [after] (see `findCursor`). The block's where is kept; its
+ * ordering and paging are replaced by the cursor's. The [sort] column is read too, to build the next cursor.
+ */
+fun <T : Any> CrudRepository<T, *>.findSelectedCursor(sort: KProperty1<T, *>, size: Int, after: String? = null, descending: Boolean = false, vararg columns: KProperty1<T, *>, block: QueryBuilder<T>.() -> Unit = {}): CursorPage<Projection<T>> =
+    selectedQuery(columns, block).let { (q, a) -> findProjectedCursor(q, sort.name, descending, after, size, *a) }
+
+/** The row with [id] as a [Projection] of [columns], or null. */
+fun <T : Any> CrudRepository<T, *>.findSelectedById(id: Any, vararg columns: KProperty1<T, *>): Projection<T>? {
+    if (columns.isEmpty()) throw OrmException("A column selection names at least one column")
+    @Suppress("UNCHECKED_CAST")
+    return (this as CrudRepository<T, Any>).findProjectedById(id, columns.map { it.name })
+}
+
 /** `query`, then loads the named relations of the rows in one batch per level (TypeORM `leftJoinAndSelect`, without the join). */
 fun <T : Any> CrudRepository<T, *>.queryWith(vararg relations: String, block: QueryBuilder<T>.() -> Unit = {}): List<T> =
     fetch(query(block), *relations)

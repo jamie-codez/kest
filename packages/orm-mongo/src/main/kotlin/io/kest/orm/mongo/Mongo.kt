@@ -14,6 +14,7 @@ import com.mongodb.client.MongoCollection
 import com.mongodb.client.MongoDatabase
 import com.mongodb.client.model.CountOptions
 import com.mongodb.client.model.Filters
+import com.mongodb.client.model.Projections
 import com.mongodb.client.model.ReplaceOptions
 import com.mongodb.client.model.Sorts
 import com.mongodb.client.model.Updates
@@ -244,8 +245,9 @@ class MongoDatastore(
         override fun bytes(i: Int, v: ByteArray) = put(i, v)
     }
 
-    private inner class DocReader(val m: EntityMeta<*>, val doc: Document) : RowReader {
-        private fun v(i: Int): Any? = doc[fieldOf(m.columns[i])]
+    private inner class DocReader(val m: EntityMeta<*>, val doc: Document, val columns: List<ColumnMeta>? = null) : RowReader {
+        // columns maps a reader position to the column it reads: null for a whole entity (the entity's columns), the selected columns for a projection
+        private fun v(i: Int): Any? = doc[fieldOf(columns?.get(i) ?: m.columns[i])]
         override fun isNull(i: Int) = v(i) == null
         override fun string(i: Int): String = when (val x = v(i)) { is ObjectId -> x.toHexString(); else -> x as String }
         override fun int(i: Int) = (v(i) as Number).toInt()
@@ -334,6 +336,38 @@ class MongoDatastore(
         query.offset?.let { o -> it = it.skip(o) }
         query.limit?.let { l -> it = it.limit(l) }
         it.map { d -> fromDoc(meta, d) }.into(ArrayList())
+    }
+
+    /** Only the selected fields of the matching documents (MongoDB's projection), each read as the entity reads that property. */
+    override fun <T : Any> project(meta: EntityMeta<T>, query: Query, args: Array<Any?>): List<Map<String, Any?>> = guard {
+        if (query.lock != null) throw OrmException("MongoDB has no row locks: lock() is for SQL datastores")
+        val picks = query.select.orEmpty().map { SelectPick.of(meta, it) }
+        if (picks.isEmpty()) throw OrmException("No column is selected for ${meta.type.simpleName}")
+        // a @TableInheritance base also reads its kind, which names the child whose metadata reads each row's properties (as SQL does)
+        val kind = meta.kindColumn
+        val fields = (picks.map { it.column } + listOfNotNull(kind)).map { fieldOf(it) }.distinct()
+        val s = current.get()
+        val f = filter(meta, query.where, args)
+        var it = (if (s != null) col(meta).find(s, f) else col(meta).find(f)).projection(Projections.include(fields))
+        if (query.order.isNotEmpty()) {
+            it = it.sort(Sorts.orderBy(query.order.map { o -> val fld = fieldOf(meta.column(o.property)); if (o.desc) Sorts.descending(fld) else Sorts.ascending(fld) }))
+        }
+        query.offset?.let { o -> it = it.skip(o) }
+        query.limit?.let { l -> it = it.limit(l) }
+        it.map { d ->
+            val reader = DocReader(meta, d, picks.map { p -> p.column })
+            val child = if (kind == null) null else d.getString(fieldOf(kind)).let { k -> meta.subtypeOf(k) ?: throw OrmException("${meta.type.simpleName} has no subtype for the kind '$k'") }
+            val row = LinkedHashMap<String, Any?>()
+            picks.forEachIndexed { i, p ->
+                row[p.key] = when {
+                    kind != null && p.column.name == kind.name -> reader.string(i)   // the kind of the row, selected by the base
+                    child == null -> p.read(meta, reader, i)
+                    child.storesOwn(p.column.property) -> p.read(child, reader, i)
+                    else -> null                                   // a property that only another subtype stores
+                }
+            }
+            row
+        }.into(ArrayList())
     }
 
     /** Entities for a raw MongoDB filter document. Used by `MongoRepository.findRaw`. */

@@ -270,6 +270,26 @@ internal fun <T : Any> decodeRows(meta: EntityMeta<T>, bytes: ByteArray): List<T
     return List(input.readInt()) { meta.read(RowValues(Array(meta.columns.size) { Wire.read(input) })) }
 }
 
+/** A cursor page is cached with the cursor it was read with, so a cached page and its next cursor always agree. */
+internal fun <T : Any> encodeCursorPage(meta: EntityMeta<T>, page: io.kest.core.CursorPage<T>): ByteArray {
+    val next = page.nextCursor?.toByteArray(Charsets.UTF_8)
+    val rows = encodeRows(meta, page.items)
+    return Wire.encode { out ->
+        out.writeInt(next?.size ?: -1)
+        if (next != null) out.write(next)
+        out.writeInt(rows.size)
+        out.write(rows)
+    }
+}
+
+internal fun <T : Any> decodeCursorPage(meta: EntityMeta<T>, bytes: ByteArray, size: Int): io.kest.core.CursorPage<T> {
+    val input = DataInputStream(ByteArrayInputStream(bytes))
+    val nextSize = input.readInt()
+    val next = if (nextSize < 0) null else ByteArray(nextSize).also { input.readFully(it) }.toString(Charsets.UTF_8)
+    val rows = ByteArray(input.readInt()).also { input.readFully(it) }
+    return io.kest.core.CursorPage(decodeRows(meta, rows), size, next)
+}
+
 private class RowCapture(size: Int) : RowWriter {
     val values = arrayOfNulls<Any>(size)
     override fun setNull(i: Int) { values[i] = null }

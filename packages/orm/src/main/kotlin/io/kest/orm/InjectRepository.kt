@@ -25,6 +25,19 @@ interface EntityRepository<T : Any> : CrudRepository<T, Any> {
     fun findOneBy(property: String, value: Any?): T?
     fun findOneBy(where: Map<String, Any?>): T?
     fun findByIds(ids: Collection<Any>): List<T>
+
+    // ---- with an optional column list: the rows come back as Projections of [columns] (stored property names) ----
+    /** Rows where [property] equals [value], as Projections of [columns]. */
+    fun findBy(property: String, value: Any?, columns: List<String>): List<Projection<T>>
+    /** Rows where every property in [where] equals its value, as Projections of [columns]. */
+    fun findBy(where: Map<String, Any?>, columns: List<String>): List<Projection<T>>
+    fun findOneBy(property: String, value: Any?, columns: List<String>): Projection<T>?
+    fun findOneBy(where: Map<String, Any?>, columns: List<String>): Projection<T>?
+    fun findByIds(ids: Collection<Any>, columns: List<String>): List<Projection<T>>
+    /** A page of rows as Projections of [columns] (see [findPage]). */
+    fun findPage(where: Map<String, Any?> = emptyMap(), orderBy: String? = null, descending: Boolean = false, limit: Int? = null, offset: Int? = null, columns: List<String>): List<Projection<T>>
+    /** The rows of a page as Projections of [columns], and the total count of matching rows (see [findAndCount]). */
+    fun findAndCount(where: Map<String, Any?> = emptyMap(), orderBy: String? = null, descending: Boolean = false, limit: Int? = null, offset: Int? = null, columns: List<String>): Pair<List<Projection<T>>, Long>
     fun countBy(where: Map<String, Any?>): Long
     fun existsBy(where: Map<String, Any?>): Boolean
     /** Deletes the rows that match (soft-deletes with a `@DeleteDate`); returns how many. */
@@ -59,6 +72,23 @@ abstract class GenericRepository<T : Any>(store: Datastore, meta: EntityMeta<T>,
     }
     override fun findAndCount(where: Map<String, Any?>, orderBy: String?, descending: Boolean, limit: Int?, offset: Int?): Pair<List<T>, Long> =
         findPage(where, orderBy, descending, limit, offset) to countBy(where)
+
+    // ---- with columns: the same reads as Projections of the named columns ----
+    private fun projectedWhere(where: Map<String, Any?>, columns: List<String>, limit: Int? = null, orderBy: String? = null, descending: Boolean = false, offset: Int? = null): List<Projection<T>> {
+        val (q, a) = condition(where)
+        orderBy?.let { meta.column(it) }
+        return findProjected(Query(q.where, if (orderBy == null) emptyList() else listOf(Order(orderBy, descending)), limit, offset, select = columns), *a)
+    }
+    override fun findBy(property: String, value: Any?, columns: List<String>): List<Projection<T>> = findBy(mapOf(property to value), columns)
+    override fun findBy(where: Map<String, Any?>, columns: List<String>): List<Projection<T>> = projectedWhere(where, columns)
+    override fun findOneBy(property: String, value: Any?, columns: List<String>): Projection<T>? = findOneBy(mapOf(property to value), columns)
+    override fun findOneBy(where: Map<String, Any?>, columns: List<String>): Projection<T>? = projectedWhere(where, columns, limit = 1).firstOrNull()
+    override fun findByIds(ids: Collection<Any>, columns: List<String>): List<Projection<T>> =
+        if (ids.isEmpty()) emptyList() else findProjected(Query(Cmp(meta.idColumn.property, Op.IN, 0), select = columns), ids.toList())
+    override fun findPage(where: Map<String, Any?>, orderBy: String?, descending: Boolean, limit: Int?, offset: Int?, columns: List<String>): List<Projection<T>> =
+        projectedWhere(where, columns, limit, orderBy, descending, offset)
+    override fun findAndCount(where: Map<String, Any?>, orderBy: String?, descending: Boolean, limit: Int?, offset: Int?, columns: List<String>): Pair<List<Projection<T>>, Long> =
+        findPage(where, orderBy, descending, limit, offset, columns = columns) to countBy(where)
 }
 
 /** Hands out one repository per (entity, data source), for generated code that has an `@InjectRepository` parameter. */
