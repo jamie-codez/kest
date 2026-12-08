@@ -79,8 +79,12 @@ internal class Inheritance(
         appendLine("    }")
         appendLine("    override fun storedOf(value: Any?, property: String): Any? = when (property) {")
         for (u in union) {
-            val owner = kids.firstOrNull { k -> k.model.cols.any { it.property == u.property && it.toDb != null } } ?: continue
-            appendLine("        ${kstr(u.property)} -> ${metaFqn(owner.decl)}.storedOf(value, property)")
+            val owners = kids.mapNotNull { k -> k.model.cols.firstOrNull { it.property == u.property && it.toDb != null }?.let { k to it } }
+            if (owners.isEmpty()) continue
+            // a shared column converted differently by its subtypes has no one stored form for the cursor: refused, not guessed
+            if (owners.map { (_, c) -> c.toDb!!("v") }.distinct().size > 1)
+                appendLine("        ${kstr(u.property)} -> throw io.kest.orm.OrmException(${kstr("cursor paging on '${u.property}': the subtypes convert it differently")})")
+            else appendLine("        ${kstr(u.property)} -> ${metaFqn(owners.first().first.decl)}.storedOf(value, property)")
         }
         appendLine("        else -> value")
         appendLine("    }")

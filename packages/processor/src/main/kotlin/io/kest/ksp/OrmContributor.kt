@@ -211,6 +211,10 @@ internal class EntityModel(val decl: KSClassDeclaration, val table: String, val 
             for (c in cols) appendLine("        ${kstr(c.property)} -> ${readExpr(c, "at")}")
             appendLine("        else -> throw io.kest.orm.OrmException(\"$fqn has no stored property '\$property'\")")
             appendLine("    }")
+            appendLine("    override fun readStored(r: RowReader, property: String, at: Int): Any? = when (property) {")
+            for (c in cols) appendLine("        ${kstr(c.property)} -> ${readExpr(c, "at", applyConversion = false)}")
+            appendLine("        else -> throw io.kest.orm.OrmException(\"$fqn has no stored property '\$property'\")")
+            appendLine("    }")
             appendLine()
             appendLine("    override fun write(e: $fqn, w: RowWriter) {")
             for (c in cols) appendLine("        ${writeStmt(c)}")
@@ -269,6 +273,10 @@ internal class EntityModel(val decl: KSClassDeclaration, val table: String, val 
             for (c in own) appendLine("        ${kstr(c.property)} -> ${readExpr(c, "at")}")
             appendLine("        else -> throw io.kest.orm.OrmException(\"$fqn has no stored property '\$property'\")")
             appendLine("    }")
+            appendLine("    override fun readStored(r: RowReader, property: String, at: Int): Any? = when (property) {")
+            for (c in own) appendLine("        ${kstr(c.property)} -> ${readExpr(c, "at", applyConversion = false)}")
+            appendLine("        else -> throw io.kest.orm.OrmException(\"$fqn has no stored property '\$property'\")")
+            appendLine("    }")
             appendLine("    override fun storesOwn(property: String): Boolean = when (property) {")
             for (c in own) appendLine("        ${kstr(c.property)} -> true")
             appendLine("        else -> false")
@@ -295,7 +303,7 @@ internal class EntityModel(val decl: KSClassDeclaration, val table: String, val 
         appendLine("    }")
     }
 
-    private fun readExpr(c: Col, at: String = c.index.toString()): String {
+    private fun readExpr(c: Col, at: String = c.index.toString(), applyConversion: Boolean = true): String {
         val i = at
         val value = when (c.type) {
             "STRING" -> "r.string($i)"
@@ -305,7 +313,7 @@ internal class EntityModel(val decl: KSClassDeclaration, val table: String, val 
             "INSTANT" -> "r.instant($i)"; "LOCAL_DATE" -> "r.localDate($i)"; "LOCAL_DATE_TIME" -> "r.localDateTime($i)"
             else -> "r.bytes($i)"
         }
-        val converted = c.fromDb?.invoke(value) ?: value
+        val converted = if (applyConversion) c.fromDb?.invoke(value) ?: value else value
         return if (c.nullable) "if (r.isNull($i)) null else $converted" else converted
     }
 

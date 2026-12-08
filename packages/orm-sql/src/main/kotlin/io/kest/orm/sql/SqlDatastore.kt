@@ -427,15 +427,15 @@ class SqlDatastore(
         }
     }
 
-    /** Only the selected columns: a column named here is read even when it is `select = false`; spatial columns come back as WKT text. */
+    /** Only the selected columns: a column named here is read even when it is `select = false`; spatial columns come back as WKT text. A name with [STORED_PREFIX] is that column's stored value, unconverted. */
     override fun <T : Any> project(meta: EntityMeta<T>, query: Query, args: Array<Any?>): List<Map<String, Any?>> = withConnection { c ->
         val q = dialect::quote
         if (query.lock != null && !inTransaction()) throw OrmException("A row lock needs a transaction: run the read inside transaction { }")
-        val selected = query.select.orEmpty().map { meta.column(it) }
-        if (selected.isEmpty()) throw OrmException("No column is selected for ${meta.type.simpleName}")
+        val picks = query.select.orEmpty().map { SelectPick.of(meta, it) }
+        if (picks.isEmpty()) throw OrmException("No column is selected for ${meta.type.simpleName}")
         // A @TableInheritance base: the kind of each row names the child whose metadata reads its properties, so the kind column is read too
         val kind = meta.kindColumn
-        val cols = if (kind != null) selected + kind else selected
+        val cols = picks.map { it.column } + listOfNotNull(kind)
         val list = cols.joinToString(", ") { if (it.sqlKind == "wkt") "ST_AsText(${q(it.name)}) AS ${q(it.name)}" else q(it.name) }
         val built = build(meta, query, args, selectFrom = "SELECT $list FROM ${q(meta.name)}")
         c.prepareStatement(built.sql).use { ps ->
@@ -445,14 +445,14 @@ class SqlDatastore(
                 val reader = JdbcReader(rs, dialect)
                 while (rs.next()) {
                     val child = if (kind == null) null else {
-                        val k = reader.string(selected.size)
+                        val k = reader.string(picks.size)
                         meta.subtypeOf(k) ?: throw OrmException("${meta.type.simpleName} has no subtype for the kind '$k'")
                     }
                     val row = LinkedHashMap<String, Any?>()
-                    selected.forEachIndexed { i, col ->
-                        row[col.property] = when {
-                            child == null -> meta.readProperty(reader, col.property, i)
-                            child.storesOwn(col.property) -> child.readProperty(reader, col.property, i)
+                    picks.forEachIndexed { i, p ->
+                        row[p.key] = when {
+                            child == null -> p.read(meta, reader, i)
+                            child.storesOwn(p.column.property) -> p.read(child, reader, i)
                             else -> null                                   // a property that only another subtype stores
                         }
                     }
