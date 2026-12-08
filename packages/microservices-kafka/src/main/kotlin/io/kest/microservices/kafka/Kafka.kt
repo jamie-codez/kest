@@ -212,12 +212,20 @@ class KafkaServer @JvmOverloads constructor(
         val deadline = System.nanoTime() + shutdownTimeout.toNanos()
         fun remaining(): Long = maxOf(0L, deadline - System.nanoTime())
         running.set(false)
-        if (consumerDone.await(remaining(), TimeUnit.NANOSECONDS)) {
+        val drained = consumerDone
+        // the supervisor, the worker pool and the producer are released once the drain is over, whether or not close() waited for it: a drain
+        // that outlives the deadline must not leave its threads behind. The batches are finished by then, so the pool is shut down, not interrupted.
+        fun release(wait: Long) {
             supervisor?.stop()
             pool?.shutdown()
-            pool?.awaitTermination(remaining(), TimeUnit.NANOSECONDS)
+            if (wait > 0) pool?.awaitTermination(wait, TimeUnit.NANOSECONDS)
             runCatching { producer?.close(Duration.ofSeconds(2)) }
-        } else log.error("Kafka consumer '$group' is still draining after $shutdownTimeout; the drain continues in the background")
+        }
+        if (drained.await(remaining(), TimeUnit.NANOSECONDS)) release(remaining())
+        else {
+            log.error("Kafka consumer '$group' is still draining after $shutdownTimeout; the drain continues in the background")
+            Thread({ drained.await(); release(0) }, "kafka-close-$group").apply { isDaemon = true }.start()
+        }
     }
 }
 
