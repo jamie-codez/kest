@@ -1,6 +1,7 @@
 package plat
 
 import io.kest.core.Injectable
+import io.kest.core.Scope
 import io.kest.core.Module
 import io.kest.cqrs.*
 import io.kest.core.Controller
@@ -81,49 +82,109 @@ class LimitedProcessor {
 }
 
 // ---------------- cqrs ----------------
-class CreateOrder(val id: String, val item: String)
-class NotifyCustomer(val id: String)
-class GetOrder(val id: String)
-class OrderCreated(val id: String)
+class CreateOrder(val id: String, val item: String) : ICommand<String>
+class NotifyCustomer(val id: String) : ICommand<Unit>
+class GetOrder(val id: String) : IQuery<Order?>
+class OrderCreated(val id: String) : IEvent
 class Order(val id: String, val item: String)
+class NoHandler : ICommand<Unit>   // deliberately has no @CommandHandler
+class CountHandled : ICommand<Int>
 
 class OrderAggregate(val id: String) : AggregateRoot() { fun place() { apply(OrderCreated(id)) } }
 
-@Injectable
-class OrderHandlers(private val publisher: EventPublisher) {
-    companion object { val store = java.util.concurrent.ConcurrentHashMap<String, Order>(); val log: MutableList<String> = Collections.synchronizedList(ArrayList()) }
-    @CommandHandler fun create(c: CreateOrder): String {
-        store[c.id] = Order(c.id, c.item)
-        publisher.mergeObjectContext(OrderAggregate(c.id).also { it.place() }).commit()
-        return c.id
+object Orders {
+    val store = java.util.concurrent.ConcurrentHashMap<String, Order>()
+    val log: MutableList<String> = Collections.synchronizedList(ArrayList())
+}
+
+@Injectable @CommandHandler(CreateOrder::class)
+class CreateOrderHandler(private val publisher: EventPublisher) : ICommandHandler<CreateOrder, String> {
+    override fun execute(command: CreateOrder): String {
+        Orders.store[command.id] = Order(command.id, command.item)
+        publisher.mergeObjectContext(OrderAggregate(command.id).also { it.place() }).commit()
+        return command.id
     }
-    @CommandHandler fun notify(c: NotifyCustomer) { log += "notified:${c.id}" }
-    @QueryHandler fun get(q: GetOrder): Order? = store[q.id]
-    @EventsHandler fun onCreated(e: OrderCreated) { log += "event:${e.id}" }
-    @Saga fun saga(e: OrderCreated): Any? = NotifyCustomer(e.id)
+}
+
+@Injectable @CommandHandler(NotifyCustomer::class)
+class NotifyCustomerHandler : ICommandHandler<NotifyCustomer, Unit> {
+    override fun execute(command: NotifyCustomer) { Orders.log += "notified:${command.id}" }
+}
+
+@Injectable @QueryHandler(GetOrder::class)
+class GetOrderHandler : IQueryHandler<GetOrder, Order?> {
+    override fun execute(query: GetOrder): Order? = Orders.store[query.id]
+}
+
+/** Request-scoped: one instance per AsyncContext, so the count is per context. */
+@Injectable(scope = Scope.REQUEST) @CommandHandler(CountHandled::class)
+class RequestCounterHandler : ICommandHandler<CountHandled, Int> {
+    private val count = java.util.concurrent.atomic.AtomicInteger()
+    override fun execute(command: CountHandled): Int = count.incrementAndGet()
+}
+
+@Injectable @EventsHandler(OrderCreated::class)
+class OrderCreatedHandler : IEventHandler<OrderCreated> {
+    override fun handle(event: OrderCreated) { Orders.log += "event:${event.id}" }
+}
+
+@Injectable
+class OrderSagas {
+    /** Every order created is followed by a notification to the customer. */
+    @Saga fun notifyOnCreated(events: Stream<IEvent>): Stream<*> = events.ofType(OrderCreated::class).map { NotifyCustomer(it.id) }
 }
 
 // ---------------- stream sagas ----------------
-class CartEdited(val cart: String, val n: Int)
-class Remind(val cart: String)
-class Batch(val carts: List<String>)
-class Ping(val id: Int)
-class Pong(val id: Int)
+class CartEdited(val cart: String, val n: Int) : IEvent
+class Remind(val cart: String) : ICommand<Unit>
+class Batch(val carts: List<String>) : ICommand<Unit>
+class Ping(val id: Int) : IEvent
+class Pong(val id: Int) : ICommand<Unit>
+class Explode(val id: Int) : IEvent
+class Flaky(val id: Int, val fail: Boolean) : IEvent
+class Tick(val id: Int) : ICommand<Unit>
+class Boom(val id: Int) : ICommand<Unit>
 
 @Injectable
 class StreamSagas {
     // copy-on-write: tests iterate it (count, filter) while saga threads append, which a synchronized list does not allow
     companion object { val log: MutableList<String> = java.util.concurrent.CopyOnWriteArrayList() }
-    @CommandHandler fun remind(c: Remind) { log += "remind:${c.cart}" }
-    @CommandHandler fun batch(c: Batch) { log += "batch:${c.carts.sorted().joinToString(",")}" }
-    @CommandHandler fun pong(c: Pong) { log += "pong:${c.id}" }
 
     /** Many edits in a burst become one reminder, sent after the cart has been quiet for 200 ms. */
-    @Saga fun reminders(events: Stream<Any>): Stream<*> = events.ofType(CartEdited::class).debounce(java.time.Duration.ofMillis(200)).map { Remind(it.cart) }
+    @Saga fun reminders(events: Stream<IEvent>): Stream<*> = events.ofType(CartEdited::class).debounce(java.time.Duration.ofMillis(200)).map { Remind(it.cart) }
     /** Carts are grouped three at a time. */
-    @Saga fun batches(events: Stream<Any>): Stream<*> = events.ofType(CartEdited::class).filter { it.n == 0 }.map { it.cart }.buffer(3).map { Batch(it) }
+    @Saga fun batches(events: Stream<IEvent>): Stream<*> = events.ofType(CartEdited::class).filter { it.n == 0 }.map { it.cart }.buffer(3).map { Batch(it) }
     /** Delayed and filtered: only even pings are answered, after a short wait. */
-    @Saga fun pings(events: Stream<Any>): Stream<*> = events.ofType(Ping::class).filter { it.id % 2 == 0 }.delay(java.time.Duration.ofMillis(100)).map { Pong(it.id) }
+    @Saga fun pings(events: Stream<IEvent>): Stream<*> = events.ofType(Ping::class).filter { it.id % 2 == 0 }.delay(java.time.Duration.ofMillis(100)).map { Pong(it.id) }
+    /** A saga whose command fails: the failure goes to the UnhandledExceptionBus. */
+    @Saga fun explosions(events: Stream<IEvent>): Stream<*> = events.ofType(Explode::class).map { Boom(it.id) }
+    /** Fails on a bad event: the saga stops, or is subscribed again, per sagaErrorStrategy. */
+    @Saga fun flaky(events: Stream<IEvent>): Stream<*> = events.ofType(Flaky::class).map { if (it.fail) error("flaky ${it.id}") else Tick(it.id) }
+}
+
+@Injectable @CommandHandler(Remind::class)
+class RemindHandler : ICommandHandler<Remind, Unit> {
+    override fun execute(command: Remind) { StreamSagas.log += "remind:${command.cart}" }
+}
+
+@Injectable @CommandHandler(Batch::class)
+class BatchHandler : ICommandHandler<Batch, Unit> {
+    override fun execute(command: Batch) { StreamSagas.log += "batch:${command.carts.sorted().joinToString(",")}" }
+}
+
+@Injectable @CommandHandler(Pong::class)
+class PongHandler : ICommandHandler<Pong, Unit> {
+    override fun execute(command: Pong) { StreamSagas.log += "pong:${command.id}" }
+}
+
+@Injectable @CommandHandler(Tick::class)
+class TickHandler : ICommandHandler<Tick, Unit> {
+    override fun execute(command: Tick) { StreamSagas.log += "tick:${command.id}" }
+}
+
+@Injectable @CommandHandler(Boom::class)
+class BoomHandler : ICommandHandler<Boom, Unit> {
+    override fun execute(command: Boom) { error("boom ${command.id}") }
 }
 
 // ---------------- http extras ----------------
@@ -140,6 +201,6 @@ class CartController {
 
 @Module(
     imports = [JacksonJsonModule::class, io.kest.websocket.WebSocketModule::class, io.kest.queue.QueueModule::class, io.kest.cqrs.CqrsModule::class],
-    providers = [EmailProcessor::class, PrioProcessor::class, TickProcessor::class, LimitedProcessor::class, OrderHandlers::class, StreamSagas::class, QueryTokenGuard::class], controllers = [CartController::class, GraphResolvers::class, ChatGateway::class, SecureGateway::class],
+    providers = [EmailProcessor::class, PrioProcessor::class, TickProcessor::class, LimitedProcessor::class, CreateOrderHandler::class, NotifyCustomerHandler::class, GetOrderHandler::class, OrderCreatedHandler::class, OrderSagas::class, StreamSagas::class, RemindHandler::class, BatchHandler::class, PongHandler::class, BoomHandler::class, TickHandler::class, RequestCounterHandler::class, QueryTokenGuard::class], controllers = [CartController::class, GraphResolvers::class, ChatGateway::class, SecureGateway::class],
 )
 class PlatformModule
