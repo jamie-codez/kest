@@ -35,6 +35,12 @@ class CliTest {
         assertFailsWith<CliException> { project("--repo", "nowhere") }
     }
 
+    @Test fun `a local checkout is built against its own group, not JitPack's`() {
+        val checkout = createTempDirectory("kest-checkout").toFile().also { it.deleteOnExit() }
+        val build = File(project("--local", checkout.path), "build.gradle.kts").readText()
+        assertTrue("implementation(\"io.kest.framework:core\")" in build && "jitpack" !in build, "a composite build substitutes by the checkout's group")
+    }
+
     @Test fun `a Maven project resolves Kest from the same source`() {
         val pom = File(project("--build", "maven", "--kest-version", "2.1.0"), "pom.xml").readText()
         assertTrue("<repository><id>jitpack.io</id><url>https://jitpack.io</url></repository>" in pom)
@@ -82,7 +88,7 @@ class CliTest {
         File(p, "src/main/kotlin/com/acme/shop/AppModule.kt").readText().let { m -> assertTrue(Regex("controllers\\s*=\\s*\\[[^\\]]*ChatRoomGateway::class").containsMatchIn(m) && Regex("controllers\\s*=\\s*\\[[^\\]]*OrderResolver::class").containsMatchIn(m), "both are listed under controllers: $m") }
         gen(p, "entity", "product"); assertTrue("@Entity(\"product\")" in File(p, "src/main/kotlin/com/acme/shop/product/Product.kt").readText())
         File(p, "settings.gradle.kts").appendText("")
-        val lib = gen(p, "library", "billing-core"); assertTrue(File(p, "libs/billing-core/build.gradle.kts").isFile && lib.any { it == "UPDATE settings.gradle.kts" }); assertTrue("include(\":libs:billing-core\")" in File(p, "settings.gradle.kts").readText())
+        val lib = gen(p, "library", "billing-core"); assertTrue(File(p, "libs/billing-core/build.gradle.kts").isFile && lib.any { it == "UPDATE settings.gradle.kts" }); assertTrue("include(\":libs:billing-core\")" in File(p, "settings.gradle.kts").readText()); assertTrue("implementation(project(\":libs:billing-core\"))" in File(p, "build.gradle.kts").readText(), "a JitPack app depends on its library")
         assertFailsWith<CliException> { gen(p, "nothing", "x") }
         assertEquals("OrderLines", Names("order-lines").pascal); assertEquals("order-lines", Names("OrderLines").kebab); assertEquals("Category", Names("categories").singular); assertEquals("Order", Names("orders").singular)
     }

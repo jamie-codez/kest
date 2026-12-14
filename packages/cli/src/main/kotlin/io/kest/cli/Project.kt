@@ -14,7 +14,8 @@ object Project {
         val orm = o.flag("orm")
         if (orm != null && orm !in setOf("postgres", "mysql", "mongo")) fail("--orm must be postgres, mysql or mongo")
         val version = o.flag("kest-version") ?: (Main::class.java.`package`.implementationVersion ?: "0.1.0-SNAPSHOT")      // the CLI's own version: a project starts on the release it was made with
-        val source = KestSource.of(o.flag("repo"))      // JitPack by default; --repo github for GitHub Packages
+        // JitPack by default; --repo github for GitHub Packages. A --local checkout is a composite build, which substitutes by the checkout's own group (io.kest.framework)
+        val source = if (o.flag("repo") == null && o.flag("local") != null) KestSource.GITHUB else KestSource.of(o.flag("repo"))
         val build = o.flag("build") ?: "gradle"
         if (build !in setOf("gradle", "maven")) fail("--build must be gradle or maven")
         val local = o.flag("local")?.let { File(it).canonicalPath }

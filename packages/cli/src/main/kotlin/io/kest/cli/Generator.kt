@@ -149,7 +149,8 @@ class Generator(private val root: File) {
             // the application uses it
             val build = File(root, "build.gradle.kts")
             if (build.isFile) {
-                val t = build.readText(); val a = Regex("^(\\s*)ksp\\(\"io\\.kest\\.framework:processor\"\\)", RegexOption.MULTILINE).find(t)
+                val t = build.readText(); val group = KestSource.inBuild(t).group
+                val a = Regex("^(\\s*)ksp\\(\"${Regex.escape(group)}:processor\"\\)", RegexOption.MULTILINE).find(t)
                 if (a != null) { build.writeText(t.substring(0, a.range.first) + "${a.groupValues[1]}implementation(project(\":libs:${n.kebab}\"))\n" + t.substring(a.range.first)); log += "UPDATE build.gradle.kts" }
             }
             log += "Add ${n.pascal}Module::class to the imports of your AppModule (import ${n.lower}.${n.pascal}Module)."
