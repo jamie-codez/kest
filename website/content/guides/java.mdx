@@ -22,16 +22,16 @@ java { toolchain { languageVersion.set(JavaLanguageVersion.of(21)) } }
 kotlin { jvmToolchain(21) }
 
 dependencies {
-    implementation(platform("io.kest.framework:bom:0.8.0"))
-    implementation("io.kest.framework:core")
-    implementation("io.kest.framework:http-server")
-    implementation("io.kest.framework:http-server-netty")
-    implementation("io.kest.framework:json-jackson")
-    implementation("io.kest.framework:validation")
-    implementation("io.kest.framework:orm")
-    implementation("io.kest.framework:orm-postgres")
-    ksp(platform("io.kest.framework:bom:0.8.0"))        // the BOM must be applied to ksp too
-    ksp("io.kest.framework:processor")
+    implementation(platform("com.github.jamie-codez.kest:bom:v2.1.0"))
+    implementation("com.github.jamie-codez.kest:core")
+    implementation("com.github.jamie-codez.kest:http-server")
+    implementation("com.github.jamie-codez.kest:http-server-netty")
+    implementation("com.github.jamie-codez.kest:json-jackson")
+    implementation("com.github.jamie-codez.kest:validation")
+    implementation("com.github.jamie-codez.kest:orm")
+    implementation("com.github.jamie-codez.kest:orm-postgres")
+    ksp(platform("com.github.jamie-codez.kest:bom:v2.1.0"))        // the BOM must be applied to ksp too
+    ksp("com.github.jamie-codez.kest:processor")
 }
 application { mainClass.set("shop.Application") }
 ```

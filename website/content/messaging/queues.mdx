@@ -9,12 +9,12 @@ description: "Background jobs with delays, retries, priorities, repeatable and c
 
 ```kotlin
 dependencies {
-    implementation("io.kest.framework:queue")          // jobs, workers and the in-memory store
-    implementation("io.kest.framework:queue-redis")    // optional: the Redis store, shared by every instance
+    implementation("com.github.jamie-codez.kest:queue")          // jobs, workers and the in-memory store
+    implementation("com.github.jamie-codez.kest:queue-redis")    // optional: the Redis store, shared by every instance
 }
 ```
 
-Apply the BOM (`platform("io.kest.framework:bom:…")`) as in [installation](/docs/getting-started/installation), so the versions line up.
+Apply the BOM (`platform("com.github.jamie-codez.kest:bom:…")`) as in [installation](/docs/getting-started/installation), so the versions line up.
 
 ## Quick start: in memory
 

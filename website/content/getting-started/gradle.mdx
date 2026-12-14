@@ -10,14 +10,9 @@ You need **JDK 11 or newer** (21 is what new projects use) and **Gradle** (`brew
 
 ## Where the Kest packages come from
 
-Kest packages are published to **GitHub Packages** (Maven) and **JitPack**. **JitPack needs no token**, and the setup is on the [installation page](/docs/getting-started/installation). **GitHub Packages still returns an error to anonymous requests**, so it needs a token, which is commented out below. Prereleases come from the `dev` branch (`0.8.0-dev.1`); stable versions come from `prod`. JitPack also builds tags, once the repository is public:
+Kest is published to **JitPack**, which builds each release tag the first time someone asks for it. JitPack **needs no token**, and generated projects use it by default. The coordinates are `com.github.jamie-codez.kest:<module>` with the tag as the version, such as `v2.1.0`. Prereleases come from the `dev` branch; stable versions come from `prod`. The [installation page](/docs/getting-started/installation) covers the details.
 
-```properties
-# gpr.user=your-github-username     (commented out: needed only for GitHub Packages)
-# gpr.token=ghp_yourtoken
-```
-
-Or, to try Kest without a token, publish it to your own machine from a checkout: `./gradlew publishToMavenLocal` in the Kest repository, then use `mavenLocal()` below.
+The same packages are also on **GitHub Packages**, which returns an error to anonymous requests, so it needs a token even though the repository is public. That option is at the end of this page. To try Kest without either, publish it to your own machine from a checkout: `./gradlew publishToMavenLocal` in the Kest repository, then use `mavenLocal()` below.
 
 ## Kotlin
 
@@ -46,30 +41,23 @@ plugins {
 
 repositories {
     mavenCentral()
+    maven { url = uri("https://jitpack.io") }          // Kest, built from its release tag: no token
     mavenLocal()                                       // only if you published Kest locally
-    maven {
-        url = uri("https://maven.pkg.github.com/jamie-codez/kest")
-        // credentials are needed for GitHub Packages, which returns 401 to anonymous requests (commented out):
-        // credentials {
-        //     username = providers.gradleProperty("gpr.user").orNull ?: System.getenv("GITHUB_ACTOR")
-        //     password = providers.gradleProperty("gpr.token").orNull ?: System.getenv("GITHUB_TOKEN")
-        // }
-    }
 }
 
 kotlin { jvmToolchain(21) }
 
 dependencies {
-    implementation(platform("io.kest.framework:bom:0.8.0"))     // one version for every Kest package: use the latest release
-    implementation("io.kest.framework:core")
-    implementation("io.kest.framework:http-server")
-    implementation("io.kest.framework:http-server-netty")        // the web server engine
-    implementation("io.kest.framework:json-jackson")             // JSON
-    implementation("io.kest.framework:validation")
-    ksp(platform("io.kest.framework:bom:0.8.0"))        // the BOM must be applied to ksp too
-    ksp("io.kest.framework:processor")                           // once; it serves every package
+    implementation(platform("com.github.jamie-codez.kest:bom:v2.1.0"))     // one version for every Kest package: use the latest release
+    implementation("com.github.jamie-codez.kest:core")
+    implementation("com.github.jamie-codez.kest:http-server")
+    implementation("com.github.jamie-codez.kest:http-server-netty")        // the web server engine
+    implementation("com.github.jamie-codez.kest:json-jackson")             // JSON
+    implementation("com.github.jamie-codez.kest:validation")
+    ksp(platform("com.github.jamie-codez.kest:bom:v2.1.0"))        // the BOM must be applied to ksp too
+    ksp("com.github.jamie-codez.kest:processor")                           // once; it serves every package
     testImplementation(kotlin("test"))
-    testImplementation("io.kest.framework:testing")
+    testImplementation("com.github.jamie-codez.kest:testing")
 }
 
 application { mainClass.set("demo.MainKt") }
@@ -118,18 +106,18 @@ plugins {
     id("com.google.devtools.ksp") version "2.3.13"
     application
 }
-repositories { mavenCentral(); mavenLocal() /* + the GitHub Packages block above */ }
+repositories { mavenCentral(); maven { url = uri("https://jitpack.io") }; mavenLocal() /* mavenLocal only if you published Kest locally */ }
 java { toolchain { languageVersion.set(JavaLanguageVersion.of(21)) } }
 kotlin { jvmToolchain(21) }
 
 dependencies {
-    implementation(platform("io.kest.framework:bom:0.8.0"))
-    implementation("io.kest.framework:core")
-    implementation("io.kest.framework:http-server")
-    implementation("io.kest.framework:http-server-netty")
-    implementation("io.kest.framework:json-jackson")
-    ksp(platform("io.kest.framework:bom:0.8.0"))        // the BOM must be applied to ksp too
-    ksp("io.kest.framework:processor")
+    implementation(platform("com.github.jamie-codez.kest:bom:v2.1.0"))
+    implementation("com.github.jamie-codez.kest:core")
+    implementation("com.github.jamie-codez.kest:http-server")
+    implementation("com.github.jamie-codez.kest:http-server-netty")
+    implementation("com.github.jamie-codez.kest:json-jackson")
+    ksp(platform("com.github.jamie-codez.kest:bom:v2.1.0"))        // the BOM must be applied to ksp too
+    ksp("com.github.jamie-codez.kest:processor")
 }
 application { mainClass.set("demo.Application") }
 ```
@@ -181,11 +169,42 @@ public class Application {
 
 A complete, tested Java application (database, validation, guards) is `examples/java-api`: see [Using Kest from Java](/docs/guides/java).
 
+## Using GitHub Packages instead
+
+Use GitHub Packages only if you need it. It needs a token, even for this public repository. Create a classic personal access token with the `read:packages` scope, and put these lines in `~/.gradle/gradle.properties`, never in the project:
+
+```properties
+gpr.user=your-github-username
+gpr.token=ghp_yourtoken
+```
+
+Replace the JitPack line with the GitHub repository. The group changes to `io.kest.framework`, and the version has no `v`:
+
+```kotlin
+repositories {
+    mavenCentral()
+    maven {
+        url = uri("https://maven.pkg.github.com/jamie-codez/kest")
+        credentials {
+            username = providers.gradleProperty("gpr.user").orNull ?: System.getenv("GITHUB_ACTOR")
+            password = providers.gradleProperty("gpr.token").orNull ?: System.getenv("GITHUB_TOKEN")
+        }
+    }
+}
+
+dependencies {
+    implementation(platform("io.kest.framework:bom:2.1.0"))
+    implementation("io.kest.framework:core")
+}
+```
+
+`kest new --repo github` writes this setup for you.
+
 ## If the build fails
 
 | Message | Meaning |
 |---|---|
-| `Could not resolve io.kest.framework:...` | the repository block or token is missing; check `gpr.user` and `gpr.token`, or `mavenLocal()` |
+| `Could not resolve com.github.jamie-codez.kest:...` | the JitPack repository line is missing, or the tag has no JitPack build yet (see the [JitPack page](https://jitpack.io/#jamie-codez/kest) for the log). With GitHub Packages, check `gpr.user` and `gpr.token` |
 | `'X' is listed in 'controllers' but is not annotated...` | a class is in a module list but has no Kest annotation |
 | KSP or Kotlin errors straight away | `JAVA_HOME` is older than JDK 11 |
 
