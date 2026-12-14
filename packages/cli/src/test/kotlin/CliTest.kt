@@ -17,10 +17,29 @@ class CliTest {
         for (f in listOf("settings.gradle.kts", "build.gradle.kts", ".env", "kest.json", "src/main/kotlin/com/acme/shop/AppModule.kt", "src/main/kotlin/com/acme/shop/Main.kt", "src/main/kotlin/com/acme/shop/Migrations.kt", "src/test/kotlin/com/acme/shop/AppTest.kt"))
             assertTrue(File(p, f).isFile, "$f exists")
         val build = File(p, "build.gradle.kts").readText()
-        assertTrue("io.kest.framework:orm-postgres" in build && "migrationGenerate" in build && "tasks.register<JavaExec>(\"kest\")" in build)
+        assertTrue("com.github.jamie-codez.kest:orm-postgres" in build && "migrationGenerate" in build && "tasks.register<JavaExec>(\"kest\")" in build)
         assertTrue(build.indexOf("val kestCli") < build.indexOf("add(\"kestCli\""), "the configuration is declared before it is used")
         assertFailsWith<CliException> { Project.create(p, "shop", Options.parse(emptyList())) }          // not empty
         assertFailsWith<CliException> { project("--template", "nonsense") }
+    }
+
+    @Test fun `new resolves Kest from JitPack by default, and from GitHub Packages with --repo github`() {
+        val jit = File(project("--kest-version", "2.1.0"), "build.gradle.kts").readText()
+        assertTrue("maven { url = uri(\"https://jitpack.io\") }" in jit, "JitPack is the repository")
+        assertTrue("implementation(platform(\"com.github.jamie-codez.kest:bom:v2.1.0\"))" in jit, "the tag of the release is the version")
+        assertTrue("io.kest.framework" !in jit && "maven.pkg.github.com" !in jit, "no GitHub Packages line without --repo github")
+
+        val gh = File(project("--repo", "github", "--kest-version", "2.1.0"), "build.gradle.kts").readText()
+        assertTrue("https://maven.pkg.github.com/jamie-codez/kest" in gh && "implementation(platform(\"io.kest.framework:bom:2.1.0\"))" in gh, "GitHub Packages with its own coordinates")
+        assertTrue("jitpack" !in gh, "no JitPack line with --repo github")
+        assertFailsWith<CliException> { project("--repo", "nowhere") }
+    }
+
+    @Test fun `a Maven project resolves Kest from the same source`() {
+        val pom = File(project("--build", "maven", "--kest-version", "2.1.0"), "pom.xml").readText()
+        assertTrue("<repository><id>jitpack.io</id><url>https://jitpack.io</url></repository>" in pom)
+        assertTrue("<kest.version>v2.1.0</kest.version>" in pom)
+        assertTrue("<groupId>com.github.jamie-codez.kest</groupId><artifactId>bom</artifactId>" in pom)
     }
 
     @Test fun `generate writes the file and adds it to the nearest module`() {
