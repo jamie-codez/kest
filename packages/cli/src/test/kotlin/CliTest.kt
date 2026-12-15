@@ -13,7 +13,7 @@ class CliTest {
     private fun gen(root: File, schematic: String, name: String, vararg more: String) = Generator(root).generate(schematic, name, null)
 
     @Test fun `new writes a project with a module, main, build file, config and a test`() {
-        val p = project("--orm", "postgres")
+        val p = project("--orm", "postgres", "--kest-version", "2.1.0")
         for (f in listOf("settings.gradle.kts", "build.gradle.kts", ".env", "kest.json", "src/main/kotlin/com/acme/shop/AppModule.kt", "src/main/kotlin/com/acme/shop/Main.kt", "src/main/kotlin/com/acme/shop/Migrations.kt", "src/test/kotlin/com/acme/shop/AppTest.kt"))
             assertTrue(File(p, f).isFile, "$f exists")
         val build = File(p, "build.gradle.kts").readText()
@@ -46,6 +46,20 @@ class CliTest {
         assertTrue("<repository><id>jitpack.io</id><url>https://jitpack.io</url></repository>" in pom)
         assertTrue("<kest.version>v2.1.0</kest.version>" in pom)
         assertTrue("<groupId>com.github.jamie-codez.kest</groupId><artifactId>bom</artifactId>" in pom)
+    }
+
+    @Test fun `a snapshot CLI resolves Kest from mavenLocal under the checkout's own group`() {
+        val build = File(project("--kest-version", "0.1.0-SNAPSHOT"), "build.gradle.kts").readText()
+        assertTrue("implementation(platform(\"io.kest.framework:bom:0.1.0-SNAPSHOT\"))" in build, "the checkout's group and version")
+        assertTrue("mavenLocal()" in build && "jitpack" !in build && "maven.pkg.github.com" !in build, "no remote repository for a local publish")
+
+        val pom = File(project("--build", "maven", "--kest-version", "0.1.0-SNAPSHOT"), "pom.xml").readText()
+        assertTrue("<groupId>io.kest.framework</groupId><artifactId>bom</artifactId>" in pom && "<kest.version>0.1.0-SNAPSHOT</kest.version>" in pom, "the Maven coordinates of the checkout")
+        assertTrue("maven.pkg.github.com" !in pom && "jitpack" !in pom, "Maven reads ~/.m2 with no remote repository entry")
+    }
+
+    @Test fun `a snapshot is refused for JitPack, which builds release tags only`() {
+        assertFailsWith<CliException> { project("--repo", "jitpack", "--kest-version", "0.1.0-SNAPSHOT") }
     }
 
     @Test fun `generate writes the file and adds it to the nearest module`() {

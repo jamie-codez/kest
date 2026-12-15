@@ -3,12 +3,14 @@ package io.kest.cli
 /**
  * Where the Kest artifacts come from. JitPack is the default: it builds a release tag on the first request, and it needs no token.
  * GitHub Packages serves the same artifacts under `io.kest.framework`, but it needs a token with `read:packages`, even for a public repository.
+ * LOCAL is a checkout published with `./gradlew publishToMavenLocal`: the same `io.kest.framework` group, read from `mavenLocal()`.
  */
 enum class KestSource(val group: String) {
     JITPACK("com.github.jamie-codez.kest"),
-    GITHUB("io.kest.framework");
+    GITHUB("io.kest.framework"),
+    LOCAL("io.kest.framework");
 
-    /** The version as this source names it. A JitPack build is a git tag, so release 2.1.0 is `v2.1.0`; GitHub Packages uses the version as it is. */
+    /** The version as this source names it. A JitPack build is a git tag, so release 2.1.0 is `v2.1.0`; GitHub Packages and mavenLocal use the version as it is. */
     fun versionOf(version: String): String = if (this == JITPACK && !version.startsWith("v")) "v$version" else version
 
     /** The coordinate of [artifact] at [version], as a Gradle dependency: `group:artifact:version`. */
@@ -16,6 +18,7 @@ enum class KestSource(val group: String) {
 
     /** The Gradle lines that let a build resolve these artifacts (after `mavenCentral()` and `mavenLocal()`), indented by [indent]. */
     fun repositoryLines(indent: String): List<String> = when (this) {
+        LOCAL -> emptyList()   // mavenLocal() is already in the build
         JITPACK -> listOf(
             "${indent}maven { url = uri(\"https://jitpack.io\") }   // Kest is built on JitPack from its release tag: no token needed",
         )
@@ -31,11 +34,12 @@ enum class KestSource(val group: String) {
     }
 
     companion object {
-        /** `--repo jitpack|github`: JitPack when the flag is not given. */
+        /** `--repo jitpack|github|local`: JitPack when the flag is not given. */
         fun of(flag: String?): KestSource = when (flag ?: "jitpack") {
             "jitpack" -> JITPACK
             "github" -> GITHUB
-            else -> fail("--repo must be jitpack or github")
+            "local" -> LOCAL
+            else -> fail("--repo must be jitpack, github or local")
         }
 
         /** The source a build file already uses, so a dependency added to it matches its others. JitPack when it names neither. */

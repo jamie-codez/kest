@@ -14,8 +14,17 @@ object Project {
         val orm = o.flag("orm")
         if (orm != null && orm !in setOf("postgres", "mysql", "mongo")) fail("--orm must be postgres, mysql or mongo")
         val version = o.flag("kest-version") ?: (Main::class.java.`package`.implementationVersion ?: "0.1.0-SNAPSHOT")      // the CLI's own version: a project starts on the release it was made with
-        // JitPack by default; --repo github for GitHub Packages. A --local checkout is a composite build, which substitutes by the checkout's own group (io.kest.framework)
-        val source = if (o.flag("repo") == null && o.flag("local") != null) KestSource.GITHUB else KestSource.of(o.flag("repo"))
+        // JitPack by default; --repo github for GitHub Packages, --repo local for a publishToMavenLocal checkout.
+        // A --local checkout is a composite build, which substitutes by the checkout's own group (io.kest.framework).
+        // A snapshot is not a JitPack tag, so a snapshot CLI (a source build) takes its artifacts from mavenLocal.
+        val source = when {
+            o.flag("repo") != null -> KestSource.of(o.flag("repo")).also {
+                if (it == KestSource.JITPACK && version.endsWith("SNAPSHOT")) fail("$version is a snapshot, not a JitPack tag: use --repo local after ./gradlew publishToMavenLocal")
+            }
+            o.flag("local") != null -> KestSource.GITHUB
+            version.endsWith("SNAPSHOT") -> KestSource.LOCAL
+            else -> KestSource.JITPACK
+        }
         val build = o.flag("build") ?: "gradle"
         if (build !in setOf("gradle", "maven")) fail("--build must be gradle or maven")
         val local = o.flag("local")?.let { File(it).canonicalPath }
@@ -97,9 +106,12 @@ ${if (orm != null && orm != "mongo") """
             listOf("settings.gradle.kts", "build.gradle.kts", "gradle.properties").forEach { files.remove(it) }
             files["pom.xml"] = mavenPom(n.kebab, pkg, version, deps, source)
             files[".gitignore"] = "target/\n.idea/\n*.iml\n.env\n"
-            val sourceNote = if (source == KestSource.JITPACK) "The Kest packages come from JitPack, which needs no token"
-                else "The Kest packages are on GitHub Packages (a token with `read:packages` in `~/.m2/settings.xml`, server id `github`)"
-            files["README.md"] = "# ${n.pascal}\n\nA Kest application, built with Maven.\n\n```\nmvn test\nmvn compile exec:java        # start it\n```\n\n$sourceNote, or in `~/.m2` after `./gradlew publishToMavenLocal` in a Kest checkout.\nMigration tasks and `./gradlew kest` are Gradle conveniences; install the `kest` tool to generate code.\n"
+            val sourceNote = when (source) {
+                KestSource.JITPACK -> "The Kest packages come from JitPack, which needs no token"
+                KestSource.GITHUB -> "The Kest packages are on GitHub Packages (a token with `read:packages` in `~/.m2/settings.xml`, server id `github`)"
+                KestSource.LOCAL -> "The Kest packages come from `~/.m2`, where `./gradlew publishToMavenLocal` in a Kest checkout put them"
+            }
+            files["README.md"] = "# ${n.pascal}\n\nA Kest application, built with Maven.\n\n```\nmvn test\nmvn compile exec:java        # start it\n```\n\n$sourceNote.\nMigration tasks and `./gradlew kest` are Gradle conveniences; install the `kest` tool to generate code.\n"
         }
         files.forEach { (f, text) -> File(dir, f).also { it.parentFile.mkdirs() }.writeText(text) }
         return files.keys.toList()
@@ -107,10 +119,17 @@ ${if (orm != null && orm != "mongo") """
 
     /** A Maven build: the Kest plugin generates the wiring, the Kotlin plugin compiles it with your code. */
     private fun mavenPom(artifact: String, pkg: String, version: String, deps: List<String>, source: KestSource): String {
-        val repository = if (source == KestSource.JITPACK) "<repository><id>jitpack.io</id><url>https://jitpack.io</url></repository>"
-            else "<repository><id>github</id><url>https://maven.pkg.github.com/jamie-codez/kest</url></repository>"
-        val pluginRepository = if (source == KestSource.JITPACK) "<pluginRepository><id>jitpack.io</id><url>https://jitpack.io</url></pluginRepository>"
-            else "<pluginRepository><id>github</id><url>https://maven.pkg.github.com/jamie-codez/kest</url></pluginRepository>"
+        // Maven reads ~/.m2 by default, so a local publish needs no repository entry
+        val repository = when (source) {
+            KestSource.JITPACK -> "<repository><id>jitpack.io</id><url>https://jitpack.io</url></repository>"
+            KestSource.GITHUB -> "<repository><id>github</id><url>https://maven.pkg.github.com/jamie-codez/kest</url></repository>"
+            KestSource.LOCAL -> ""
+        }
+        val pluginRepository = when (source) {
+            KestSource.JITPACK -> "<pluginRepository><id>jitpack.io</id><url>https://jitpack.io</url></pluginRepository>"
+            KestSource.GITHUB -> "<pluginRepository><id>github</id><url>https://maven.pkg.github.com/jamie-codez/kest</url></pluginRepository>"
+            KestSource.LOCAL -> ""
+        }
         return """
         <?xml version="1.0" encoding="UTF-8"?>
         <project xmlns="http://maven.apache.org/POM/4.0.0" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 https://maven.apache.org/xsd/maven-4.0.0.xsd">
