@@ -1,3 +1,17 @@
+## [2.2.0](https://github.com/jamie-codez/kest/compare/v2.1.0...v2.2.0) (2026-12-15)
+
+### Features
+
+* **cli:** default kest new to JitPack, GitHub Packages with --repo github ([4bb287b](https://github.com/jamie-codez/kest/commit/4bb287bcd15c544bab5a4b900111598818a3447f))
+
+### Bug Fixes
+
+* **build:** JitPack BOM, Maven descriptor, --local and libraries ([5026431](https://github.com/jamie-codez/kest/commit/5026431a7d47b8dc944d93d70d3c73983e6ea1fb))
+* **cli:** a library reuses the application's BOM coordinate as written ([8c93c8f](https://github.com/jamie-codez/kest/commit/8c93c8f68e8dc2273a9ef4e10f7893f11ecb69dd))
+* **cli:** keep a local publish's version as published ([bb1a396](https://github.com/jamie-codez/kest/commit/bb1a396624b6598a9034f7e26ce4860078dd33b0))
+* **cli:** reject --local with another source, and read a tag as its release ([0703fb2](https://github.com/jamie-codez/kest/commit/0703fb2912d3d9f6414c4592f09d8617aa59b311))
+* **cli:** resolve a local publish from mavenLocal, not JitPack ([f618316](https://github.com/jamie-codez/kest/commit/f6183164b9509e06b21bd62a466aafb6ef359823))
+
 ## [2.1.0](https://github.com/jamie-codez/kest/compare/v2.0.2...v2.1.0) (2026-12-08)
 
 ### Features
