@@ -13,7 +13,22 @@ object Project {
         if (template !in setOf("api", "worker", "microservice")) fail("--template must be api, worker or microservice")
         val orm = o.flag("orm")
         if (orm != null && orm !in setOf("postgres", "mysql", "mongo")) fail("--orm must be postgres, mysql or mongo")
-        val version = o.flag("kest-version") ?: (Main::class.java.`package`.implementationVersion ?: "0.1.0-SNAPSHOT")      // the CLI's own version: a project starts on the release it was made with
+        // the CLI's own version: a project starts on the release it was made with. Each source writes it in its own form (KestSource.versionOf): a JitPack CLI reports its tag (v2.2.0)
+        val version = o.flag("kest-version") ?: (Main::class.java.`package`.implementationVersion ?: "0.1.0-SNAPSHOT")
+        // JitPack by default; --repo github for GitHub Packages, --repo local for a publishToMavenLocal checkout.
+        // A --local checkout is a composite build, which substitutes by the checkout's own group (io.kest.framework), so no other source applies.
+        // A snapshot is not a JitPack tag, so a snapshot CLI (a source build) takes its artifacts from mavenLocal.
+        val source = when {
+            o.flag("local") != null -> {
+                if (o.flag("repo") != null) fail("--local builds against the checkout's own io.kest.framework artifacts: drop --repo")
+                KestSource.GITHUB
+            }
+            o.flag("repo") != null -> KestSource.of(o.flag("repo")).also {
+                if (it == KestSource.JITPACK && version.endsWith("SNAPSHOT")) fail("$version is a snapshot, not a JitPack tag: use --repo local after ./gradlew publishToMavenLocal")
+            }
+            version.endsWith("SNAPSHOT") -> KestSource.LOCAL
+            else -> KestSource.JITPACK
+        }
         val build = o.flag("build") ?: "gradle"
         if (build !in setOf("gradle", "maven")) fail("--build must be gradle or maven")
         val local = o.flag("local")?.let { File(it).canonicalPath }
@@ -27,6 +42,7 @@ object Project {
         }
         val ormDeps = when (orm) { "postgres" -> listOf("orm", "orm-postgres", "orm-migrations"); "mysql" -> listOf("orm", "orm-mysql", "orm-migrations"); "mongo" -> listOf("orm", "orm-mongo"); else -> emptyList() }
         val deps = (listOf("core", "http-server", "http-server-netty", "json-jackson", "validation", "config") + ormDeps + (if (template == "microservice") listOf("microservices") else emptyList())).distinct()
+        val kestRepos = (listOf("                mavenLocal()                                       // after ./gradlew publishToMavenLocal in a Kest checkout") + source.repositoryLines("                ")).joinToString("\n")
         files["build.gradle.kts"] = """
             plugins {
                 kotlin("jvm") version "2.3.21"
@@ -35,30 +51,22 @@ object Project {
             }
 
             repositories {
-                mavenCentral()${if (local == null) """
-                mavenLocal()                                       // after ./gradlew publishToMavenLocal in a Kest checkout
-                maven {                                            // Kest releases are on GitHub Packages, which needs a token (scope read:packages)
-                    url = uri("https://maven.pkg.github.com/jamie-codez/kest")
-                    credentials {
-                        username = providers.gradleProperty("gpr.user").orNull ?: System.getenv("GITHUB_ACTOR")
-                        password = providers.gradleProperty("gpr.token").orNull ?: System.getenv("GITHUB_TOKEN")
-                    }
-                }""" else ""}
+                mavenCentral()${if (local == null) "\n$kestRepos" else ""}
             }
             kotlin { jvmToolchain(21) }
 
             val kestCli by configurations.creating
 
             dependencies {
-                implementation(platform("io.kest.framework:bom:$version"))
-${deps.joinToString("\n") { "                implementation(\"io.kest.framework:$it\")" }}
-                ksp(platform("io.kest.framework:bom:$version"))      // the BOM must be applied to ksp as well as implementation
-                ksp("io.kest.framework:processor")
+                implementation(platform("${source.coordinate("bom", version)}"))
+${deps.joinToString("\n") { "                implementation(\"${source.group}:$it\")" }}
+                ksp(platform("${source.coordinate("bom", version)}"))      // the BOM must be applied to ksp as well as implementation
+                ksp("${source.group}:processor")
                 testImplementation(kotlin("test"))
-                testImplementation("io.kest.framework:testing")
+                testImplementation("${source.group}:testing")
                 testImplementation("org.junit.jupiter:junit-jupiter:5.11.3")
                 testRuntimeOnly("org.junit.platform:junit-platform-launcher")
-                add("kestCli", "io.kest.framework:cli:$version")
+                add("kestCli", "${source.coordinate("cli", version)}")
             }
 
             application { mainClass.set("$pkg.MainKt") }
@@ -100,38 +108,55 @@ ${if (orm != null && orm != "mongo") """
         files["kest.json"] = "{\n  \"name\": \"${n.kebab}\",\n  \"package\": \"$pkg\",\n  \"template\": \"$template\"\n}\n"
         if (build == "maven") {
             listOf("settings.gradle.kts", "build.gradle.kts", "gradle.properties").forEach { files.remove(it) }
-            files["pom.xml"] = mavenPom(n.kebab, pkg, version, deps)
+            files["pom.xml"] = mavenPom(n.kebab, pkg, version, deps, source)
             files[".gitignore"] = "target/\n.idea/\n*.iml\n.env\n"
-            files["README.md"] = "# ${n.pascal}\n\nA Kest application, built with Maven.\n\n```\nmvn test\nmvn compile exec:java        # start it\n```\n\nThe Kest packages are on GitHub Packages (a token with `read:packages` in `~/.m2/settings.xml`, server id `github`), or in `~/.m2` after `./gradlew publishToMavenLocal` in a Kest checkout.\nMigration tasks and `./gradlew kest` are Gradle conveniences; install the `kest` tool to generate code.\n"
+            val sourceNote = when (source) {
+                KestSource.JITPACK -> "The Kest packages come from JitPack, which needs no token"
+                KestSource.GITHUB -> "The Kest packages are on GitHub Packages (a token with `read:packages` in `~/.m2/settings.xml`, server id `github`)"
+                KestSource.LOCAL -> "The Kest packages come from `~/.m2`, where `./gradlew publishToMavenLocal` in a Kest checkout put them"
+            }
+            files["README.md"] = "# ${n.pascal}\n\nA Kest application, built with Maven.\n\n```\nmvn test\nmvn compile exec:java        # start it\n```\n\n$sourceNote.\nMigration tasks and `./gradlew kest` are Gradle conveniences; install the `kest` tool to generate code.\n"
         }
         files.forEach { (f, text) -> File(dir, f).also { it.parentFile.mkdirs() }.writeText(text) }
         return files.keys.toList()
     }
 
     /** A Maven build: the Kest plugin generates the wiring, the Kotlin plugin compiles it with your code. */
-    private fun mavenPom(artifact: String, pkg: String, version: String, deps: List<String>): String = """
+    private fun mavenPom(artifact: String, pkg: String, version: String, deps: List<String>, source: KestSource): String {
+        // Maven reads ~/.m2 by default, so a local publish needs no repository entry
+        val repository = when (source) {
+            KestSource.JITPACK -> "<repository><id>jitpack.io</id><url>https://jitpack.io</url></repository>"
+            KestSource.GITHUB -> "<repository><id>github</id><url>https://maven.pkg.github.com/jamie-codez/kest</url></repository>"
+            KestSource.LOCAL -> ""
+        }
+        val pluginRepository = when (source) {
+            KestSource.JITPACK -> "<pluginRepository><id>jitpack.io</id><url>https://jitpack.io</url></pluginRepository>"
+            KestSource.GITHUB -> "<pluginRepository><id>github</id><url>https://maven.pkg.github.com/jamie-codez/kest</url></pluginRepository>"
+            KestSource.LOCAL -> ""
+        }
+        return """
         <?xml version="1.0" encoding="UTF-8"?>
         <project xmlns="http://maven.apache.org/POM/4.0.0" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 https://maven.apache.org/xsd/maven-4.0.0.xsd">
           <modelVersion>4.0.0</modelVersion>
           <groupId>$pkg</groupId><artifactId>$artifact</artifactId><version>1.0.0</version>
           <properties>
-            <kest.version>$version</kest.version>
+            <kest.version>${source.versionOf(version)}</kest.version>
             <kotlin.version>2.3.21</kotlin.version>
             <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
           </properties>
           <repositories>
-            <repository><id>github</id><url>https://maven.pkg.github.com/jamie-codez/kest</url></repository>
+            $repository
           </repositories>
           <pluginRepositories>
-            <pluginRepository><id>github</id><url>https://maven.pkg.github.com/jamie-codez/kest</url></pluginRepository>
+            $pluginRepository
           </pluginRepositories>
           <dependencyManagement><dependencies>
-            <dependency><groupId>io.kest.framework</groupId><artifactId>bom</artifactId><version>${'$'}{kest.version}</version><type>pom</type><scope>import</scope></dependency>
+            <dependency><groupId>${source.group}</groupId><artifactId>bom</artifactId><version>${'$'}{kest.version}</version><type>pom</type><scope>import</scope></dependency>
           </dependencies></dependencyManagement>
           <dependencies>
-${deps.joinToString("\n") { "            <dependency><groupId>io.kest.framework</groupId><artifactId>$it</artifactId></dependency>" }}
+${deps.joinToString("\n") { "            <dependency><groupId>${source.group}</groupId><artifactId>$it</artifactId></dependency>" }}
             <dependency><groupId>org.jetbrains.kotlin</groupId><artifactId>kotlin-stdlib</artifactId><version>${'$'}{kotlin.version}</version></dependency>
-            <dependency><groupId>io.kest.framework</groupId><artifactId>testing</artifactId><scope>test</scope></dependency>
+            <dependency><groupId>${source.group}</groupId><artifactId>testing</artifactId><scope>test</scope></dependency>
             <dependency><groupId>org.jetbrains.kotlin</groupId><artifactId>kotlin-test-junit5</artifactId><version>${'$'}{kotlin.version}</version><scope>test</scope></dependency>
             <dependency><groupId>org.junit.jupiter</groupId><artifactId>junit-jupiter</artifactId><version>5.11.3</version><scope>test</scope></dependency>
           </dependencies>
@@ -140,7 +165,7 @@ ${deps.joinToString("\n") { "            <dependency><groupId>io.kest.framework<
             <testSourceDirectory>${'$'}{project.basedir}/src/test/kotlin</testSourceDirectory>
             <plugins>
               <plugin>
-                <groupId>io.kest.framework</groupId><artifactId>maven-plugin</artifactId><version>${'$'}{kest.version}</version>
+                <groupId>${source.group}</groupId><artifactId>maven-plugin</artifactId><version>${'$'}{kest.version}</version>
                 <executions><execution><goals><goal>process</goal></goals></execution></executions>
               </plugin>
               <plugin>
@@ -159,6 +184,7 @@ ${deps.joinToString("\n") { "            <dependency><groupId>io.kest.framework<
           </build>
         </project>
     """.trimIndent() + "\n"
+    }
 
     private fun ormImports(orm: String?) = when (orm) {
         "postgres", "mysql", "mongo" -> "import io.kest.orm.OrmModule\n"

@@ -2,7 +2,7 @@
 <plugin>
   <name>Kest Maven Plugin</name>
   <description>Runs the Kest processor during a Maven build.</description>
-  <groupId>io.kest.framework</groupId>
+  <groupId>@GROUP@</groupId>
   <artifactId>maven-plugin</artifactId>
   <version>@VERSION@</version>
   <goalPrefix>kest</goalPrefix>

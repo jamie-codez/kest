@@ -1,9 +1,9 @@
 ---
 title: "Install the framework"
-description: "What to install, which version to pin, and how a new application gets the Kest packages from GitHub Packages or JitPack."
+description: "What to install, which version to pin, and how a new application gets the Kest packages from JitPack (no token) or GitHub Packages."
 ---
 
-This page takes you from an empty machine to a running Kest application. The documentation is at **https://kest.rokenite.com**. The current release is **0.8.0**. Pin it: a Kest project that does not name a version is pinned to an unreleased snapshot.
+This page takes you from an empty machine to a running Kest application. The documentation is at **https://kest.rokenite.com**. The current release is **2.1.0**. Pin it: a Kest project that does not name a version is pinned to an unreleased snapshot.
 
 ## 1. What you need
 
@@ -28,7 +28,7 @@ kest version
 To install a specific release, set `KEST_VERSION`:
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/jamie-codez/kest/main/install.sh | KEST_VERSION=0.8.0 bash
+curl -fsSL https://raw.githubusercontent.com/jamie-codez/kest/main/install.sh | KEST_VERSION=2.1.0 bash
 ```
 
 The [install page](/docs/cli/install) covers updating and removing the tool.
@@ -36,7 +36,7 @@ The [install page](/docs/cli/install) covers updating and removing the tool.
 ## 3. Create an application, pinned to a version
 
 ```bash
-kest new shop --package com.acme.shop --kest-version 0.8.0
+kest new shop --package com.acme.shop --kest-version 2.1.0
 cd shop
 ```
 
@@ -46,13 +46,13 @@ The generated `build.gradle.kts` imports the framework's bill of materials, so e
 
 ```kotlin
 dependencies {
-    implementation(platform("io.kest.framework:bom:0.8.0"))
-    implementation("io.kest.framework:core")
-    implementation("io.kest.framework:http-server")
-    implementation("io.kest.framework:http-server-netty")
-    implementation("io.kest.framework:json-jackson")
-    ksp(platform("io.kest.framework:bom:0.8.0"))     // the BOM must be applied to ksp as well
-    ksp("io.kest.framework:processor")
+    implementation(platform("com.github.jamie-codez.kest:bom:v2.1.0"))
+    implementation("com.github.jamie-codez.kest:core")
+    implementation("com.github.jamie-codez.kest:http-server")
+    implementation("com.github.jamie-codez.kest:http-server-netty")
+    implementation("com.github.jamie-codez.kest:json-jackson")
+    ksp(platform("com.github.jamie-codez.kest:bom:v2.1.0"))     // the BOM must be applied to ksp as well
+    ksp("com.github.jamie-codez.kest:processor")
 }
 ```
 
@@ -60,46 +60,42 @@ The `ksp` lines are what generate the module wiring at compile time. Leave them 
 
 ## 4. Give the build access to the packages
 
-Kest publishes to two places. Choose one.
+Generated projects get Kest from **JitPack**. JitPack needs no token and no account. It builds each release tag the first time someone asks for it, so the first build of a new version can take several minutes. Watch its build log on the [JitPack page](https://jitpack.io/#jamie-codez/kest) if a dependency does not resolve at once.
 
-### Option A: GitHub Packages (the default in generated projects)
-
-GitHub Packages returns an error to anonymous requests, so this option needs a token, even though the repository is public. The token steps are commented out below. Use [Option B](#option-b-jitpack-no-token) unless the generated project needs GitHub Packages.
-
-{/*
-GitHub Packages needs a token to download packages, even for public ones. The generated build reads the token from `~/.gradle/gradle.properties`, so it never sits in the project:
-
-1. Create a GitHub personal access token (classic) with the `read:packages` scope.
-2. Add these lines to `~/.gradle/gradle.properties`:
-
-```properties
-gpr.user=your-github-username
-gpr.token=ghp_yourtoken
-```
-
-Or set the `GITHUB_ACTOR` and `GITHUB_TOKEN` environment variables for one shell session.
-*/}
-### Option B: JitPack (no token)
-
-[JitPack](https://jitpack.io/#jamie-codez/kest) builds Kest from its release tag on first request. In `build.gradle.kts`, add the JitPack repository and use JitPack's coordinates, which are the group `com.github.jamie-codez.kest`, the module name, and the tag:
+The build needs the JitPack repository. The coordinates are the group `com.github.jamie-codez.kest`, the module name, and the version. The version is the release tag, so it keeps its `v` (`v2.1.0`), and the BOM sets it for every module:
 
 ```kotlin
 repositories {
     mavenCentral()
     maven { url = uri("https://jitpack.io") }
 }
+```
 
-dependencies {
-    implementation(platform("com.github.jamie-codez.kest:bom:v0.8.0"))
-    implementation("com.github.jamie-codez.kest:core:v0.8.0")
-    implementation("com.github.jamie-codez.kest:http-server:v0.8.0")
-    implementation("com.github.jamie-codez.kest:http-server-netty:v0.8.0")
-    implementation("com.github.jamie-codez.kest:json-jackson:v0.8.0")
-    ksp("com.github.jamie-codez.kest:processor:v0.8.0")
+### GitHub Packages (optional, needs a token)
+
+GitHub Packages returns an error to anonymous requests, so it needs a token even though the repository is public. Use it only if you need it. Create a classic personal access token with the `read:packages` scope, and put these lines in `~/.gradle/gradle.properties`, never in the project:
+
+```properties
+gpr.user=your-github-username
+gpr.token=ghp_yourtoken
+```
+
+Then use the GitHub repository. The group changes to `io.kest.framework`, and the version has no `v`:
+
+```kotlin
+repositories {
+    mavenCentral()
+    maven {
+        url = uri("https://maven.pkg.github.com/jamie-codez/kest")
+        credentials {
+            username = providers.gradleProperty("gpr.user").orNull ?: System.getenv("GITHUB_ACTOR")
+            password = providers.gradleProperty("gpr.token").orNull ?: System.getenv("GITHUB_TOKEN")
+        }
+    }
 }
 ```
 
-JitPack's build of a tag can take several minutes the first time. Watch its build log on the JitPack page if a dependency does not resolve at once.
+`kest new --repo github` writes this setup for you, with the `io.kest.framework` coordinates.
 
 ## 5. Run it
 
@@ -116,6 +112,6 @@ Then open `http://localhost:8080`. The generated controller answers there, and t
 
 ## Troubleshooting
 
-- **`Could not find io.kest.framework:...`**: the token is missing or lacks `read:packages`, or the `--kest-version` you pinned is not a published release.
+- **`Could not find com.github.jamie-codez.kest:...`**: the JitPack repository is missing from `repositories`, the build for that tag has not finished (check the [JitPack page](https://jitpack.io/#jamie-codez/kest) log), or the `--kest-version` you pinned is not a published release. With GitHub Packages instead, the token must be set and have `read:packages`.
 - **`UnsupportedClassVersionError`**: the JVM is older than the one the project was compiled for (Kest itself runs from Java 11). Set `JAVA_HOME` to a newer JDK.
 - **`No generated descriptor ...`**: the `ksp` lines are missing from the build file. The processor generates the module wiring, so it has to run.

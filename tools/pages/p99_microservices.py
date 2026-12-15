@@ -199,7 +199,7 @@ class ApiModule"""
 
 def transport_body(dep, service_opts, caller_opts, table, extra=""):
     return (
-        "## Install\n\n```kotlin\ndependencies {\n    implementation(\"io.kest.framework:" + dep + "\")\n}\n```\n\n"
+        "## Install\n\n```kotlin\ndependencies {\n    implementation(\"com.github.jamie-codez.kest:" + dep + "\")\n}\n```\n\n"
         "## Configure\n\n" + table + "\n\n"
         "## Declare the service\n\nThe handlers are the same for every transport. In the service's own process:\n\n```kotlin\n" + SERVICE_CODE + "\n```\n\n"
         "Start it. `listen()` starts the transport and `await()` keeps the process running:\n\n"
