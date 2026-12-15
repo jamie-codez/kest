@@ -10,8 +10,15 @@ enum class KestSource(val group: String) {
     GITHUB("io.kest.framework"),
     LOCAL("io.kest.framework");
 
-    /** The version as this source names it. A JitPack build is a git tag, so release 2.1.0 is `v2.1.0`; GitHub Packages and mavenLocal use the version as it is. */
-    fun versionOf(version: String): String = if (this == JITPACK && !version.startsWith("v")) "v$version" else version
+    /**
+     * The version as this source names it. A JitPack build is a git tag, so release 2.1.0 is `v2.1.0`; GitHub Packages publishes a release without the tag's `v`;
+     * mavenLocal holds whatever version the checkout was published with, so it is passed through unchanged.
+     */
+    fun versionOf(version: String): String = when (this) {
+        JITPACK -> if (version.startsWith("v")) version else "v$version"
+        GITHUB -> version.removePrefix("v")
+        LOCAL -> version
+    }
 
     /** The coordinate of [artifact] at [version], as a Gradle dependency: `group:artifact:version`. */
     fun coordinate(artifact: String, version: String): String = "$group:$artifact:${versionOf(version)}"

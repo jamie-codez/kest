@@ -69,6 +69,11 @@ class CliTest {
         assertTrue("implementation(platform(\"com.github.jamie-codez.kest:bom:v2.2.0\"))" in jit, "JitPack builds the tag")
     }
 
+    @Test fun `a local publish keeps the version it was published with, even with a leading v`() {
+        val build = File(project("--repo", "local", "--kest-version", "v2.2.0-SNAPSHOT"), "build.gradle.kts").readText()
+        assertTrue("implementation(platform(\"io.kest.framework:bom:v2.2.0-SNAPSHOT\"))" in build, "mavenLocal holds the version the checkout published")
+    }
+
     @Test fun `--local is refused with another source, since the checkout names its own artifacts`() {
         val checkout = createTempDirectory("kest-checkout").toFile().also { it.deleteOnExit() }
         assertFailsWith<CliException> { project("--local", checkout.path, "--repo", "jitpack") }
