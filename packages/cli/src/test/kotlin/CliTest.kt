@@ -74,6 +74,14 @@ class CliTest {
         assertTrue("implementation(platform(\"io.kest.framework:bom:v2.2.0-SNAPSHOT\"))" in build, "mavenLocal holds the version the checkout published")
     }
 
+    @Test fun `a library in a prefixed local publish names the application's BOM for both configurations`() {
+        val p = project("--repo", "local", "--kest-version", "v2.2.0-SNAPSHOT")
+        gen(p, "library", "billing-core")
+        val lib = File(p, "libs/billing-core/build.gradle.kts").readText()
+        assertEquals(2, Regex("io\\.kest\\.framework:bom:v2\\.2\\.0-SNAPSHOT").findAll(lib).count(), "implementation and ksp use the published BOM")
+        assertFalse("bom:2.2.0-SNAPSHOT" in lib, "the prefix is not stripped")
+    }
+
     @Test fun `--local is refused with another source, since the checkout names its own artifacts`() {
         val checkout = createTempDirectory("kest-checkout").toFile().also { it.deleteOnExit() }
         assertFailsWith<CliException> { project("--local", checkout.path, "--repo", "jitpack") }
