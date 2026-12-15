@@ -6,7 +6,7 @@ import kotlin.system.exitProcess
 private val HELP = """
 kest: the Kest command line tool
 
-  kest new <name> [--package com.acme] [--template api|worker|microservice] [--orm postgres|mysql|mongo] [--build gradle|maven] [--repo jitpack|github|local] [--kest-version 2.1.0] [--local <kest checkout>]
+  kest new <name> [--package com.acme] [--template api|worker|microservice] [--orm postgres|mysql|mongo] [--build gradle|maven] [--repo jitpack|github|local] [--kest-version 2.2.0] [--local <kest checkout>]
       Creates a project: Gradle build, an AppModule, a first controller, config and tests' place.
   kest generate <schematic> <name> [--path <dir>] [--no-update-module]    (alias: g)
       Writes a file from a template, and adds it to the nearest @Module like `nest g` does.
