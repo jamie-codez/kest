@@ -94,9 +94,10 @@ class Generator(private val root: File) {
      * exactly what the application resolves (a `mavenLocal()` or a private repository included).
      */
     private fun libraryBuild(appBuild: String): String {
-        val version = Regex("(?:io\\.kest\\.framework|com\\.github\\.jamie-codez\\.kest):bom:([^\"\\s)]+)").find(appBuild)?.groupValues?.get(1)
-            ?: (Main::class.java.`package`.implementationVersion ?: "0.1.0-SNAPSHOT")
+        // The application's BOM coordinate is already in its source's form (a tag keeps its v, a local publish keeps its version), so the library reuses it as written
         val source = KestSource.inBuild(appBuild)
+        val bom = Regex("(?:io\\.kest\\.framework|com\\.github\\.jamie-codez\\.kest):bom:[^\"\\s)]+").find(appBuild)?.value
+            ?: source.coordinate("bom", Main::class.java.`package`.implementationVersion ?: "0.1.0-SNAPSHOT")
         val repositories = repositoriesBlock(appBuild) ?: "repositories {\n    mavenCentral()\n}"
         return listOf(
             "plugins {",
@@ -109,9 +110,9 @@ class Generator(private val root: File) {
             "kotlin { jvmToolchain(21) }",
             "",
             "dependencies {",
-            "    implementation(platform(\"${source.coordinate("bom", version)}\"))",
+            "    implementation(platform(\"$bom\"))",
             "    implementation(\"${source.group}:core\")",
-            "    ksp(platform(\"${source.coordinate("bom", version)}\"))   // the BOM must be applied to ksp as well",
+            "    ksp(platform(\"$bom\"))   // the BOM must be applied to ksp as well",
             "    ksp(\"${source.group}:processor\")",
             "}",
             "",

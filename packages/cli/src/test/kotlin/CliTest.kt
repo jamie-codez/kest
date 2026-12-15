@@ -62,6 +62,32 @@ class CliTest {
         assertFailsWith<CliException> { project("--repo", "jitpack", "--kest-version", "0.1.0-SNAPSHOT") }
     }
 
+    @Test fun `a tag is read as its release, and each source writes the release in its own form`() {
+        val gh = File(project("--repo", "github", "--kest-version", "v2.2.0"), "build.gradle.kts").readText()
+        assertTrue("implementation(platform(\"io.kest.framework:bom:2.2.0\"))" in gh, "GitHub Packages publishes without the tag's v")
+        val jit = File(project("--kest-version", "v2.2.0"), "build.gradle.kts").readText()
+        assertTrue("implementation(platform(\"com.github.jamie-codez.kest:bom:v2.2.0\"))" in jit, "JitPack builds the tag")
+    }
+
+    @Test fun `a local publish keeps the version it was published with, even with a leading v`() {
+        val build = File(project("--repo", "local", "--kest-version", "v2.2.0-SNAPSHOT"), "build.gradle.kts").readText()
+        assertTrue("implementation(platform(\"io.kest.framework:bom:v2.2.0-SNAPSHOT\"))" in build, "mavenLocal holds the version the checkout published")
+    }
+
+    @Test fun `a library in a prefixed local publish names the application's BOM for both configurations`() {
+        val p = project("--repo", "local", "--kest-version", "v2.2.0-SNAPSHOT")
+        gen(p, "library", "billing-core")
+        val lib = File(p, "libs/billing-core/build.gradle.kts").readText()
+        assertEquals(2, Regex("io\\.kest\\.framework:bom:v2\\.2\\.0-SNAPSHOT").findAll(lib).count(), "implementation and ksp use the published BOM")
+        assertFalse("bom:2.2.0-SNAPSHOT" in lib, "the prefix is not stripped")
+    }
+
+    @Test fun `--local is refused with another source, since the checkout names its own artifacts`() {
+        val checkout = createTempDirectory("kest-checkout").toFile().also { it.deleteOnExit() }
+        assertFailsWith<CliException> { project("--local", checkout.path, "--repo", "jitpack") }
+        assertFailsWith<CliException> { project("--local", checkout.path, "--repo", "github") }
+    }
+
     @Test fun `generate writes the file and adds it to the nearest module`() {
         val p = project()
         val app = File(p, "src/main/kotlin/com/acme/shop/AppModule.kt")
