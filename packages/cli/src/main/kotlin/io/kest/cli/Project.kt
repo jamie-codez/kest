@@ -13,15 +13,19 @@ object Project {
         if (template !in setOf("api", "worker", "microservice")) fail("--template must be api, worker or microservice")
         val orm = o.flag("orm")
         if (orm != null && orm !in setOf("postgres", "mysql", "mongo")) fail("--orm must be postgres, mysql or mongo")
-        val version = o.flag("kest-version") ?: (Main::class.java.`package`.implementationVersion ?: "0.1.0-SNAPSHOT")      // the CLI's own version: a project starts on the release it was made with
+        // the CLI's own version: a project starts on the release it was made with. A JitPack CLI reports its tag (v2.2.0); the release is 2.2.0, and each source writes it in its own form
+        val version = (o.flag("kest-version") ?: (Main::class.java.`package`.implementationVersion ?: "0.1.0-SNAPSHOT")).removePrefix("v")
         // JitPack by default; --repo github for GitHub Packages, --repo local for a publishToMavenLocal checkout.
-        // A --local checkout is a composite build, which substitutes by the checkout's own group (io.kest.framework).
+        // A --local checkout is a composite build, which substitutes by the checkout's own group (io.kest.framework), so no other source applies.
         // A snapshot is not a JitPack tag, so a snapshot CLI (a source build) takes its artifacts from mavenLocal.
         val source = when {
+            o.flag("local") != null -> {
+                if (o.flag("repo") != null) fail("--local builds against the checkout's own io.kest.framework artifacts: drop --repo")
+                KestSource.GITHUB
+            }
             o.flag("repo") != null -> KestSource.of(o.flag("repo")).also {
                 if (it == KestSource.JITPACK && version.endsWith("SNAPSHOT")) fail("$version is a snapshot, not a JitPack tag: use --repo local after ./gradlew publishToMavenLocal")
             }
-            o.flag("local") != null -> KestSource.GITHUB
             version.endsWith("SNAPSHOT") -> KestSource.LOCAL
             else -> KestSource.JITPACK
         }
