@@ -9,7 +9,7 @@ NestJS has `@Render('index')` and template engines such as Handlebars. Kest has 
 
 ```kotlin
 // build.gradle.kts
-implementation("io.kest.framework:views")
+implementation("com.github.jamie-codez.kest:views")
 
 Kest.run<AppModule> {
     import(ViewsModule.forRoot {
@@ -56,10 +56,10 @@ The model may be a map or any object; an object's getters or Kotlin properties b
 ## FreeMarker and Thymeleaf
 
 ```kotlin
-implementation("io.kest.framework:views-freemarker")      // templates/*.ftl
+implementation("com.github.jamie-codez.kest:views-freemarker")      // templates/*.ftl
 import(ViewsModule.forRoot { engine = FreeMarkerEngine("templates") })
 
-implementation("io.kest.framework:views-thymeleaf")       // templates/*.html with th:text, th:each...
+implementation("com.github.jamie-codez.kest:views-thymeleaf")       // templates/*.html with th:text, th:each...
 import(ViewsModule.forRoot { engine = ThymeleafEngine("templates") })
 ```
 

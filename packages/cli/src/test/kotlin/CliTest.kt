@@ -13,14 +13,53 @@ class CliTest {
     private fun gen(root: File, schematic: String, name: String, vararg more: String) = Generator(root).generate(schematic, name, null)
 
     @Test fun `new writes a project with a module, main, build file, config and a test`() {
-        val p = project("--orm", "postgres")
+        val p = project("--orm", "postgres", "--kest-version", "2.1.0")
         for (f in listOf("settings.gradle.kts", "build.gradle.kts", ".env", "kest.json", "src/main/kotlin/com/acme/shop/AppModule.kt", "src/main/kotlin/com/acme/shop/Main.kt", "src/main/kotlin/com/acme/shop/Migrations.kt", "src/test/kotlin/com/acme/shop/AppTest.kt"))
             assertTrue(File(p, f).isFile, "$f exists")
         val build = File(p, "build.gradle.kts").readText()
-        assertTrue("io.kest.framework:orm-postgres" in build && "migrationGenerate" in build && "tasks.register<JavaExec>(\"kest\")" in build)
+        assertTrue("com.github.jamie-codez.kest:orm-postgres" in build && "migrationGenerate" in build && "tasks.register<JavaExec>(\"kest\")" in build)
         assertTrue(build.indexOf("val kestCli") < build.indexOf("add(\"kestCli\""), "the configuration is declared before it is used")
         assertFailsWith<CliException> { Project.create(p, "shop", Options.parse(emptyList())) }          // not empty
         assertFailsWith<CliException> { project("--template", "nonsense") }
+    }
+
+    @Test fun `new resolves Kest from JitPack by default, and from GitHub Packages with --repo github`() {
+        val jit = File(project("--kest-version", "2.1.0"), "build.gradle.kts").readText()
+        assertTrue("maven { url = uri(\"https://jitpack.io\") }" in jit, "JitPack is the repository")
+        assertTrue("implementation(platform(\"com.github.jamie-codez.kest:bom:v2.1.0\"))" in jit, "the tag of the release is the version")
+        assertTrue("io.kest.framework" !in jit && "maven.pkg.github.com" !in jit, "no GitHub Packages line without --repo github")
+
+        val gh = File(project("--repo", "github", "--kest-version", "2.1.0"), "build.gradle.kts").readText()
+        assertTrue("https://maven.pkg.github.com/jamie-codez/kest" in gh && "implementation(platform(\"io.kest.framework:bom:2.1.0\"))" in gh, "GitHub Packages with its own coordinates")
+        assertTrue("jitpack" !in gh, "no JitPack line with --repo github")
+        assertFailsWith<CliException> { project("--repo", "nowhere") }
+    }
+
+    @Test fun `a local checkout is built against its own group, not JitPack's`() {
+        val checkout = createTempDirectory("kest-checkout").toFile().also { it.deleteOnExit() }
+        val build = File(project("--local", checkout.path), "build.gradle.kts").readText()
+        assertTrue("implementation(\"io.kest.framework:core\")" in build && "jitpack" !in build, "a composite build substitutes by the checkout's group")
+    }
+
+    @Test fun `a Maven project resolves Kest from the same source`() {
+        val pom = File(project("--build", "maven", "--kest-version", "2.1.0"), "pom.xml").readText()
+        assertTrue("<repository><id>jitpack.io</id><url>https://jitpack.io</url></repository>" in pom)
+        assertTrue("<kest.version>v2.1.0</kest.version>" in pom)
+        assertTrue("<groupId>com.github.jamie-codez.kest</groupId><artifactId>bom</artifactId>" in pom)
+    }
+
+    @Test fun `a snapshot CLI resolves Kest from mavenLocal under the checkout's own group`() {
+        val build = File(project("--kest-version", "0.1.0-SNAPSHOT"), "build.gradle.kts").readText()
+        assertTrue("implementation(platform(\"io.kest.framework:bom:0.1.0-SNAPSHOT\"))" in build, "the checkout's group and version")
+        assertTrue("mavenLocal()" in build && "jitpack" !in build && "maven.pkg.github.com" !in build, "no remote repository for a local publish")
+
+        val pom = File(project("--build", "maven", "--kest-version", "0.1.0-SNAPSHOT"), "pom.xml").readText()
+        assertTrue("<groupId>io.kest.framework</groupId><artifactId>bom</artifactId>" in pom && "<kest.version>0.1.0-SNAPSHOT</kest.version>" in pom, "the Maven coordinates of the checkout")
+        assertTrue("maven.pkg.github.com" !in pom && "jitpack" !in pom, "Maven reads ~/.m2 with no remote repository entry")
+    }
+
+    @Test fun `a snapshot is refused for JitPack, which builds release tags only`() {
+        assertFailsWith<CliException> { project("--repo", "jitpack", "--kest-version", "0.1.0-SNAPSHOT") }
     }
 
     @Test fun `generate writes the file and adds it to the nearest module`() {
@@ -63,7 +102,7 @@ class CliTest {
         File(p, "src/main/kotlin/com/acme/shop/AppModule.kt").readText().let { m -> assertTrue(Regex("controllers\\s*=\\s*\\[[^\\]]*ChatRoomGateway::class").containsMatchIn(m) && Regex("controllers\\s*=\\s*\\[[^\\]]*OrderResolver::class").containsMatchIn(m), "both are listed under controllers: $m") }
         gen(p, "entity", "product"); assertTrue("@Entity(\"product\")" in File(p, "src/main/kotlin/com/acme/shop/product/Product.kt").readText())
         File(p, "settings.gradle.kts").appendText("")
-        val lib = gen(p, "library", "billing-core"); assertTrue(File(p, "libs/billing-core/build.gradle.kts").isFile && lib.any { it == "UPDATE settings.gradle.kts" }); assertTrue("include(\":libs:billing-core\")" in File(p, "settings.gradle.kts").readText())
+        val lib = gen(p, "library", "billing-core"); assertTrue(File(p, "libs/billing-core/build.gradle.kts").isFile && lib.any { it == "UPDATE settings.gradle.kts" }); assertTrue("include(\":libs:billing-core\")" in File(p, "settings.gradle.kts").readText()); assertTrue("implementation(project(\":libs:billing-core\"))" in File(p, "build.gradle.kts").readText(), "a JitPack app depends on its library")
         assertFailsWith<CliException> { gen(p, "nothing", "x") }
         assertEquals("OrderLines", Names("order-lines").pascal); assertEquals("order-lines", Names("OrderLines").kebab); assertEquals("Category", Names("categories").singular); assertEquals("Order", Names("orders").singular)
     }

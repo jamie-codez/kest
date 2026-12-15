@@ -1,8 +1,10 @@
 # JitPack builds the artifacts when someone asks for a tag: https://jitpack.io/#jamie-codez/kest
-# It serves them under com.github.<user>, so the build takes that group ($GROUP) and the tag as its version ($VERSION).
+# JitPack serves a multi-module repo under com.github.<user>.<repo>, and the tag as its version ($VERSION).
+# The build takes that same group, so the BOM's constraints and each module's POM name the coordinates JitPack serves.
+# (The BOM once used $GROUP, com.github.<user>, and its constraints matched no module.)
 # Tests are skipped: they need real databases and brokers, which JitPack does not run.
 before_install:
   - sdk install java 21-open
   - sdk use java 21-open
 install:
-  - ./gradlew publishToMavenLocal -Pgroup=$GROUP -Pversion=$VERSION -x test --console=plain
+  - ./gradlew publishToMavenLocal -Pgroup=com.github.jamie-codez.kest -Pversion=$VERSION -x test --console=plain

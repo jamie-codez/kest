@@ -13,8 +13,11 @@ dependencies {
 }
 tasks.test { useJUnitPlatform() }
 
-// the plugin descriptor carries the plugin's own version, so Maven can match it to the artifact
+// the plugin descriptor carries the plugin's own group and version, so Maven can match them to the artifact it resolved
 tasks.processResources {
     inputs.property("version", project.version.toString())
-    filesMatching("META-INF/maven/plugin.xml") { filter { it.replace("@VERSION@", project.version.toString()) } }
+    inputs.property("group", project.group.toString())
+    filesMatching("META-INF/maven/plugin.xml") {
+        filter { it.replace("@VERSION@", project.version.toString()).replace("@GROUP@", project.group.toString()) }
+    }
 }

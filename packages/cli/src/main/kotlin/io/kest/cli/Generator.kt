@@ -94,8 +94,9 @@ class Generator(private val root: File) {
      * exactly what the application resolves (a `mavenLocal()` or a private repository included).
      */
     private fun libraryBuild(appBuild: String): String {
-        val version = Regex("io\\.kest\\.framework:bom:([^\"\\s)]+)").find(appBuild)?.groupValues?.get(1)
+        val version = Regex("(?:io\\.kest\\.framework|com\\.github\\.jamie-codez\\.kest):bom:([^\"\\s)]+)").find(appBuild)?.groupValues?.get(1)
             ?: (Main::class.java.`package`.implementationVersion ?: "0.1.0-SNAPSHOT")
+        val source = KestSource.inBuild(appBuild)
         val repositories = repositoriesBlock(appBuild) ?: "repositories {\n    mavenCentral()\n}"
         return listOf(
             "plugins {",
@@ -108,10 +109,10 @@ class Generator(private val root: File) {
             "kotlin { jvmToolchain(21) }",
             "",
             "dependencies {",
-            "    implementation(platform(\"io.kest.framework:bom:$version\"))",
-            "    implementation(\"io.kest.framework:core\")",
-            "    ksp(platform(\"io.kest.framework:bom:$version\"))   // the BOM must be applied to ksp as well",
-            "    ksp(\"io.kest.framework:processor\")",
+            "    implementation(platform(\"${source.coordinate("bom", version)}\"))",
+            "    implementation(\"${source.group}:core\")",
+            "    ksp(platform(\"${source.coordinate("bom", version)}\"))   // the BOM must be applied to ksp as well",
+            "    ksp(\"${source.group}:processor\")",
             "}",
             "",
         ).joinToString("\n")
@@ -148,7 +149,8 @@ class Generator(private val root: File) {
             // the application uses it
             val build = File(root, "build.gradle.kts")
             if (build.isFile) {
-                val t = build.readText(); val a = Regex("^(\\s*)ksp\\(\"io\\.kest\\.framework:processor\"\\)", RegexOption.MULTILINE).find(t)
+                val t = build.readText(); val group = KestSource.inBuild(t).group
+                val a = Regex("^(\\s*)ksp\\(\"${Regex.escape(group)}:processor\"\\)", RegexOption.MULTILINE).find(t)
                 if (a != null) { build.writeText(t.substring(0, a.range.first) + "${a.groupValues[1]}implementation(project(\":libs:${n.kebab}\"))\n" + t.substring(a.range.first)); log += "UPDATE build.gradle.kts" }
             }
             log += "Add ${n.pascal}Module::class to the imports of your AppModule (import ${n.lower}.${n.pascal}Module)."
@@ -168,14 +170,15 @@ class Generator(private val root: File) {
         return log
     }
 
-    /** Adds `implementation("io.kest.framework:<artifact>")` to the build file for what the generated code imports, when it is not there yet. */
+    /** Adds `implementation("<group>:<artifact>")` to the build file for what the generated code imports, when it is not there yet. The group is the one the build already uses. */
     private fun addDependencies(artifacts: List<String>, log: MutableList<String>) {
         val build = File(root, "build.gradle.kts").takeIf { it.isFile } ?: return
         var text = build.readText(); var changed = false
+        val group = KestSource.inBuild(text).group
         for (a in artifacts) {
-            if (text.contains("io.kest.framework:$a\"")) continue
-            val anchor = Regex("^(\\s*)ksp\\(\"io\\.kest\\.framework:processor\"\\)", RegexOption.MULTILINE).find(text) ?: continue
-            text = text.substring(0, anchor.range.first) + "${anchor.groupValues[1]}implementation(\"io.kest.framework:$a\")\n" + text.substring(anchor.range.first); changed = true
+            if (text.contains("$group:$a\"")) continue
+            val anchor = Regex("^(\\s*)ksp\\(\"${Regex.escape(group)}:processor\"\\)", RegexOption.MULTILINE).find(text) ?: continue
+            text = text.substring(0, anchor.range.first) + "${anchor.groupValues[1]}implementation(\"$group:$a\")\n" + text.substring(anchor.range.first); changed = true
         }
         if (changed) { build.writeText(text); log += "UPDATE build.gradle.kts" }
     }

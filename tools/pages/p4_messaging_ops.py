@@ -20,7 +20,7 @@ REDIS_ADAPTER = '''
 With more than one instance behind a load balancer, `server.broadcast(...)` and `server.to("room").emit(...)` only reach the clients connected to **that** instance. Attach an adapter and they reach every instance:
 
 ```kotlin
-// build.gradle.kts: implementation("io.kest.framework:websocket-redis")
+// build.gradle.kts: implementation("com.github.jamie-codez.kest:websocket-redis")
 val app = Kest.run<AppModule>()
 app.http(adapter) { useWebSockets() }
 app.get<WsServer>().useAdapter(RedisWsAdapter("redis.internal", 6379))

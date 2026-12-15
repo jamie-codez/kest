@@ -31,7 +31,8 @@ kest new shop --package com.acme.shop --orm postgres
 | `--package` | Base package (default `app.<name>`) |
 | `--template` | `api` (HTTP, the default), `worker` (no HTTP: queues, schedules, events) or `microservice` |
 | `--orm` | `postgres`, `mysql` or `mongo`: adds the ORM, a database connection in `Main.kt`, and for SQL a migrations entry point |
-| `--kest-version` | Version of the framework to depend on |
+| `--repo` | Where Kest comes from: `jitpack` (the default, no token) or `github` (GitHub Packages, which needs a token) |
+| `--kest-version` | Release to depend on, such as `2.1.0` (JitPack builds the `v2.1.0` tag). A snapshot version is not a tag, so pin a release or use `--local` |
 | `--local <path>` | Build against a checkout of Kest instead of a published version (a composite build) |
 
 What it writes:
