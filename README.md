@@ -21,14 +21,14 @@ Other ways to install, and starting a project with plain Gradle or in Java: see 
 // build.gradle.kts of your app
 plugins { id("com.google.devtools.ksp") }
 dependencies {
-    implementation(platform("io.kest.framework:bom:<version>"))   // one version for everything
-    implementation("io.kest.framework:core")
-    implementation("io.kest.framework:http-server")
-    implementation("io.kest.framework:http-server-netty")         // HTTP engine (or http-server-jdk for tests)
-    implementation("io.kest.framework:json-kotlinx")              // or json-jackson
-    implementation("io.kest.framework:validation")
-    ksp(platform("io.kest.framework:bom:<version>"))        // the BOM must be applied to ksp too
-    ksp("io.kest.framework:processor")                            // once; serves every package
+    implementation(platform("com.github.jamie-codez.kest:bom:v2.1.0"))   // one version for everything
+    implementation("com.github.jamie-codez.kest:core")
+    implementation("com.github.jamie-codez.kest:http-server")
+    implementation("com.github.jamie-codez.kest:http-server-netty")         // HTTP engine (or http-server-jdk for tests)
+    implementation("com.github.jamie-codez.kest:json-kotlinx")              // or json-jackson
+    implementation("com.github.jamie-codez.kest:validation")
+    ksp(platform("com.github.jamie-codez.kest:bom:v2.1.0"))        // the BOM must be applied to ksp too
+    ksp("com.github.jamie-codez.kest:processor")                            // once; serves every package
 }
 ```
 
@@ -92,8 +92,8 @@ Promote changes with merges: `main` → `dev` → `prod`. The version comes from
 
 Where the artifacts are:
 
-- **GitHub Packages** (Maven): every package and the BOM. GitHub Packages still returns an error to anonymous requests, so it needs a token with `read:packages`. The token steps are commented out in the installation docs. **JitPack** (`https://jitpack.io/#jamie-codez/kest`) needs no token.
-- **JitPack**: `https://jitpack.io/#jamie-codez/kest` builds a tag when someone asks for it, using `jitpack.yml`. It only works while the repository is public.
+- **JitPack** (the default for generated projects): `https://jitpack.io/#jamie-codez/kest` builds a release tag when someone asks for it, using `jitpack.yml`. It needs no token and works while the repository is public. Coordinates are `com.github.jamie-codez.kest:<module>:v<version>`.
+- **GitHub Packages** (Maven): every package and the BOM, under `io.kest.framework`. It returns an error to anonymous requests, so it needs a token with `read:packages`. `kest new --repo github` sets it up.
 - **Maven Central**: not yet. It needs artifact signing, the Central Portal publishing flow and real javadocs (Dokka).
 - **The `kest` CLI**: zip and tar on every GitHub release, plus `install.sh`.
 

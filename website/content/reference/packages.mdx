@@ -3,7 +3,7 @@ title: "Package catalogue"
 description: "Every published artifact, what it does, and its NestJS counterpart."
 ---
 
-All packages share one version through the `bom`. Add the processor once (`ksp("io.kest.framework:processor")`) and it serves them all.
+All packages share one version through the `bom`. Add the processor once (`ksp("com.github.jamie-codez.kest:processor")`) and it serves them all.
 
 ## Add the packages you need
 
@@ -11,14 +11,14 @@ Import the `bom` once, then add the packages you use without versions. The proce
 
 ```kotlin
 dependencies {
-    implementation(platform("io.kest.framework:bom:<version>"))
-    implementation("io.kest.framework:http-server-netty")      // the engine
-    implementation("io.kest.framework:json-jackson")           // JSON
-    implementation("io.kest.framework:validation")             // constraints and ValidationPipe
-    implementation("io.kest.framework:orm-postgres")           // only if you use the database
+    implementation(platform("com.github.jamie-codez.kest:bom:v2.1.0"))
+    implementation("com.github.jamie-codez.kest:http-server-netty")      // the engine
+    implementation("com.github.jamie-codez.kest:json-jackson")           // JSON
+    implementation("com.github.jamie-codez.kest:validation")             // constraints and ValidationPipe
+    implementation("com.github.jamie-codez.kest:orm-postgres")           // only if you use the database
 
-    ksp(platform("io.kest.framework:bom:<version>"))
-    ksp("io.kest.framework:processor")
+    ksp(platform("com.github.jamie-codez.kest:bom:v2.1.0"))
+    ksp("com.github.jamie-codez.kest:processor")
 }
 ```
 
