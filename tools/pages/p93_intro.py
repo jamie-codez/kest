@@ -43,13 +43,13 @@ cd shop && gradle wrapper && ./gradlew run
 plugins { id("com.google.devtools.ksp") }
 
 dependencies {
-    implementation(platform("com.github.jamie-codez.kest:bom:v2.1.0"))   // one version for every package
+    implementation(platform("com.github.jamie-codez.kest:bom:v2.2.0"))   // one version for every package
     implementation("com.github.jamie-codez.kest:core")
     implementation("com.github.jamie-codez.kest:http-server")
     implementation("com.github.jamie-codez.kest:http-server-netty")         // the web server engine (or http-server-jdk)
     implementation("com.github.jamie-codez.kest:json-kotlinx")              // turns JSON into objects and back (or json-jackson)
     implementation("com.github.jamie-codez.kest:validation")
-    ksp(platform("com.github.jamie-codez.kest:bom:v2.1.0"))        // the BOM must be applied to ksp too
+    ksp(platform("com.github.jamie-codez.kest:bom:v2.2.0"))        // the BOM must be applied to ksp too
     ksp("com.github.jamie-codez.kest:processor")                            // once; it serves every package
 }
 ```
