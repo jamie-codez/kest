@@ -3,7 +3,7 @@ title: "Install the framework"
 description: "What to install, which version to pin, and how a new application gets the Kest packages from JitPack (no token) or GitHub Packages."
 ---
 
-This page takes you from an empty machine to a running Kest application. The documentation is at **https://kest.rokenite.com**. The current release is **2.1.0**. Pin it: a Kest project that does not name a version is pinned to an unreleased snapshot.
+This page takes you from an empty machine to a running Kest application. The documentation is at **https://kest.rokenite.com**. The current release is **2.2.0**. Pin it: a Kest project that does not name a version is pinned to an unreleased snapshot.
 
 ## 1. What you need
 
@@ -28,7 +28,7 @@ kest version
 To install a specific release, set `KEST_VERSION`:
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/jamie-codez/kest/main/install.sh | KEST_VERSION=2.1.0 bash
+curl -fsSL https://raw.githubusercontent.com/jamie-codez/kest/main/install.sh | KEST_VERSION=2.2.0 bash
 ```
 
 The [install page](/docs/cli/install) covers updating and removing the tool.
@@ -36,7 +36,7 @@ The [install page](/docs/cli/install) covers updating and removing the tool.
 ## 3. Create an application, pinned to a version
 
 ```bash
-kest new shop --package com.acme.shop --kest-version 2.1.0
+kest new shop --package com.acme.shop --kest-version 2.2.0
 cd shop
 ```
 
@@ -46,12 +46,12 @@ The generated `build.gradle.kts` imports the framework's bill of materials, so e
 
 ```kotlin
 dependencies {
-    implementation(platform("com.github.jamie-codez.kest:bom:v2.1.0"))
+    implementation(platform("com.github.jamie-codez.kest:bom:v2.2.0"))
     implementation("com.github.jamie-codez.kest:core")
     implementation("com.github.jamie-codez.kest:http-server")
     implementation("com.github.jamie-codez.kest:http-server-netty")
     implementation("com.github.jamie-codez.kest:json-jackson")
-    ksp(platform("com.github.jamie-codez.kest:bom:v2.1.0"))     // the BOM must be applied to ksp as well
+    ksp(platform("com.github.jamie-codez.kest:bom:v2.2.0"))     // the BOM must be applied to ksp as well
     ksp("com.github.jamie-codez.kest:processor")
 }
 ```
@@ -62,7 +62,7 @@ The `ksp` lines are what generate the module wiring at compile time. Leave them 
 
 Generated projects get Kest from **JitPack**. JitPack needs no token and no account. It builds each release tag the first time someone asks for it, so the first build of a new version can take several minutes. Watch its build log on the [JitPack page](https://jitpack.io/#jamie-codez/kest) if a dependency does not resolve at once.
 
-The build needs the JitPack repository. The coordinates are the group `com.github.jamie-codez.kest`, the module name, and the version. The version is the release tag, so it keeps its `v` (`v2.1.0`), and the BOM sets it for every module:
+The build needs the JitPack repository. The coordinates are the group `com.github.jamie-codez.kest`, the module name, and the version. The version is the release tag, so it keeps its `v` (`v2.2.0`), and the BOM sets it for every module:
 
 ```kotlin
 repositories {

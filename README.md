@@ -21,13 +21,13 @@ Other ways to install, and starting a project with plain Gradle or in Java: see 
 // build.gradle.kts of your app
 plugins { id("com.google.devtools.ksp") }
 dependencies {
-    implementation(platform("com.github.jamie-codez.kest:bom:v2.1.0"))   // one version for everything
+    implementation(platform("com.github.jamie-codez.kest:bom:v2.2.0"))   // one version for everything
     implementation("com.github.jamie-codez.kest:core")
     implementation("com.github.jamie-codez.kest:http-server")
     implementation("com.github.jamie-codez.kest:http-server-netty")         // HTTP engine (or http-server-jdk for tests)
     implementation("com.github.jamie-codez.kest:json-kotlinx")              // or json-jackson
     implementation("com.github.jamie-codez.kest:validation")
-    ksp(platform("com.github.jamie-codez.kest:bom:v2.1.0"))        // the BOM must be applied to ksp too
+    ksp(platform("com.github.jamie-codez.kest:bom:v2.2.0"))        // the BOM must be applied to ksp too
     ksp("com.github.jamie-codez.kest:processor")                            // once; serves every package
 }
 ```
