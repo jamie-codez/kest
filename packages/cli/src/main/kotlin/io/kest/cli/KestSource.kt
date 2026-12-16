@@ -11,7 +11,7 @@ enum class KestSource(val group: String) {
     LOCAL("io.kest.framework");
 
     /**
-     * The version as this source names it. A JitPack build is a git tag, so release 2.1.0 is `v2.1.0`; GitHub Packages publishes a release without the tag's `v`;
+     * The version as this source names it. A JitPack build is a git tag, so release 2.2.0 is `v2.2.0`; GitHub Packages publishes a release without the tag's `v`;
      * mavenLocal holds whatever version the checkout was published with, so it is passed through unchanged.
      */
     fun versionOf(version: String): String = when (this) {
