@@ -94,6 +94,15 @@ interface CrudRepository<T : Any, ID : Any> {
     /** One page of every row, as a [Projection] of [columns], with the total. */
     fun findAll(pageable: io.kest.core.Pageable, columns: List<String>): io.kest.core.Page<Projection<T>> = findProjectedPage(Query(select = columns), pageable)
 
+    // Typed column selection: the same as the string forms, but a misspelt or renamed property does not compile.
+    // `repo.findAll(Account::name, Account::email)` reads the columns of those two properties.
+    /** Every row as a [Projection] of the given properties. */
+    fun findAll(vararg columns: kotlin.reflect.KProperty1<T, *>): List<Projection<T>> = findAll(columns.map { it.name })
+    /** The row with [id] as a [Projection] of the given properties, or null. */
+    fun findById(id: ID, vararg columns: kotlin.reflect.KProperty1<T, *>): Projection<T>? = findById(id, columns.map { it.name })
+    /** One page of every row, as a [Projection] of the given properties, with the total. */
+    fun findAll(pageable: io.kest.core.Pageable, vararg columns: kotlin.reflect.KProperty1<T, *>): io.kest.core.Page<Projection<T>> = findAll(pageable, columns.map { it.name })
+
     /**
      * Bulk `UPDATE ... SET ... WHERE` on the rows matching [query], with [set] assignments (see `updateWhere { }`). Soft-deleted rows are left alone.
      * A `@Version` is neither checked nor bumped, and entities are not loaded, so use it for set-based changes, not to save an entity.
