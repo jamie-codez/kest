@@ -1,3 +1,10 @@
+## [2.2.1](https://github.com/jamie-codez/kest/compare/v2.2.0...v2.2.1) (2026-12-22)
+
+### Bug Fixes
+
+* **build:** the javadoc jar copies Dokka's output once ([8e902f0](https://github.com/jamie-codez/kest/commit/8e902f0fdeb3ee74ca63f494619fe0155c6ecc82))
+* **schedule:** arm each cron fire from its own boundary ([e7e7611](https://github.com/jamie-codez/kest/commit/e7e7611e17c38a43b1380b361bebca74273d29fa))
+
 ## [2.2.0](https://github.com/jamie-codez/kest/compare/v2.1.0...v2.2.0) (2026-12-15)
 
 ### Features
