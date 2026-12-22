@@ -2,7 +2,6 @@
 title: "Pre-request hooks"
 description: "Run something before every message."
 ---
-{/* gen-pages */}
 
 Anything that must happen **before the handler** is a [guard](/docs/microservices/guards), [pipe](/docs/microservices/pipes) or [interceptor](/docs/microservices/interceptors): they all run on message handlers. For work around **every** message, register an interceptor (or guard or pipe) for the whole service instead of repeating it on each handler:
 

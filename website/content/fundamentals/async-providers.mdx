@@ -2,7 +2,6 @@
 title: "Asynchronous providers"
 description: "Wait for a connection or a download before the application starts."
 ---
-{/* gen-pages */}
 
 Some things must be **ready before the first request**: a database pool, a remote configuration, a search client that connects over the network, a cache warm-up. If you build them in a normal constructor you either block, or hand out half-ready objects. An **asynchronous provider** is built with a future (or a `suspend` block); the container **waits for it while starting**, so every class that depends on it receives the finished value.
 

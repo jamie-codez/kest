@@ -2,7 +2,6 @@
 title: "Guards"
 description: "Decide whether a request may reach a handler."
 ---
-{/* gen-pages */}
 
 A guard answers one question: *may this caller use this handler?* It runs after middleware and before pipes and the handler. Return `true` to continue; throw `UnauthorizedException` (401) or `ForbiddenException` (403), or return `false` (403).
 

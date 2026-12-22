@@ -2,7 +2,6 @@
 title: "Server-Sent Events"
 description: "Stream live events to a browser: the server, the EventSource client, and connecting and disconnecting."
 ---
-{/* gen-pages */}
 
 Normally the browser asks and the server answers. With **Server-Sent Events (SSE)** the browser opens **one** request and the server keeps it open, sending a message **whenever it likes**: a progress bar, live prices, a notification feed. It is simpler than a WebSocket when data flows only **server to browser**, and it reconnects by itself if the connection drops.
 

@@ -28,9 +28,7 @@ def page(slug, title, desc, body):
     for a, b in REWRITE: body = body.replace(a, b)
     path = os.path.join(ROOT, slug + ".mdx"); os.makedirs(os.path.dirname(path), exist_ok=True)
     if os.path.exists(path):
-        old = open(path).read()
-        if MARK not in old and "generated-stub" not in old:
-            return False   # hand-written: never overwrite
+        return False   # written already: a page is hand-written from then on, never overwritten
     open(path, "w").write(f"---\ntitle: {json.dumps(title)}\ndescription: {json.dumps(desc)}\n---\n{MARK}\n\n{body.strip()}\n")
     return True
 

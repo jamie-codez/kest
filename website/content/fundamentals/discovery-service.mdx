@@ -2,7 +2,6 @@
 title: "Discovery service"
 description: "Find every method marked with an annotation, so you can build your own framework features."
 ---
-{/* gen-pages */}
 
 Many features are really "**find everything marked with X and do something with it**": run every `@Cron` method on a schedule, subscribe every `@OnEvent` method to the event bus, register every `@McpTool` as a tool. NestJS calls the finder `DiscoveryService`. In Kest it is `Container.methodsWith<A>()` and `classesWith<A>()`.
 

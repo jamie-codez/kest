@@ -1,8 +1,5 @@
 import os
 from gen_pages_lib import *
-for slug in ["getting-started", "core/modules"]:
-    f = os.path.join(ROOT, slug + ".mdx")
-    if os.path.exists(f) and MARK not in open(f).read(): os.remove(f)
 
 page("getting-started", "First steps", "Build and run your first Kest application, and understand every piece of it.", '''
 ## What is Kest?

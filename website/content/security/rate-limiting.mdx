@@ -2,7 +2,6 @@
 title: "Rate limiting"
 description: "Limit how often one caller may ask, to stop abuse and protect your server."
 ---
-{/* gen-pages */}
 
 **Rate limiting** says *"at most N requests per minute from this caller"*. It stops password guessing on the login route, scrapers, a buggy client in a retry loop, and one heavy user starving everyone else. In NestJS this is `@nestjs/throttler`.
 
