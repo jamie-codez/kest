@@ -23,33 +23,28 @@ class CliTest {
         assertFailsWith<CliException> { project("--template", "nonsense") }
     }
 
-    @Test fun `new logs every request and reads the port from configuration, in both build tools`() {
+    @Test fun `new logs every request with a project-owned interceptor, and reads the port from configuration, in both build tools`() {
         for (build in listOf("gradle", "maven")) {
-            val p = project("--build", build, "--kest-version", "2.3.0")
-            val main = File(p, "src/main/kotlin/com/acme/shop/Main.kt").readText()
-            assertTrue("useInterceptors(LoggingInterceptor::class)" in main, "$build: request logs are on out of the box")
-            assertTrue("getAs<Int>(\"PORT\", 8080)" in main, "$build: PORT comes from the environment or .env")
-            assertTrue("LoggingInterceptor" in File(p, "README.md").readText(), "$build: the README says how to turn request logs off")
+            // any pinned release, a checkout and a snapshot all get the same project-owned log
+            for (version in listOf("2.2.1", "2.3.0", "0.1.0-SNAPSHOT")) {
+                val p = project("--build", build, "--kest-version", version)
+                val main = File(p, "src/main/kotlin/com/acme/shop/Main.kt").readText()
+                val log = File(p, "src/main/kotlin/com/acme/shop/RequestLog.kt").readText()
+                assertTrue("useInterceptors(RequestLog())" in main, "$build/$version: the project registers its own request log")
+                assertFalse("LoggingInterceptor" in main, "$build/$version: the framework's interceptor is not used, so its release does not matter")
+                assertTrue("class RequestLog : Interceptor" in log, "$build/$version: RequestLog.kt is generated")
+                assertTrue("package com.acme.shop" in log, "$build/$version: RequestLog.kt is in the application's package")
+                assertTrue("getAs<Int>(\"PORT\", 8080)" in main, "$build/$version: PORT comes from the environment or .env")
+                assertTrue("RequestLog.kt" in File(p, "README.md").readText(), "$build/$version: the README says where the log is")
+            }
         }
     }
 
-    @Test fun `request logs are generated only for a release that escapes logged paths, or a checkout`() {
-        // 2.2.x logs decoded paths without escaping them, so a project pinned to it is generated without the interceptor
-        val off = listOf("2.2.1", "2.2.0", "1.0.0-dev.12")
-        val on = listOf("2.3.0", "2.4.1")
-        for (version in off + on) {
-            val p = project("--kest-version", version)
-            val logged = version in on
-            val main = File(p, "src/main/kotlin/com/acme/shop/Main.kt").readText()
-            assertEquals(logged, "useInterceptors(LoggingInterceptor::class)" in main, "$version: the request log is ${if (logged) "on" else "off"}")
-            assertEquals(logged, "LoggingInterceptor" in File(p, "README.md").readText(), "$version: the README matches")
-            assertTrue("getAs<Int>(\"PORT\", 8080)" in main, "$version: the port is still read from configuration")
-        }
-        val checkout = createTempDirectory("kest-checkout").toFile().also { it.deleteOnExit() }
-        val local = File(project("--local", checkout.path, "--kest-version", "2.2.1"), "src/main/kotlin/com/acme/shop/Main.kt").readText()
-        assertTrue("useInterceptors(LoggingInterceptor::class)" in local, "a Gradle local checkout runs the checkout's code, so its request log is on")
-        val mavenLocal = File(project("--local", checkout.path, "--build", "maven", "--kest-version", "2.2.1"), "src/main/kotlin/com/acme/shop/Main.kt").readText()
-        assertFalse("LoggingInterceptor" in mavenLocal, "a Maven build never reads the checkout, so a pinned 2.2.1 keeps its request log off")
+    @Test fun `the generated request log escapes control characters and line separators in the path`() {
+        val log = File(project(), "src/main/kotlin/com/acme/shop/RequestLog.kt").readText()
+        assertTrue("c == '\\n' -> append(\"\\\\n\")" in log, "a line break is written as an escape")
+        assertTrue("c.code in 0x7f..0x9f || c == '\\u2028' || c == '\\u2029'" in log, "C1 controls and the Unicode separators are escaped")
+        assertFalse("\$" in log, "the generated source has no string templates to get wrong")
     }
 
     @Test fun `new resolves Kest from JitPack by default, and from GitHub Packages with --repo github`() {

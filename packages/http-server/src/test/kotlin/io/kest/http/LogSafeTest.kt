@@ -11,5 +11,7 @@ class LogSafeTest {
         assertEquals("/a\\nFAKE LOG", logSafe("/a\nFAKE LOG"))
         assertEquals("/a\\rb\\tc\\u001b[31m", logSafe("/a\rb\tc\u001b[31m"))
         assertEquals("/x\\u007f", logSafe("/x\u007f"))
+        assertEquals("/a\\u0085b\\u2028c\\u2029d", logSafe("/a\u0085b\u2028c\u2029d"))
+        assertEquals("/x\\u009fy", logSafe("/x\u009fy"))
     }
 }
