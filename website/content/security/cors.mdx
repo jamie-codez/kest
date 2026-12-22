@@ -2,7 +2,6 @@
 title: "CORS"
 description: "Let a web page from one site call your API on another."
 ---
-{/* gen-pages */}
 
 Browsers enforce the **same-origin policy**: a script on `https://app.example.com` may not read responses from `https://api.example.com` (a different **origin**: scheme, host or port differs), unless the API says it is allowed. **CORS** (Cross-Origin Resource Sharing) is how the API says so, with `Access-Control-*` headers. It is a **browser** rule: tools like `curl`, servers and mobile apps ignore it, so CORS protects *users' browsers*, not your API.
 

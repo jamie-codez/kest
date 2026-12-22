@@ -121,12 +121,21 @@ class SchedulerRegistry(private val container: Container) : OnApplicationBootstr
     fun addCron(name: String, expression: String, zone: ZoneId = ZoneId.systemDefault(), allowOverlap: Boolean = false, body: suspend () -> Unit) {
         val schedule = CronSchedule(expression)
         val job = register(name, Job("cron", null, body, allowOverlap))
-        fun arm() {
-            val now = ZonedDateTime.now(zone)
-            val next = schedule.next(now) ?: return
-            job.future = pool.schedule({ if (jobs[name] === job) { run(name, job); arm() } }, java.time.Duration.between(now, next).toMillis().coerceAtLeast(0), TimeUnit.MILLISECONDS)
+        // Each fire is armed from the boundary it was scheduled for, not from the wall clock. A wake-up a fraction early
+        // (the delay is not exact) would otherwise see the same boundary still ahead and fire it again. A late wake-up
+        // skips the fires it missed, as before.
+        fun arm(after: ZonedDateTime) {
+            val next = schedule.next(after) ?: return
+            val delay = java.time.Duration.between(ZonedDateTime.now(zone), next).toNanos().coerceAtLeast(0)
+            job.future = pool.schedule({
+                if (jobs[name] === job) {
+                    run(name, job)
+                    val fired = ZonedDateTime.now(zone)
+                    arm(if (fired.isAfter(next)) fired else next)
+                }
+            }, delay, TimeUnit.NANOSECONDS)
         }
-        arm()
+        arm(ZonedDateTime.now(zone))
     }
 
     @JvmOverloads

@@ -42,7 +42,7 @@ tools/test-infra.sh up all           # start PostgreSQL, MySQL, MongoDB, Redis, 
 tools/test-infra.sh down
 ```
 
-JDK 21 is required (`JAVA_HOME`). The docs site is in `website/` (`pnpm install && pnpm dev`). Pages are generated from `tools/pages/*.py`: edit those, then run `bash tools/gen-pages.sh`.
+JDK 21 is required (`JAVA_HOME`). The docs site is in `website/` (`pnpm install && pnpm dev`). Docs pages are hand-written MDX in `website/content/`: edit them directly. `bash tools/gen-pages.sh` rebuilds the sidebar and checks the links. It never rewrites a page.
 
 ## Branches and releases
 

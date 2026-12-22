@@ -2,7 +2,6 @@
 title: "gRPC-Web over HTTP"
 description: "Serve gRPC on the HTTP port for browsers: the routes, the frames and trailer on the wire, the content types, CORS, deadlines, buffering, and the options."
 ---
-{/* gen-pages */}
 
 `useGrpc` serves every rpc of the schema on the HTTP port, speaking **gRPC-Web**: the protocol browsers use for gRPC, because a browser cannot send the HTTP/2 trailers native gRPC needs. Each rpc is a `POST` route, so the same port, the same guards and the same handlers serve it alongside your REST and GraphQL routes.
 

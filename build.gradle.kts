@@ -92,11 +92,14 @@ configure(subprojects.filter { it.name in packageNames }) {
     extensions.configure<JavaPluginExtension> { withSourcesJar(); withJavadocJar() }
     apply(plugin = "org.jetbrains.dokka-javadoc")
     // The javadoc jar holds Dokka's output for the Kotlin sources (the Java javadoc task only sees the few Java files).
-    tasks.named<org.gradle.api.tasks.javadoc.Javadoc>("javadoc") { enabled = false }
-    tasks.named<org.gradle.jvm.tasks.Jar>("javadocJar") {
-        dependsOn("dokkaGeneratePublicationJavadoc")
-        from(layout.buildDirectory.dir("dokka/javadoc"))
+    // withJavadocJar() copies the javadoc task's output directory into the jar, even when the task is disabled. Its directory
+    // is kept stale from before it was disabled (an extra element-list), so the jar would copy two of them and fail. Point the
+    // disabled task at Dokka's directory, so the jar copies that one directory once.
+    tasks.named<org.gradle.api.tasks.javadoc.Javadoc>("javadoc") {
+        enabled = false
+        destinationDir = layout.buildDirectory.dir("dokka/javadoc").get().asFile
     }
+    tasks.named<org.gradle.jvm.tasks.Jar>("javadocJar") { dependsOn("dokkaGeneratePublicationJavadoc") }
 
     if (name !in noCoreDependency) dependencies.add("api", dependencies.project(mapOf("path" to ":core")))
     // Any package that applies KSP (because it declares @Module classes, entities, DTOs...) gets the Kest processor.

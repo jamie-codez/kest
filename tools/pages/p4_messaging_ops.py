@@ -1,58 +1,5 @@
 from gen_pages_lib import *
 
-# ---------------- WebSockets
-ws = open(os.path.join(ROOT, "messaging/websockets.mdx")).read()
-ws_body = ws.split("---", 2)[2]
-gateways_body = ws_body.split("## Socket.IO")[0].strip()
-sio_body = "## Socket.IO" + ws_body.split("## Socket.IO", 1)[1]
-page("websockets/gateways", "Gateways", "Real-time connections: rooms, broadcasting, acknowledgements.", '''
-A gateway is declared like a controller: `@WebSocketGateway("/chat")` on a class, no `@Injectable`, listed in the module's **`controllers`**.
-
-```kotlin
-@Module(controllers = [ChatGateway::class]) class ChatModule
-```
-
-''' + gateways_body + more(("Adapters (Socket.IO)", "websockets/adapters"), ("Guards", "websockets/guards"), ("Server-Sent Events", "http/server-sent-events")))
-REDIS_ADAPTER = '''
-
-## Several instances: the Redis adapter
-
-With more than one instance behind a load balancer, `server.broadcast(...)` and `server.to("room").emit(...)` only reach the clients connected to **that** instance. Attach an adapter and they reach every instance:
-
-```kotlin
-// build.gradle.kts: implementation("com.github.jamie-codez.kest:websocket-redis")
-val app = Kest.run<AppModule>()
-app.http(adapter) { useWebSockets() }
-app.get<WsServer>().useAdapter(RedisWsAdapter("redis.internal", 6379))
-```
-
-A client joins a room on the instance it is connected to; a message to that room, sent from any instance, reaches the members on all of them. The sender (`except = client`) is excluded, and an instance ignores its own message when it comes back, so nobody gets a message twice.
-
-- **Carried across instances:** `broadcast` and `to(room).emit`. **Stays on one instance:** `client.send` (a client has one connection), `server.clients()`, `room.size`.
-- **At most once.** Redis pub/sub does not store messages: an instance that loses its Redis connection misses what was sent meanwhile, then reconnects by itself. For messages that must not be lost, use a [queue](/docs/messaging/queues).
-- Write your own adapter by implementing `WsAdapter` (`publish`, `subscribe`, `close`) over any message bus.
-- **Verified** with two instances and a real Redis, over plain WebSocket. Socket.IO clients use the same server methods, but that combination has not been run separately.
-'''
-page("websockets/adapters", "Adapters", "Plain WebSocket and Socket.IO v4 on the same gateways.", sio_body.replace("## Socket.IO", "The same gateways speak plain WebSocket and **Socket.IO v4**; you write nothing extra.\n\n## Socket.IO", 1) + REDIS_ADAPTER + more(("Gateways", "websockets/gateways")))
-def ws_pipe(slug, title, what, example):
-    page(slug, title, f"{title} on WebSocket messages.", f'''
-Guards, pipes, interceptors and exception filters apply to gateway handlers (`@SubscribeMessage`) the same way as to HTTP routes: the same classes, attached with the same annotations. {what}
-
-```kotlin
-{example}
-```
-
-For these handlers the "request" a guard or filter sees is the connection's handshake (its query string, headers and cookies), so a token passed as `?token=...` or in `Authorization` can be checked once, when the client connects. The `ExecutionContext` is the same shape as for HTTP ([Execution context](/docs/fundamentals/execution-context)).
-
-<Callout type="gap" title="Check your case">
-This is tested for a guard on a gateway (a refused handshake and a role check) and for pipes on message payloads; interceptors and exception filters use the same pipeline but have fewer WebSocket-specific tests. Errors thrown by a handler are sent to the client as an acknowledgement `{{"error": ...}}` rather than an HTTP status.
-</Callout>
-''' + more(("Gateways", "websockets/gateways"), ("The request pipeline", "faq/request-lifecycle")))
-ws_pipe("websockets/exception-filters", "Exception filters", "A filter turns an exception thrown in a message handler into the reply the client gets.", '@WebSocketGateway("/chat") @UseFilters(ChatErrors::class) class ChatGateway { ... }')
-ws_pipe("websockets/pipes", "Pipes", "A pipe validates or transforms the payload before the handler sees it.", '@SubscribeMessage("say") fun say(client: WsClient, @UsePipes(ValidationPipe::class) msg: ChatMessage) { ... }   // ChatMessage carries @NotBlank etc.')
-ws_pipe("websockets/guards", "Guards", "A guard decides whether a connection may use a gateway.", '@WebSocketGateway("/secure") @UseGuards(QueryTokenGuard::class) class SecureGateway { ... }   // ws://host/secure?token=...')
-ws_pipe("websockets/interceptors", "Interceptors", "An interceptor wraps a message handler: timing, logging, changing the reply.", '@WebSocketGateway("/chat") @UseInterceptors(TimingInterceptor::class) class ChatGateway { ... }')
-
 # ---------------- Microservices
 # Broker transport pages (redis, mqtt, nats, rabbitmq, kafka) are in p99_microservices.py.
 

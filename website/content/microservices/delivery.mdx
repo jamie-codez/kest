@@ -2,7 +2,6 @@
 title: "Delivery and dead letters"
 description: "What each transport promises, what a handler can see, and how failures are retried."
 ---
-{/* gen-pages */}
 
 Every message reaches a handler through a transport, and a transport decides how much it promises. Kest makes the promise explicit in the code: a transport acknowledges a message **after** the handler has finished and its answer has been published, and a message whose handler failed for good is **rejected**, not dropped.
 

@@ -2,7 +2,6 @@
 title: "Pipes"
 description: "Validate message payloads."
 ---
-{/* gen-pages */}
 
 A message's payload is decoded into your parameter type, then a [pipe](/docs/concepts/pipes) runs on it before the handler. `ValidationPipe` checks the constraint annotations on the type, so a bad message is rejected **before** your code sees it. The same pipe guards HTTP requests: see [Validation](/docs/http/validation).
 

@@ -7,12 +7,12 @@ plugins {
 kotlin { jvmToolchain(11) }
 dependencies {
     // Inside this repo we use project dependencies. In your own app it is:
-    //   implementation(platform("io.kest.framework:bom:<version>"))
-    //   implementation("io.kest.framework:core")
-    //   implementation("io.kest.framework:http-server-jdk")   // or http-server-netty for production load
-    //   implementation("io.kest.framework:json-kotlinx")
-    //   implementation("io.kest.framework:validation")
-    //   ksp("io.kest.framework:processor")
+    //   implementation(platform("com.github.jamie-codez.kest:bom:v2.2.0"))   // JitPack; see getting-started/gradle
+    //   implementation("com.github.jamie-codez.kest:core")
+    //   implementation("com.github.jamie-codez.kest:http-server-jdk")   // or http-server-netty for production load
+    //   implementation("com.github.jamie-codez.kest:json-kotlinx")
+    //   implementation("com.github.jamie-codez.kest:validation")
+    //   ksp("com.github.jamie-codez.kest:processor")
     implementation(project(":core"))
     implementation(project(":http-server"))
     implementation(project(":http-server-jdk"))
