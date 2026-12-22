@@ -23,6 +23,16 @@ class CliTest {
         assertFailsWith<CliException> { project("--template", "nonsense") }
     }
 
+    @Test fun `new logs every request and reads the port from configuration, in both build tools`() {
+        for (build in listOf("gradle", "maven")) {
+            val p = project("--build", build, "--kest-version", "2.1.0")
+            val main = File(p, "src/main/kotlin/com/acme/shop/Main.kt").readText()
+            assertTrue("useInterceptors(LoggingInterceptor::class)" in main, "$build: request logs are on out of the box")
+            assertTrue("getAs<Int>(\"PORT\", 8080)" in main, "$build: PORT comes from the environment or .env")
+            assertTrue("LoggingInterceptor" in File(p, "README.md").readText(), "$build: the README says how to turn request logs off")
+        }
+    }
+
     @Test fun `new resolves Kest from JitPack by default, and from GitHub Packages with --repo github`() {
         val jit = File(project("--kest-version", "2.1.0"), "build.gradle.kts").readText()
         assertTrue("maven { url = uri(\"https://jitpack.io\") }" in jit, "JitPack is the repository")

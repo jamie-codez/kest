@@ -67,7 +67,7 @@ override suspend fun intercept(ctx: ExecutionContext, next: CallHandler): Any? {
 
 | Interceptor | What it does |
 |---|---|
-| `LoggingInterceptor` | logs method, path, status and time |
+| `LoggingInterceptor` | logs method, path, controller and handler, and time, for each request a handler answers. A generated project registers it in `Main.kt`; elsewhere add it with `useInterceptors(LoggingInterceptor::class)`. It does not log the status code, and requests to unknown routes are not logged |
 | `TimeoutInterceptor(millis)` | answers `408` if the handler takes longer (one shared timer for all requests) |
 | `CacheInterceptor` | answers `GET`s from the cache ([Caching](/docs/platform/cache)) |
 | `ClassSerializerInterceptor` | applies `@Exclude`, `@Expose`, `@Transform` ([Serialization](/docs/application/serialization)) |
