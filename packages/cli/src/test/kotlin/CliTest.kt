@@ -28,7 +28,7 @@ class CliTest {
             val p = project("--build", build, "--kest-version", "2.1.0")
             val main = File(p, "src/main/kotlin/com/acme/shop/Main.kt").readText()
             assertTrue("useInterceptors(LoggingInterceptor::class)" in main, "$build: request logs are on out of the box")
-            assertTrue("getInt(\"PORT\", 8080)" in main, "$build: PORT comes from the environment or .env")
+            assertTrue("getAs<Int>(\"PORT\", 8080)" in main, "$build: PORT comes from the environment or .env")
             assertTrue("LoggingInterceptor" in File(p, "README.md").readText(), "$build: the README says how to turn request logs off")
         }
     }
