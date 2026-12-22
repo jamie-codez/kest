@@ -44,11 +44,11 @@ Text, with `##` and `###` headings for the table of contents.
 
 ## Where pages come from
 
-The pages are not all written by hand. There are three kinds, and each has its own rule.
+The MDX files in `content/` are the source. Edit them directly.
 
-- **Generated (about 150 pages).** Their source is in `tools/pages/*.py`, and each file calls `page(slug, title, description, body)`. The generated file carries the marker `{/* gen-pages */}`. **Edit the Python source, not the MDX**, because the next run overwrites the page.
-- **Stubs (14 pages).** Sidebar entries that have no page yet. They say so, and the text is in `tools/stubs.json`. The generator replaces a stub with a real page as soon as one exists.
-- **Hand-written (about 36 pages).** Pages without a marker. The generator never overwrites them, so write these directly in `content/`.
+- **Hand-written (most pages).** Every page in `content/` that exists. The generator never overwrites or deletes one.
+- **Stubs.** Sidebar entries that have no page yet. They say so, and the text is in `tools/stubs.json`. The generator replaces a stub with a real page as soon as one exists.
+- **`tools/pages/*.py`.** The one-time split of the older combined pages. Each `page(slug, ...)` call writes its page only if that file does not exist yet, so running it cannot change a page that is already written.
 
 To regenerate everything from the repository root:
 
@@ -60,9 +60,9 @@ That runs every `tools/pages/p*.py` file, then `tools/gen-sidebar.py` (which wri
 
 ## Adding a page
 
-1. Write the page in `tools/pages/` with `page(...)`, or in `content/` if it is a one-off that the generator should not touch.
+1. Write the page in `content/` as MDX.
 2. Add its slug to the right section in `tools/nav_table.py` so it appears in the sidebar.
-3. Run `bash tools/gen-pages.sh` and fix anything the link check reports.
+3. Run `bash tools/gen-pages.sh` and fix anything the link check reports. It should leave every file unchanged except `src/lib/nav.ts`, and that only when the sidebar changed.
 4. Run `pnpm dev` and check the page, its table of contents and its previous and next links.
 
 Link to other pages with absolute paths such as `/docs/data/orm`, and to a heading with `/docs/data/orm#transactions`.
