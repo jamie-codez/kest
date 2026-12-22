@@ -13,7 +13,7 @@ export const SITE = {
   ],
   repository: "https://github.com/jamie-codez/kest",
   license: "Apache-2.0",
-  version: "0.4.0",
+  version: "2.2.1",
 } as const;
 
 /** The absolute address of a path on this site. */

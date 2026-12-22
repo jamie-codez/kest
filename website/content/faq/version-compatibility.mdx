@@ -24,10 +24,10 @@ plugins {
 }
 
 dependencies {
-    implementation(platform("com.github.jamie-codez.kest:bom:v2.2.0"))   // one version for every package
+    implementation(platform("com.github.jamie-codez.kest:bom:v2.2.1"))   // one version for every package
     implementation("com.github.jamie-codez.kest:http-server-netty")
     implementation("com.github.jamie-codez.kest:json-jackson")
-    ksp(platform("com.github.jamie-codez.kest:bom:v2.2.0"))              // the BOM must be applied to ksp too
+    ksp(platform("com.github.jamie-codez.kest:bom:v2.2.1"))              // the BOM must be applied to ksp too
     ksp("com.github.jamie-codez.kest:processor")
 }
 ```
