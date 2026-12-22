@@ -12,7 +12,7 @@ export const SITE = {
     "microservices", "ORM", "backend framework", "API documentation",
   ],
   repository: "https://github.com/jamie-codez/kest",
-  author: { name: "jamesomondi.dev", url: "http://jamesomondi.dev" },
+  author: { name: "jamesomondi.dev", url: "https://www.jamesomondi.dev/" },
   license: "Apache-2.0",
   version: "2.3.0",
 } as const;
