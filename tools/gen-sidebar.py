@@ -11,7 +11,7 @@ LABEL = {"todo": "Not built yet", "partial": "Partly built", "na": "Not applicab
 
 def write_stub(slug, title, status, section):
     path = os.path.join(CONTENT, slug + ".mdx")
-    if os.path.exists(path) and MARK not in open(path).read(): return        # a real page exists
+    if os.path.exists(path): return        # never rewrite a page: once written, it is hand-written
     st, text = stubs.get(slug, (status, "This is not built yet."))
     desc = {"todo": "Not built yet in Kest.", "partial": "Partly built in Kest.", "na": "Not applicable to Kest."}.get(st, "Not built yet in Kest.")
     os.makedirs(os.path.dirname(path), exist_ok=True)
@@ -27,8 +27,7 @@ for sec, items in SECTIONS:
     for title, slug, status in items:
         if slug in seen: raise SystemExit(f"slug {slug} is used twice: {seen[slug]} and {sec}/{title}")
         seen[slug] = f"{sec}/{title}"
-        if status in ("todo", "na") or not os.path.exists(os.path.join(CONTENT, slug + ".mdx")) or MARK in open(os.path.join(CONTENT, slug + ".mdx")).read():
-            write_stub(slug, title, status, sec)
+        write_stub(slug, title, status, sec)
         out.append(f'    {{ title: {json.dumps(title)}, slug: {json.dumps(slug)}, status: {json.dumps(status)} }},')
     out.append('  ] },')
 out += ['];', '', '/** Every sidebar entry, in order. */', 'export const ITEMS = NAV.flatMap((s) => s.items.map((i) => ({ ...i, section: s.title })));',
