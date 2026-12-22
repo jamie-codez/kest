@@ -1,8 +1,5 @@
 import os
 from gen_pages_lib import *
-for slug in ["platform/api-docs"]:
-    f = os.path.join(ROOT, slug + ".mdx")
-    if os.path.exists(f) and MARK not in open(f).read(): os.remove(f)
 
 page("cli/usage", "Usage", "Create a project and generate code with the kest command line tool.", '''
 The `kest` tool saves you from writing boilerplate: it **creates a whole project**, and **generates** controllers, services, modules and more, wiring each into your application the way `nest g` does.

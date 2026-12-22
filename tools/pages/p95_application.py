@@ -1,8 +1,5 @@
 import os
 from gen_pages_lib import *
-for slug in ["http/client", "platform/i18n", "platform/mailer"]:
-    f = os.path.join(ROOT, slug + ".mdx")
-    if os.path.exists(f) and MARK not in open(f).read(): os.remove(f)
 
 page("application/serialization", "Serialization", "Control exactly what leaves your application as JSON.", '''
 A controller usually returns an object, and Kest turns it into JSON. But the object your **database** holds is not always the one you want to **show**: it has a password hash, internal notes, fields only admins should see. **Serialization** is the step that decides what goes out. It is the Kest version of `class-transformer`, in `json-jackson`.

@@ -1,8 +1,5 @@
 import os
 from gen_pages_lib import *
-for slug in ["messaging/microservices", "messaging/transports"]:
-    f = os.path.join(ROOT, slug + ".mdx")
-    if os.path.exists(f) and MARK not in open(f).read(): os.remove(f)
 
 page("messaging/microservices", "Overview", "Let services talk to each other through messages instead of HTTP calls.", '''
 A large system is often several **services** (orders, payments, shipping). They need to talk. You can use HTTP, but a **message-based** style has advantages: the services do not need to know each other's address, a message can wait while a service restarts, and one message can reach many services. `microservices` is `@nestjs/microservices`: services talk by sending **messages** through a **transport** (a message broker, or a TCP connection).

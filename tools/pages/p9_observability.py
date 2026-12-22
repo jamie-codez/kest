@@ -1,9 +1,5 @@
 import os
 from gen_pages_lib import *
-# these four were written by hand; from now on they are generated here
-for slug in ["platform/health", "platform/metrics", "platform/opentelemetry", "observability/error-monitoring"]:
-    f = os.path.join(ROOT, slug + ".mdx")
-    if os.path.exists(f) and MARK not in open(f).read(): os.remove(f)
 
 # ====================================================================== health
 page("platform/health", "Health checks", "Tell the load balancer and Kubernetes whether this instance can serve traffic.", '''

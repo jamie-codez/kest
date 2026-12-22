@@ -1,8 +1,5 @@
 import os
 from gen_pages_lib import *
-for slug in ["core/lifecycle", "platform/testing"]:
-    f = os.path.join(ROOT, slug + ".mdx")
-    if os.path.exists(f) and MARK not in open(f).read(): os.remove(f)
 
 page("fundamentals/custom-providers", "Custom providers", "Supply a value, build one with a function, or bind an interface to a class.", '''
 Normally you write `@Injectable class UserService` and Kest creates it. Sometimes that is not enough: you need to hand over a **ready-made value** (a configuration object), **build** something with logic (a connection that needs a URL from the config), or let code ask for an **interface** while a specific class answers. These are *custom providers*.
