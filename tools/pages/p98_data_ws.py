@@ -1,8 +1,5 @@
 import os
 from gen_pages_lib import *
-for slug in ["data/databases"]:
-    f = os.path.join(ROOT, slug + ".mdx")
-    if os.path.exists(f) and MARK not in open(f).read(): os.remove(f)
 
 page("data/databases", "Overview", "Connect to one or several databases and bind entities to them.", '''
 Kest has its own ORM (object-relational mapper): you describe your data as Kotlin classes (**entities**), and repositories give you methods to save and find them, without writing SQL for the common cases. The same entity model works on **PostgreSQL, MySQL and MongoDB**.

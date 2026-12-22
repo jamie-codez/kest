@@ -2,7 +2,6 @@
 title: "Streaming responses"
 description: "Send a big file or a long export without loading it into memory."
 ---
-{/* gen-pages */}
 
 Reading a 2 GB file into memory to return it would exhaust the server. **Streaming** sends it **piece by piece**: read a chunk, send a chunk. Return a `StreamableFile`:
 

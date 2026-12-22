@@ -2,7 +2,6 @@
 title: "Overview"
 description: "Let services talk to each other through messages instead of HTTP calls."
 ---
-{/* gen-pages */}
 
 A large system is often several **services** (orders, payments, shipping). They need to talk. You can use HTTP, but a **message-based** style has advantages: the services do not need to know each other's address, a message can wait while a service restarts, and one message can reach many services. `microservices` is `@nestjs/microservices`: services talk by sending **messages** through a **transport** (a message broker, or a TCP connection).
 

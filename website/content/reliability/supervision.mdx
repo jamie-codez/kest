@@ -2,7 +2,6 @@
 title: "Supervision"
 description: "Let it crash: restart what fails, and give up loudly when it keeps failing."
 ---
-{/* gen-pages */}
 
 Some failures are not worth handling inside the code that caused them. A connection drops, a library throws something nobody expected, a loop gets stuck. The Erlang answer is to let the failing piece crash and have a **supervisor** decide what to do: restart it, restart its neighbours too, or, if it keeps failing, fail itself and let its own supervisor decide. Kest has that model, and the framework uses it for its own background work.
 

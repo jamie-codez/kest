@@ -2,7 +2,6 @@
 title: "Interceptors"
 description: "Wrap a handler: run code before and after, change the result, or answer from a cache."
 ---
-{/* gen-pages */}
 
 An **interceptor** wraps the call to your handler, like a sleeve around it. It can do something **before**, call `next.handle()` to run the handler, and then do something **after** with the result. It can also decide **not** to call the handler at all (answer from a cache) or change what comes back.
 

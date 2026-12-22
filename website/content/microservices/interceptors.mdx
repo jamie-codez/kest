@@ -2,7 +2,6 @@
 title: "Interceptors"
 description: "Time, log or cache message handlers."
 ---
-{/* gen-pages */}
 
 [Interceptors](/docs/concepts/interceptors) wrap a message handler. They run before it, call `next.handle()` to run it, and see what it returns or throws. For a message, `ctx.handler` is the handler's name and `ctx.request` carries the message's headers.
 

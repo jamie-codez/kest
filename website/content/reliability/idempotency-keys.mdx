@@ -2,7 +2,6 @@
 title: "Idempotency keys"
 description: "Make \"retry\" safe: the same request is carried out once."
 ---
-{/* gen-pages */}
 
 A customer taps **Pay**, the connection drops, the app does not know whether it worked, and retries. Without protection you charge twice. **Idempotent** means "doing it twice has the same effect as doing it once". `GET`, `PUT` and `DELETE` already are. `POST` is not, so clients send a unique **`Idempotency-Key`** header (a UUID they make up) with every attempt of the *same* operation, and the server carries it out once.
 
