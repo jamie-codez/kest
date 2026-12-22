@@ -97,6 +97,10 @@ repositories {
 
 `kest new --repo github` writes this setup for you, with the `io.kest.framework` coordinates.
 
+### Maven
+
+`kest new --build maven` writes a `pom.xml` with the same choice of source. The default is JitPack: the pom has the JitPack repository, the Kest BOM and the `kest` plugin, and it uses the tag as the version (`v2.2.1`). `--repo github` writes the GitHub Packages repository and the `io.kest.framework` coordinates instead, and the same token rules apply.
+
 ## 5. Run it
 
 ```bash
@@ -108,7 +112,7 @@ Then open `http://localhost:8080`. The generated controller answers there, and t
 
 ## 6. Start from a preview channel
 
-`dev` publishes prereleases such as `0.4.1-dev.1`. Use them to try what is coming, and not for production. Pin an exact version in your build, and read the [changelog](https://github.com/jamie-codez/kest/blob/prod/CHANGELOG.md) before you upgrade.
+`dev` publishes prereleases such as `1.0.0-dev.12`. Use them to try what is coming, and not for production. Pin an exact version in your build, and read the [changelog](https://github.com/jamie-codez/kest/blob/prod/CHANGELOG.md) before you upgrade.
 
 ## Troubleshooting
 
