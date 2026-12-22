@@ -11,13 +11,13 @@ Import the `bom` once, then add the packages you use without versions. The proce
 
 ```kotlin
 dependencies {
-    implementation(platform("com.github.jamie-codez.kest:bom:v2.2.1"))
+    implementation(platform("com.github.jamie-codez.kest:bom:v2.3.0"))
     implementation("com.github.jamie-codez.kest:http-server-netty")      // the engine
     implementation("com.github.jamie-codez.kest:json-jackson")           // JSON
     implementation("com.github.jamie-codez.kest:validation")             // constraints and ValidationPipe
     implementation("com.github.jamie-codez.kest:orm-postgres")           // only if you use the database
 
-    ksp(platform("com.github.jamie-codez.kest:bom:v2.2.1"))
+    ksp(platform("com.github.jamie-codez.kest:bom:v2.3.0"))
     ksp("com.github.jamie-codez.kest:processor")
 }
 ```

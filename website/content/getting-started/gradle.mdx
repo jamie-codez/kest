@@ -9,7 +9,7 @@ You need **JDK 11 or newer** (21 is what new projects use) and **Gradle** (`brew
 
 ## Where the Kest packages come from
 
-Kest is published to **JitPack**, which builds each release tag the first time someone asks for it. JitPack **needs no token**, and generated projects use it by default. The coordinates are `com.github.jamie-codez.kest:<module>` with the tag as the version, such as `v2.2.1`. Prereleases come from the `dev` branch; stable versions come from `prod`. The [installation page](/docs/getting-started/installation) covers the details.
+Kest is published to **JitPack**, which builds each release tag the first time someone asks for it. JitPack **needs no token**, and generated projects use it by default. The coordinates are `com.github.jamie-codez.kest:<module>` with the tag as the version, such as `v2.3.0`. Prereleases come from the `dev` branch; stable versions come from `prod`. The [installation page](/docs/getting-started/installation) covers the details.
 
 The same packages are also on **GitHub Packages**, which returns an error to anonymous requests, so it needs a token even though the repository is public. That option is at the end of this page. To try Kest without either, publish it to your own machine from a checkout: `./gradlew publishToMavenLocal` in the Kest repository, then use `mavenLocal()` below.
 
@@ -47,13 +47,13 @@ repositories {
 kotlin { jvmToolchain(21) }
 
 dependencies {
-    implementation(platform("com.github.jamie-codez.kest:bom:v2.2.1"))     // one version for every Kest package: use the latest release
+    implementation(platform("com.github.jamie-codez.kest:bom:v2.3.0"))     // one version for every Kest package: use the latest release
     implementation("com.github.jamie-codez.kest:core")
     implementation("com.github.jamie-codez.kest:http-server")
     implementation("com.github.jamie-codez.kest:http-server-netty")        // the web server engine
     implementation("com.github.jamie-codez.kest:json-jackson")             // JSON
     implementation("com.github.jamie-codez.kest:validation")
-    ksp(platform("com.github.jamie-codez.kest:bom:v2.2.1"))        // the BOM must be applied to ksp too
+    ksp(platform("com.github.jamie-codez.kest:bom:v2.3.0"))        // the BOM must be applied to ksp too
     ksp("com.github.jamie-codez.kest:processor")                           // once; it serves every package
     testImplementation(kotlin("test"))
     testImplementation("com.github.jamie-codez.kest:testing")
@@ -110,12 +110,12 @@ java { toolchain { languageVersion.set(JavaLanguageVersion.of(21)) } }
 kotlin { jvmToolchain(21) }
 
 dependencies {
-    implementation(platform("com.github.jamie-codez.kest:bom:v2.2.1"))
+    implementation(platform("com.github.jamie-codez.kest:bom:v2.3.0"))
     implementation("com.github.jamie-codez.kest:core")
     implementation("com.github.jamie-codez.kest:http-server")
     implementation("com.github.jamie-codez.kest:http-server-netty")
     implementation("com.github.jamie-codez.kest:json-jackson")
-    ksp(platform("com.github.jamie-codez.kest:bom:v2.2.1"))        // the BOM must be applied to ksp too
+    ksp(platform("com.github.jamie-codez.kest:bom:v2.3.0"))        // the BOM must be applied to ksp too
     ksp("com.github.jamie-codez.kest:processor")
 }
 application { mainClass.set("demo.Application") }
@@ -192,7 +192,7 @@ repositories {
 }
 
 dependencies {
-    implementation(platform("io.kest.framework:bom:2.2.1"))
+    implementation(platform("io.kest.framework:bom:2.3.0"))
     implementation("io.kest.framework:core")
 }
 ```

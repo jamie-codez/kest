@@ -14,7 +14,7 @@ export const SITE = {
   repository: "https://github.com/jamie-codez/kest",
   author: { name: "jamesomondi.dev", url: "http://jamesomondi.dev" },
   license: "Apache-2.0",
-  version: "2.2.1",
+  version: "2.3.0",
 } as const;
 
 /** The absolute address of a path on this site. */
