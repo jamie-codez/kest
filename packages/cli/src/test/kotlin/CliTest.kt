@@ -47,7 +47,9 @@ class CliTest {
         }
         val checkout = createTempDirectory("kest-checkout").toFile().also { it.deleteOnExit() }
         val local = File(project("--local", checkout.path, "--kest-version", "2.2.1"), "src/main/kotlin/com/acme/shop/Main.kt").readText()
-        assertTrue("useInterceptors(LoggingInterceptor::class)" in local, "a local checkout has the current code, so its request log is on")
+        assertTrue("useInterceptors(LoggingInterceptor::class)" in local, "a Gradle local checkout runs the checkout's code, so its request log is on")
+        val mavenLocal = File(project("--local", checkout.path, "--build", "maven", "--kest-version", "2.2.1"), "src/main/kotlin/com/acme/shop/Main.kt").readText()
+        assertFalse("LoggingInterceptor" in mavenLocal, "a Maven build never reads the checkout, so a pinned 2.2.1 keeps its request log off")
     }
 
     @Test fun `new resolves Kest from JitPack by default, and from GitHub Packages with --repo github`() {

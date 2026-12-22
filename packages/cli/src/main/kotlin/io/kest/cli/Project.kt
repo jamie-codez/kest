@@ -62,8 +62,10 @@ object Project {
         val build = o.flag("build") ?: "gradle"
         if (build !in setOf("gradle", "maven")) fail("--build must be gradle or maven")
         val local = o.flag("local")?.let { File(it).canonicalPath }
-        // a checkout (--local, or a snapshot) always has the current code; a pinned release has the logs it shipped with
-        val logsRequests = local != null || version.endsWith("SNAPSHOT") || atLeast(version, SAFE_REQUEST_LOGS_SINCE)
+        // A Gradle --local build is a composite build of the checkout, so it runs the checkout's current code. A Maven build
+        // never reads the checkout (it resolves the pinned version from ~/.m2), and a snapshot is what publishToMavenLocal put there.
+        // Any other project runs the release it is pinned to, which has the logs it shipped with.
+        val logsRequests = (local != null && build == "gradle") || version.endsWith("SNAPSHOT") || atLeast(version, SAFE_REQUEST_LOGS_SINCE)
         val pkgPath = pkg.replace('.', '/')
         val files = LinkedHashMap<String, String>()
 
