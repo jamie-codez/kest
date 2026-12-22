@@ -2,7 +2,6 @@
 title: "Social login"
 description: "Sign in with Google, GitHub, Microsoft, Facebook, X and Apple, and any OpenID Connect provider."
 ---
-{/* gen-pages */}
 
 `OAuth2Provider` runs the OAuth 2.0 authorization-code flow for you. You create one provider per service, send the user to it with `begin`, and call `complete` on the callback route to get an `OAuthProfile`. Then you decide what that means in your application: find or create the user, and issue your own token or session.
 

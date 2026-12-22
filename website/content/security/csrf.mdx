@@ -2,7 +2,6 @@
 title: "CSRF protection"
 description: "Stop other websites from making your signed-in users act."
 ---
-{/* gen-pages */}
 
 **CSRF** (cross-site request forgery) is an attack on applications that use **cookies** to recognise users. A browser sends your cookie with *every* request to your site, even a request triggered by a **different** site. So a page on `evil.example` can contain a hidden form that POSTs to `https://bank.example/transfer`, and the browser attaches the victim's session cookie: the bank sees a signed-in user and obeys.
 

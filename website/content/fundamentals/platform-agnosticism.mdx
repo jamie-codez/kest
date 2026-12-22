@@ -2,7 +2,6 @@
 title: "Platform agnosticism"
 description: "Your code does not depend on a web server, and you choose the engine."
 ---
-{/* gen-pages */}
 
 Your controllers, guards, pipes and services never touch a web-server library. They work with Kest's own small types (`HttpRequest`, `HttpResponse`). The actual server is an **engine** you plug in, so you can change the server (or run the same code somewhere else) without touching your application.
 

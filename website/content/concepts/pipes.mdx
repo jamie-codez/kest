@@ -2,7 +2,6 @@
 title: "Pipes"
 description: "Convert and check each value before your handler sees it."
 ---
-{/* gen-pages */}
 
 A **pipe** works on one **argument** of your handler, after the value has been taken from the request (a path variable, a query parameter, the body). It can **change** the value (trim a string) or **reject** it (throw a `BadRequestException`, which becomes a 400 response). Your handler only ever sees valid, converted values.
 

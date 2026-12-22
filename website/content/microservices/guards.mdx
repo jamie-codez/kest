@@ -2,7 +2,6 @@
 title: "Guards"
 description: "Protect message handlers."
 ---
-{/* gen-pages */}
 
 [Guards](/docs/concepts/guards), `@Role` and `@Roles` run on message handlers exactly as they do on HTTP routes. A message has no HTTP headers, so the caller's credentials travel in **message headers**. The guard reads them with `ctx.request.header(...)`, the same call it makes for an HTTP request.
 

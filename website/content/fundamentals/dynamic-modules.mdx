@@ -2,7 +2,6 @@
 title: "Dynamic modules"
 description: "Modules configured when the application starts: forRoot, register, forRootAsync, and your own."
 ---
-{/* gen-pages */}
 
 A normal module is fixed: its providers are known when you write it. A **dynamic module** is **configured when the application starts**, with values only the application knows: a database URL, a secret key, a feature switch. By convention it has a `forRoot` function (configure it once for the whole application) or `register` (configure it, possibly several times).
 

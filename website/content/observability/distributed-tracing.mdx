@@ -2,7 +2,6 @@
 title: "Distributed tracing"
 description: "Follow one request across many services."
 ---
-{/* gen-pages */}
 
 When one user action touches several services (the website calls *orders*, which calls *payments* and *inventory*), a log line in each service does not tell you which belong together. **Distributed tracing** gives the whole action one **trace id** and passes it from service to service, so you can see the complete path and where the time went.
 

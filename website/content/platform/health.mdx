@@ -2,7 +2,6 @@
 title: "Health checks"
 description: "Tell the load balancer and Kubernetes whether this instance can serve traffic."
 ---
-{/* gen-pages */}
 
 A **health check** is a URL that answers one question: *is this instance OK?* Whoever runs your application (Kubernetes, a load balancer, a monitoring tool) calls it every few seconds. It answers `200` when healthy and `503` when not, and the caller acts: it stops sending traffic to the sick instance, or restarts it.
 

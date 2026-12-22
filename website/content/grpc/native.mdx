@@ -2,7 +2,6 @@
 title: "Native gRPC"
 description: "The gRPC server on its own port for services and native clients: its parameters, the pipeline it runs, shutdown, and how it sits beside the HTTP server."
 ---
-{/* gen-pages */}
 
 `app.grpc(port, schema)` serves the same handlers over native gRPC: HTTP/2, with the trailers every gRPC library expects. Use it when the caller is a service, or a native client in any language, such as a mobile app with a gRPC library. Browsers use [gRPC-Web over HTTP](/docs/grpc/grpc-web), which shares the HTTP port.
 

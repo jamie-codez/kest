@@ -2,7 +2,6 @@
 title: "Resilience"
 description: "Keep working when something you depend on is slow or broken."
 ---
-{/* gen-pages */}
 
 Your service calls other things: a payment provider, another service, a database replica. Sooner or later one of them gets **slow** or **fails**. Without protection, a slow dependency makes your threads pile up waiting, your service becomes slow too, and the failure spreads to everything that calls you. Resilience annotations stop that. Put them on any method of a provider (the class and method must be `open`).
 

@@ -2,7 +2,6 @@
 title: "HTTP client"
 description: "Call other services over HTTP, with timeouts, retries and interceptors."
 ---
-{/* gen-pages */}
 
 Your application often needs to call **another** HTTP service: a payment API, a partner, another microservice. `http-client` gives you an injectable `HttpClientService` (the counterpart of `HttpModule` from `@nestjs/axios`), built on the JDK's `java.net.http`. Calls **block**, which is cheap because handlers run on virtual threads.
 

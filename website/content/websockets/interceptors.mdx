@@ -2,7 +2,6 @@
 title: "Interceptors"
 description: "Wrap message handlers: time them, log them, change their results."
 ---
-{/* gen-pages */}
 
 An [interceptor](/docs/concepts/interceptors) wraps a handler call. For WebSocket events it runs before the handler, calls `next.handle()`, and sees the value the handler returns. That value becomes the acknowledgement sent back to the client under the same event name.
 

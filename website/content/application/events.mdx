@@ -2,7 +2,6 @@
 title: "Events"
 description: "Let one part of the application announce something, and others react."
 ---
-{/* gen-pages */}
 
 Imagine placing an order. After it is saved you must charge the card, send a confirmation email, reserve stock and write an audit line. If `OrderService` calls all four, it knows about everything and every new reaction means editing it. With **events**, `OrderService` only announces *"an order was created"*; each interested part listens by itself. Adding a reaction means adding a listener, not changing the order code.
 

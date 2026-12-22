@@ -2,7 +2,6 @@
 title: "Request context"
 description: "What a middleware, guard, interceptor or handler can read and write for one request, and where each value belongs."
 ---
-{/* gen-pages */}
 
 Kest creates objects for each request, and every layer sees the one that fits its job. A **middleware** gets the `HttpRequest`. A **guard** or **interceptor** gets an `ExecutionContext`, which wraps the `HttpContext`. A **handler** gets the parameters you declare, or the `HttpContext` itself when you ask for it.
 

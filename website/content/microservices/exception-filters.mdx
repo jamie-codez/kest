@@ -2,7 +2,6 @@
 title: "Exception filters"
 description: "Shape the error a caller receives."
 ---
-{/* gen-pages */}
 
 An exception thrown by a `@MessagePattern` handler becomes an **error reply**. `RpcException` carries a status. The default answer is `{"err": {"message": ..., "status": ...}}`, which `client.send` raises as an `RpcException`:
 

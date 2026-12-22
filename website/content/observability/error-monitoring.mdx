@@ -2,7 +2,6 @@
 title: "Error monitoring"
 description: "Find out about errors in production before your users tell you."
 ---
-{/* gen-pages */}
 
 Every exception nobody handled becomes a `500` response and is written to the log. In production nobody reads the log all day, so you add an **error monitor**: a service that collects every error, groups the same error together, shows the stack trace and how many users it hit, and notifies you. **Sentry** is the best known; GlitchTip and self-hosted Sentry speak the same protocol.
 
