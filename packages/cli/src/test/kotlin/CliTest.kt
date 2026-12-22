@@ -25,12 +25,29 @@ class CliTest {
 
     @Test fun `new logs every request and reads the port from configuration, in both build tools`() {
         for (build in listOf("gradle", "maven")) {
-            val p = project("--build", build, "--kest-version", "2.1.0")
+            val p = project("--build", build, "--kest-version", "2.3.0")
             val main = File(p, "src/main/kotlin/com/acme/shop/Main.kt").readText()
             assertTrue("useInterceptors(LoggingInterceptor::class)" in main, "$build: request logs are on out of the box")
             assertTrue("getAs<Int>(\"PORT\", 8080)" in main, "$build: PORT comes from the environment or .env")
             assertTrue("LoggingInterceptor" in File(p, "README.md").readText(), "$build: the README says how to turn request logs off")
         }
+    }
+
+    @Test fun `request logs are generated only for a release that escapes logged paths, or a checkout`() {
+        // 2.2.x logs decoded paths without escaping them, so a project pinned to it is generated without the interceptor
+        val off = listOf("2.2.1", "2.2.0", "1.0.0-dev.12")
+        val on = listOf("2.3.0", "2.4.1")
+        for (version in off + on) {
+            val p = project("--kest-version", version)
+            val logged = version in on
+            val main = File(p, "src/main/kotlin/com/acme/shop/Main.kt").readText()
+            assertEquals(logged, "useInterceptors(LoggingInterceptor::class)" in main, "$version: the request log is ${if (logged) "on" else "off"}")
+            assertEquals(logged, "LoggingInterceptor" in File(p, "README.md").readText(), "$version: the README matches")
+            assertTrue("getAs<Int>(\"PORT\", 8080)" in main, "$version: the port is still read from configuration")
+        }
+        val checkout = createTempDirectory("kest-checkout").toFile().also { it.deleteOnExit() }
+        val local = File(project("--local", checkout.path, "--kest-version", "2.2.1"), "src/main/kotlin/com/acme/shop/Main.kt").readText()
+        assertTrue("useInterceptors(LoggingInterceptor::class)" in local, "a local checkout has the current code, so its request log is on")
     }
 
     @Test fun `new resolves Kest from JitPack by default, and from GitHub Packages with --repo github`() {

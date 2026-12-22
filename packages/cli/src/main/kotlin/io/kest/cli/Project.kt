@@ -4,15 +4,35 @@ import java.io.File
 
 /** `kest new`: writes a runnable Kest project. */
 object Project {
-    /** Appended to the generated READMEs: the settings and the request log the template turns on. */
-    private val RUN_NOTES = listOf(
-        "", "## Configuration", "",
-        "`PORT` sets the port the server listens on (default 8080). Set it in `.env`, or as an environment variable, which wins: `PORT=9000 ./gradlew run`.", "",
-        "## Request logs", "",
-        "Every request a controller handles logs one line when it finishes:", "",
-        "```", "LOG [LoggingInterceptor] GET /orders -> OrdersController.findAll (3 ms)", "```", "",
-        "Requests to routes that do not exist are not logged. `Main.kt` registers this with `useInterceptors(LoggingInterceptor::class)`. Remove that line to turn request logs off.", "",
-    ).joinToString("\n")
+    /**
+     * The first release whose LoggingInterceptor escapes control characters in the paths it logs. Projects pinned to an earlier
+     * release are generated without the interceptor, so a request cannot forge a log entry through a line break in its path.
+     */
+    private const val SAFE_REQUEST_LOGS_SINCE = "2.3.0"
+
+    /** Appended to the generated READMEs: the settings, and the request log when the template turns it on. */
+    private fun runNotes(logsRequests: Boolean): String {
+        val config = listOf(
+            "", "## Configuration", "",
+            "`PORT` sets the port the server listens on (default 8080). Set it in `.env`, or as an environment variable, which wins: `PORT=9000 ./gradlew run`.", "",
+        )
+        val logs = if (!logsRequests) emptyList() else listOf(
+            "## Request logs", "",
+            "Every request a controller handles logs one line when it finishes:", "",
+            "```", "LOG [LoggingInterceptor] GET /orders -> OrdersController.findAll (3 ms)", "```", "",
+            "Requests to routes that do not exist are not logged. `Main.kt` registers this with `useInterceptors(LoggingInterceptor::class)`. Remove that line to turn request logs off.", "",
+        )
+        return (config + logs).joinToString("\n")
+    }
+
+    /** True when `version` is at least [minimum]. A pre-release of a version counts as that version. */
+    private fun atLeast(version: String, minimum: String): Boolean {
+        fun parts(v: String) = v.removePrefix("v").substringBefore('-').split('.').map { it.toIntOrNull() ?: 0 }
+        val a = parts(version) + listOf(0, 0, 0)
+        val b = parts(minimum)
+        for (i in 0 until 3) if (a[i] != b[i]) return a[i] > b[i]
+        return true
+    }
 
     fun create(dir: File, name: String, o: Options): List<String> {
         if (!Regex("[a-zA-Z][a-zA-Z0-9_-]*").matches(name)) fail("'$name' is not a usable project name (letters, digits, - and _)")
@@ -42,6 +62,8 @@ object Project {
         val build = o.flag("build") ?: "gradle"
         if (build !in setOf("gradle", "maven")) fail("--build must be gradle or maven")
         val local = o.flag("local")?.let { File(it).canonicalPath }
+        // a checkout (--local, or a snapshot) always has the current code; a pinned release has the logs it shipped with
+        val logsRequests = local != null || version.endsWith("SNAPSHOT") || atLeast(version, SAFE_REQUEST_LOGS_SINCE)
         val pkgPath = pkg.replace('.', '/')
         val files = LinkedHashMap<String, String>()
 
@@ -98,14 +120,14 @@ ${if (orm != null && orm != "mongo") """
 """ else ""}""".trimIndent() + "\n"
         files["gradle.properties"] = "ksp.useKSP2=true\nkotlin.code.style=official\n"
         files[".gitignore"] = "build/\n.gradle/\n.idea/\n*.iml\n.env\n"
-        files["README.md"] = "# ${n.pascal}\n\nA Kest application.\n\n```\n./gradlew run                                   # start it\n./gradlew test\n./gradlew kest --args=\"g resource orders\"       # generate code\n```\n" + RUN_NOTES
+        files["README.md"] = "# ${n.pascal}\n\nA Kest application.\n\n```\n./gradlew run                                   # start it\n./gradlew test\n./gradlew kest --args=\"g resource orders\"       # generate code\n```\n" + runNotes(logsRequests)
         files[".env"] = "PORT=8080\n"
         val main = "src/main/kotlin/$pkgPath"
         files["$main/AppModule.kt"] = "package $pkg\n\nimport io.kest.core.Module\nimport io.kest.json.jackson.JacksonJsonModule\nimport io.kest.validation.ValidationModule\n\n@Module(\n    imports = [JacksonJsonModule::class, ValidationModule::class],\n    controllers = [${if (template == "api") "HealthController::class" else ""}],\n    providers = [${if (template == "microservice") "MessageHandlers::class" else ""}],\n)\nclass AppModule\n"
         files["$main/Main.kt"] = when (template) {
             "microservice" -> "package $pkg\n\nimport io.kest.microservices.TcpOptions\nimport io.kest.microservices.createMicroservice\n\n/** NestJS `NestFactory.createMicroservice`: no HTTP server, it answers messages on its transport (TCP here; PORT, default 4000). */\nfun main(args: Array<String>) {\n    val service = createMicroservice<AppModule>(TcpOptions(port = (System.getenv(\"PORT\") ?: \"4000\").toInt()))\n    service.listen()\n    service.await()\n}\n"
             "worker" -> "package $pkg\n\nimport io.kest.core.Kest\n\n/** No HTTP server: a process that runs queue workers, schedules and event handlers. Start several of them to add capacity. */\nfun main(args: Array<String>) {\n    Kest.run<AppModule>(args)\n    Thread.currentThread().join()\n}\n"
-            else -> "package $pkg\n\nimport io.kest.config.ConfigModule\nimport io.kest.config.ConfigService\nimport io.kest.core.Kest\nimport io.kest.http.LoggingInterceptor\nimport io.kest.http.http\nimport io.kest.http.netty.NettyHttpAdapter\nimport io.kest.validation.ValidationPipe\n${ormImports(orm)}\nfun main(args: Array<String>) {\n    val app = Kest.run<AppModule>(args) { import(ConfigModule.forRoot { }${ormModule(orm)}) }\n    val port = app.get(ConfigService::class).getAs<Int>(\"PORT\", 8080)     // PORT from the environment, or .env, default 8080\n    app.http(NettyHttpAdapter(port = port)) {\n        usePipes(ValidationPipe::class)\n        useInterceptors(LoggingInterceptor::class)                     // one line per request: method, path, handler, time\n    }\n    Thread.currentThread().join()\n}\n"
+            else -> "package $pkg\n\nimport io.kest.config.ConfigModule\nimport io.kest.config.ConfigService\nimport io.kest.core.Kest\n${if (logsRequests) "import io.kest.http.LoggingInterceptor\n" else ""}import io.kest.http.http\nimport io.kest.http.netty.NettyHttpAdapter\nimport io.kest.validation.ValidationPipe\n${ormImports(orm)}\nfun main(args: Array<String>) {\n    val app = Kest.run<AppModule>(args) { import(ConfigModule.forRoot { }${ormModule(orm)}) }\n    val port = app.get(ConfigService::class).getAs<Int>(\"PORT\", 8080)     // PORT from the environment, or .env, default 8080\n    app.http(NettyHttpAdapter(port = port)) {\n        usePipes(ValidationPipe::class)\n${if (logsRequests) "        useInterceptors(LoggingInterceptor::class)                     // one line per request: method, path, handler, time\n" else ""}    }\n    Thread.currentThread().join()\n}\n"
         }
         if (template == "microservice") {
             files["$main/MessageHandlers.kt"] = "package $pkg\n\nimport io.kest.core.Injectable\nimport io.kest.microservices.EventPattern\nimport io.kest.microservices.MessagePattern\n\n@Injectable\nclass MessageHandlers {\n    /** A request: the caller waits for the answer. */\n    @MessagePattern(\"ping\") fun ping(): String = \"pong\"\n\n    /** An event: nobody waits, and a failure is retried according to the transport's handler retry. */\n    @EventPattern(\"greeted\") fun greeted(name: String) { println(\"greeted \$name\") }\n}\n"
@@ -125,7 +147,7 @@ ${if (orm != null && orm != "mongo") """
                 KestSource.GITHUB -> "The Kest packages are on GitHub Packages (a token with `read:packages` in `~/.m2/settings.xml`, server id `github`)"
                 KestSource.LOCAL -> "The Kest packages come from `~/.m2`, where `./gradlew publishToMavenLocal` in a Kest checkout put them"
             }
-            files["README.md"] = "# ${n.pascal}\n\nA Kest application, built with Maven.\n\n```\nmvn test\nmvn compile exec:java        # start it\n```\n\n$sourceNote.\nMigration tasks and `./gradlew kest` are Gradle conveniences; install the `kest` tool to generate code.\n" + RUN_NOTES
+            files["README.md"] = "# ${n.pascal}\n\nA Kest application, built with Maven.\n\n```\nmvn test\nmvn compile exec:java        # start it\n```\n\n$sourceNote.\nMigration tasks and `./gradlew kest` are Gradle conveniences; install the `kest` tool to generate code.\n" + runNotes(logsRequests)
         }
         files.forEach { (f, text) -> File(dir, f).also { it.parentFile.mkdirs() }.writeText(text) }
         return files.keys.toList()
