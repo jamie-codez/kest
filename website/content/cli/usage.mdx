@@ -44,7 +44,7 @@ shop/
   README.md                      how to run it, configure it and read its request logs
   src/main/kotlin/com/acme/shop/
     AppModule.kt                 the root module
-    Main.kt                      starts the application on PORT, with request logging on (LoggingInterceptor)
+    Main.kt                      starts the application on PORT, with request logging on (LoggingInterceptor, from release 2.3.0; earlier releases are generated without it)
     HealthController.kt          a first endpoint (template api)
   src/test/kotlin/com/acme/shop/
     AppTest.kt                   a first test
