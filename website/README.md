@@ -46,9 +46,9 @@ Text, with `##` and `###` headings for the table of contents.
 
 The MDX files in `content/` are the source. Edit them directly.
 
-- **Hand-written (most pages).** Every page in `content/` that exists. The generator never overwrites or deletes one.
-- **Stubs.** Sidebar entries that have no page yet. They say so, and the text is in `tools/stubs.json`. The generator replaces a stub with a real page as soon as one exists.
-- **`tools/pages/*.py`.** The one-time split of the older combined pages. Each `page(slug, ...)` call writes its page only if that file does not exist yet, so running it cannot change a page that is already written.
+- **Hand-written (most pages).** Every page in `content/` that exists. Edit it directly. The generator never overwrites or deletes a page.
+- **Stubs.** A sidebar entry with no file yet gets a placeholder page, with its text in `tools/stubs.json`. Once the file exists, it is yours: replace the body, and the generator leaves it alone. The hidden `{/* generated-stub */}` line can stay or go.
+- **`tools/pages/*.py`.** The old split of the combined pages. The routine command does not run it, because every page it wrote is now hand-written. Keep it only as history.
 
 To regenerate everything from the repository root:
 
@@ -56,7 +56,7 @@ To regenerate everything from the repository root:
 bash tools/gen-pages.sh
 ```
 
-That runs every `tools/pages/p*.py` file, then `tools/gen-sidebar.py` (which writes `src/lib/nav.ts`), then `tools/check-links.py`. The link check reports broken internal links and pages that are not in the sidebar. It should report **0 problems**. Pages outside the sidebar are listed by name; the sidebar is edited in `tools/nav_table.py`.
+That runs `tools/gen-sidebar.py` (which writes `src/lib/nav.ts` and creates placeholders for sidebar entries with no file), then `tools/check-links.py`. The link check reports broken internal links and pages that are not in the sidebar. It should report **0 problems**. Pages outside the sidebar are listed by name; the sidebar is edited in `tools/nav_table.py`.
 
 ## Adding a page
 
