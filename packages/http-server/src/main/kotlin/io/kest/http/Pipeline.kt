@@ -158,7 +158,7 @@ open class BaseExceptionFilter : ExceptionFilter {
         } ?: jsonError(exception.status, exception.message ?: reasonPhrase(exception.status), extraHeaders, exception.error, exception.details, exception.errorCode)
         is io.kest.core.InvalidPagingException -> jsonError(400, exception.message ?: "Invalid paging", extraHeaders)
         else -> {
-            io.kest.core.Logger("ExceptionsHandler").error("Unhandled exception${request?.let { " on ${it.method} ${it.path}" } ?: ""}: ${exception.message ?: exception.javaClass.simpleName}", exception)
+            io.kest.core.Logger("ExceptionsHandler").error("Unhandled exception${request?.let { " on ${logSafe("${it.method}")} ${logSafe(it.path)}" } ?: ""}:${exception.message ?: exception.javaClass.simpleName}", exception)
             reporters.forEach { r -> try { r.report(exception, request) } catch (_: Throwable) { /* a failing reporter must not change the answer */ } }
             jsonError(500, "Internal server error", extraHeaders)
         }
@@ -345,12 +345,27 @@ class SecurityHeaders {
 
 // ---- Built-in interceptors ----
 
-/** Logs method, path, status class and duration of every handler call. Registered with `useInterceptors(LoggingInterceptor::class)`. */
+/**
+ * Makes request text safe to write into a log line: control characters (line breaks, tabs, escape codes) are written as escapes,
+ * so a path such as `/a%0AFAKE` cannot start a new log entry. The path is decoded before routing, so it can contain them.
+ */
+internal fun logSafe(text: String): String = buildString(text.length) {
+    for (c in text) when {
+        c == '\n' -> append("\\n")
+        c == '\r' -> append("\\r")
+        c == '\t' -> append("\\t")
+        // C0 and C1 controls, and the Unicode line and paragraph separators, which some log collectors split records on
+        c.code < 0x20 || c.code in 0x7f..0x9f || c == '\u2028' || c == '\u2029' -> append("\\u%04x".format(c.code))
+        else -> append(c)
+    }
+}
+
+/** Logs method, path, controller and handler, and duration of every handler call. Registered with `useInterceptors(LoggingInterceptor::class)`. */
 class LoggingInterceptor : Interceptor {
     override suspend fun intercept(ctx: ExecutionContext, next: CallHandler): Any? {
         val start = System.nanoTime()
         try { return next.handle() } finally {
-            io.kest.core.Logger("LoggingInterceptor").log("${ctx.request.method} ${ctx.request.path} -> ${ctx.controller.simpleName}.${ctx.handler} (${(System.nanoTime() - start) / 1_000_000} ms)")
+            io.kest.core.Logger("LoggingInterceptor").log("${logSafe("${ctx.request.method}")} ${logSafe(ctx.request.path)} -> ${ctx.controller.simpleName}.${ctx.handler} (${(System.nanoTime() - start) / 1_000_000} ms)")
         }
     }
 }

@@ -23,6 +23,30 @@ class CliTest {
         assertFailsWith<CliException> { project("--template", "nonsense") }
     }
 
+    @Test fun `new logs every request with a project-owned interceptor, and reads the port from configuration, in both build tools`() {
+        for (build in listOf("gradle", "maven")) {
+            // any pinned release, a checkout and a snapshot all get the same project-owned log
+            for (version in listOf("2.2.1", "2.3.0", "0.1.0-SNAPSHOT")) {
+                val p = project("--build", build, "--kest-version", version)
+                val main = File(p, "src/main/kotlin/com/acme/shop/Main.kt").readText()
+                val log = File(p, "src/main/kotlin/com/acme/shop/RequestLog.kt").readText()
+                assertTrue("useInterceptors(RequestLog())" in main, "$build/$version: the project registers its own request log")
+                assertFalse("LoggingInterceptor" in main, "$build/$version: the framework's interceptor is not used, so its release does not matter")
+                assertTrue("class RequestLog : Interceptor" in log, "$build/$version: RequestLog.kt is generated")
+                assertTrue("package com.acme.shop" in log, "$build/$version: RequestLog.kt is in the application's package")
+                assertTrue("getAs<Int>(\"PORT\", 8080)" in main, "$build/$version: PORT comes from the environment or .env")
+                assertTrue("RequestLog.kt" in File(p, "README.md").readText(), "$build/$version: the README says where the log is")
+            }
+        }
+    }
+
+    @Test fun `the generated request log escapes control characters and line separators in the path`() {
+        val log = File(project(), "src/main/kotlin/com/acme/shop/RequestLog.kt").readText()
+        assertTrue("c == '\\n' -> append(\"\\\\n\")" in log, "a line break is written as an escape")
+        assertTrue("c.code in 0x7f..0x9f || c == '\\u2028' || c == '\\u2029'" in log, "C1 controls and the Unicode separators are escaped")
+        assertFalse("\$" in log, "the generated source has no string templates to get wrong")
+    }
+
     @Test fun `new resolves Kest from JitPack by default, and from GitHub Packages with --repo github`() {
         val jit = File(project("--kest-version", "2.1.0"), "build.gradle.kts").readText()
         assertTrue("maven { url = uri(\"https://jitpack.io\") }" in jit, "JitPack is the repository")

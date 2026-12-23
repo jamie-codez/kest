@@ -57,7 +57,7 @@ Test modules: `examples/store-api`, `java-api`, `parity`, `microservices-tests`,
 | Versioning | `enableVersioning` URI, header, media type | Done |
 | Task scheduling | `schedule`: `@Cron`, `@Interval`, `@Timeout`, registry | Done |
 | Queues (BullMQ) | `queue`, `queue-redis`: delays, retries, priorities (also in Redis), **repeatable and cron jobs**, **rate limiter** | Partial (no flows or job dependencies, no pause) |
-| Logging | `Logger` in `core`: NestJS layout, colour per level, `Logging.configure`, JSON mode, `overrideLogger`, start-up lines in the NestJS structure | Done (no request logging beyond `LoggingInterceptor`) |
+| Logging | `Logger` in `core`: NestJS layout, colour per level, `Logging.configure`, JSON mode, `overrideLogger`, start-up lines in the NestJS structure | Done. Generated projects log each request through their own `RequestLog.kt`; `LoggingInterceptor` is opt-in elsewhere |
 | Cookies, Session | `@Cookie`, `ResponseCookie`, `useSession` (memory or Redis) | Done |
 | Events | `event-emitter`: `@OnEvent`, wildcards, priority | Done |
 | Compression, Helmet, CORS, CSRF | `useCompression`, `useSecurityHeaders`, `enableCors`, `useCsrf` | Done |
