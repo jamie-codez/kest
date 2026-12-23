@@ -43,6 +43,7 @@ dependencies {
 | `processor` | (build-time, no equivalent) | KSP: module graph validation, route + validator generation. One processor, extended through `Contributor`s |
 | `http-server-jdk` | `platform-express` | JDK HTTP server, one virtual thread per request. Zero dependencies; for tests and small services |
 | `http-server-netty` | `platform-fastify` | Netty 4.2 engine: epoll/kqueue/nio, pooled direct buffers, virtual-thread or event-loop dispatch, TLS, body limit, idle timeout, graceful stop. Runs the store-api example. Not benchmarked |
+| `http-server-vertx` | (no equivalent) | Eclipse Vert.x engine: event loops, handlers on virtual threads, can share a `Vertx` instance; bounded graceful stop. No WebSockets yet |
 | `json-kotlinx`, `json-jackson` | (body parsing) | `Codec` implementations |
 | `validation` | `class-validator` + `ValidationPipe` | `@NotBlank @NotEmpty @Email @Url @Uuid @Size @Min @Max @Positive @PositiveOrZero @Negative @NegativeOrZero @Pattern @OneOf @Valid`, `ValidationPipe`, `ValidationModule` |
 | `orm`, `orm-sql`, `orm-postgres`, `orm-mysql`, `orm-mongo` | `@nestjs/typeorm` | Entities, generated repositories with derived queries, several named databases at once (SQL and MongoDB), atomic writes, transactions, optimistic locking. See docs/orm-design.md |
