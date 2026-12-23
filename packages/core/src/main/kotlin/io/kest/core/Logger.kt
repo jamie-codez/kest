@@ -40,8 +40,8 @@ object Logging {
  * ```
  *
  * Colours follow the level, as in NestJS: LOG green, WARN yellow, ERROR red, FATAL bold red, DEBUG magenta, VERBOSE cyan; the `[Kest]` prefix and pid are green, the context is yellow,
- * and the `+Nms` since the previous message of the same context is yellow. They switch on when output is a terminal (and `NO_COLOR` is not set); force them with `FORCE_COLOR=1`
- * or `-Dkest.log.colors=true` (IDE run windows are not terminals), and force them off with `-Dkest.log.colors=false`.
+ * and the `+Nms` since the previous message of the same context is yellow. They switch on when a terminal is attached or `TERM` names one (see [colorsFrom]);
+ * `NO_COLOR` and `TERM=dumb` switch them off. Force them with `FORCE_COLOR=1` or `-Dkest.log.colors=true`, and force them off with `-Dkest.log.colors=false`.
  * With `json = true` every message is one JSON object per line, for log collectors.
  */
 class ConsoleLogger @JvmOverloads constructor(
@@ -98,11 +98,32 @@ class ConsoleLogger @JvmOverloads constructor(
             "context" to context.ifEmpty { null }, "error" to error?.let { mapOf("type" to it.javaClass.name, "message" to it.message, "stack" to it.stackTraceToString()) }).filterValues { it != null })
 
     companion object {
-        private fun autoColors(): Boolean {
-            System.getProperty("kest.log.colors")?.let { return it.equals("true", true) }
-            if (System.getenv("NO_COLOR") != null) return false
-            if (System.getenv("FORCE_COLOR")?.let { it.isNotEmpty() && it != "0" } == true) return true
-            return System.console() != null && System.getenv("TERM") != "dumb"
+        private fun autoColors(): Boolean = colorsFrom(
+            property = System.getProperty("kest.log.colors"),
+            noColor = System.getenv("NO_COLOR") != null,
+            forceColor = System.getenv("FORCE_COLOR")?.let { it.isNotEmpty() && it != "0" } == true,
+            term = System.getenv("TERM"),
+            hasConsole = consoleAttached(),
+        )
+
+        /**
+         * The colour decision, in this order: `-Dkest.log.colors`, then `NO_COLOR`, then `FORCE_COLOR`. Otherwise colours are on when a
+         * terminal is attached, or when `TERM` names one. `TERM` matters because build tools (Gradle `run`, IDE run windows) pipe the
+         * application's output, so Java reports no console even in a terminal; the terminal that started the build still sets `TERM`.
+         * `TERM=dumb` turns colours off.
+         */
+        internal fun colorsFrom(property: String?, noColor: Boolean, forceColor: Boolean, term: String?, hasConsole: Boolean): Boolean {
+            property?.let { return it.equals("true", true) }
+            if (noColor) return false
+            if (forceColor) return true
+            if (term == "dumb") return false
+            return !term.isNullOrEmpty() || hasConsole
+        }
+
+        /** True when stdin and stdout are a terminal. From Java 22 `System.console()` is non-null even when piped, so `isTerminal()` decides there. */
+        private fun consoleAttached(): Boolean {
+            val console = System.console() ?: return false
+            return try { console.javaClass.getMethod("isTerminal").invoke(console) as Boolean } catch (e: ReflectiveOperationException) { true }
         }
     }
 }

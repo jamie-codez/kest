@@ -256,6 +256,7 @@ class Container internal constructor(
     private var exportCuts = 0
     private val instances = HashMap<ProviderDef, Any>()           // singletons, one per provider definition
     private val creationOrder = ArrayList<Any>()
+    private val stopping = ArrayList<() -> Unit>()                // see onStopping
     private val creating = ArrayList<ProviderDef>()
     private val requestScoped = HashSet<ProviderDef>()
     private val definitions = java.util.IdentityHashMap<ModuleDescriptor, DynamicModule>()
@@ -638,15 +639,33 @@ class Container internal constructor(
 
     override fun close() = close(null)
 
-    /** [signal] is passed to the shutdown hooks (e.g. "SIGTERM"), as in NestJS. */
+    /**
+     * Runs [stop] when the application shuts down: after [BeforeApplicationShutdown] and before [OnApplicationShutdown], so the providers
+     * it uses are still running. `Container.http` registers its server this way, so the server stops taking requests first and in-flight ones finish.
+     */
+    @Synchronized
+    fun onStopping(stop: () -> Unit) { stopping += stop }
+
+    /** [signal] is passed to the shutdown hooks (e.g. "SIGTERM"), as in NestJS. A hook that throws is logged and the rest still run. */
     @Synchronized
     fun close(signal: String?) {
         val all = creationOrder.asReversed().toList()
-        all.forEach { (it as? OnModuleDestroy)?.onModuleDestroy() }
-        all.forEach { (it as? BeforeApplicationShutdown)?.beforeApplicationShutdown(signal) }
-        all.forEach { (it as? OnApplicationShutdown)?.onApplicationShutdown(signal); (it as? OnShutdown)?.onShutdown() }
+        all.forEach { c -> (c as? OnModuleDestroy)?.let { guarded(c, "onModuleDestroy") { it.onModuleDestroy() } } }
+        all.forEach { c -> (c as? BeforeApplicationShutdown)?.let { guarded(c, "beforeApplicationShutdown") { it.beforeApplicationShutdown(signal) } } }
+        stopping.asReversed().forEach { stop -> guarded(null, "onStopping") { stop() } }
+        stopping.clear()
+        all.forEach { c ->
+            (c as? OnApplicationShutdown)?.let { guarded(c, "onApplicationShutdown") { it.onApplicationShutdown(signal) } }
+            (c as? OnShutdown)?.let { guarded(c, "onShutdown") { it.onShutdown() } }
+        }
         creationOrder.clear()
         instances.clear()
+    }
+
+    private fun guarded(owner: Any?, hook: String, action: () -> Unit) {
+        try { action() } catch (e: Exception) {
+            Logger("KestApplication").error("${owner?.javaClass?.simpleName ?: "Application"}.$hook failed: $e", e)
+        }
     }
 }
 

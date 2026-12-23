@@ -1,0 +1,90 @@
+package plat
+
+import java.net.InetSocketAddress
+import java.net.ServerSocket
+import java.net.URI
+import java.net.http.HttpClient
+import java.net.http.HttpRequest
+import java.net.http.HttpResponse
+import java.nio.file.Files
+import java.nio.file.Path
+import java.nio.file.Paths
+import java.time.Duration
+import java.util.concurrent.TimeUnit
+import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertTrue
+import org.junit.jupiter.api.Test
+
+/** Runs [ShutdownWorker] as a child JVM, stops it the way an operator would, and reads the log it leaves behind. */
+class GracefulShutdownTest {
+    private val java = Paths.get(System.getProperty("java.home"), "bin", "java").toString()
+
+    private fun freePort(): Int = ServerSocket().use { it.bind(InetSocketAddress("localhost", 0)); it.localPort }
+
+    private fun start(port: Int, output: Path, env: Map<String, String>, vararg args: String): Process {
+        val builder = ProcessBuilder(listOf(java, "-cp", System.getProperty("java.class.path"), "plat.ShutdownWorker", *args))
+        builder.environment().apply { remove("NO_COLOR"); remove("FORCE_COLOR"); remove("TERM"); remove("HANG"); remove("KEST_SHUTDOWN_TIMEOUT"); putAll(env); put("PORT", port.toString()) }
+        builder.redirectErrorStream(true).redirectOutput(output.toFile())
+        return builder.start()
+    }
+
+    private fun answers(port: Int): Boolean = try {
+        HttpClient.newHttpClient().send(HttpRequest.newBuilder(URI("http://127.0.0.1:$port/ping")).timeout(Duration.ofSeconds(2)).build(), HttpResponse.BodyHandlers.ofString()).body() == "pong"
+    } catch (e: Exception) { false }
+
+    private fun waitUntil(timeoutMs: Long, cond: () -> Boolean): Boolean {
+        val end = System.currentTimeMillis() + timeoutMs
+        while (System.currentTimeMillis() < end) { if (cond()) return true; Thread.sleep(100) }
+        return cond()
+    }
+
+    @Test fun `a terminate signal is logged with its reason and exit code, the server stops before the providers, and the log is coloured`() {
+        val port = freePort()
+        val out = Files.createTempFile("kest-shutdown", ".log")
+        val child = start(port, out, mapOf("TERM" to "xterm-256color"))
+        try {
+            assertTrue(waitUntil(60_000) { answers(port) }, "the application should start and answer on port $port")
+            child.destroy()                                                  // SIGTERM
+            assertTrue(child.waitFor(30, TimeUnit.SECONDS), "the application should stop after SIGTERM")
+        } finally {
+            if (child.isAlive) child.destroyForcibly()
+        }
+        val log = Files.readString(out)
+        assertEquals(143, child.exitValue(), log)
+        assertTrue(log.contains("Shutting down: terminated by SIGTERM (exit code 143)"), log)
+        assertTrue(log.contains("PROBE closing (signal: SIGTERM)"), log)
+        assertTrue(log.indexOf("Stopping HTTP server on port $port") < log.indexOf("PROBE closing"), "the server stops before the providers shut down\n$log")
+        assertTrue(log.contains("Stopped in "), log)
+        assertTrue(log.contains("\u001B[32m"), "a terminal type in TERM turns colours on\n$log")
+    }
+
+    @Test fun `an exception that ends the main thread is logged as the reason, with exit code 1`() {
+        val out = Files.createTempFile("kest-failure", ".log")
+        val child = start(freePort(), out, emptyMap(), "fail")
+        assertTrue(child.waitFor(60, TimeUnit.SECONDS), "the failed application should exit")
+        val log = Files.readString(out)
+        assertEquals(1, child.exitValue(), log)
+        assertTrue(log.contains("Uncaught exception in thread 'main': java.lang.IllegalStateException: boom"), log)
+        assertTrue(log.contains("Shutting down: failed: uncaught exception in thread 'main': java.lang.IllegalStateException: boom (exit code 1)"), log)
+        assertTrue(log.contains("PROBE closing (signal: none)"), log)
+    }
+
+    @Test fun `a close that hangs is abandoned at the timeout, with the signal's exit code, and NO_COLOR removes the colours`() {
+        val port = freePort()
+        val out = Files.createTempFile("kest-hang", ".log")
+        val child = start(port, out, mapOf("HANG" to "1", "KEST_SHUTDOWN_TIMEOUT" to "1", "NO_COLOR" to "1"))
+        try {
+            assertTrue(waitUntil(60_000) { answers(port) }, "the application should start and answer on port $port")
+            child.destroy()
+            assertTrue(child.waitFor(30, TimeUnit.SECONDS), "a hung shutdown must not keep the process alive past the timeout")
+        } finally {
+            if (child.isAlive) child.destroyForcibly()
+        }
+        val log = Files.readString(out)
+        assertEquals(143, child.exitValue(), log)
+        assertTrue(log.contains("Shutdown did not finish within 1.0 s; exiting now"), log)
+        assertFalse(log.contains("Stopped in "), log)
+        assertFalse(log.contains("\u001B["), "NO_COLOR turns colours off\n$log")
+    }
+}
