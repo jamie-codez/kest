@@ -1,3 +1,25 @@
+## [2.4.0](https://github.com/jamie-codez/kest/compare/v2.3.0...v2.4.0) (2026-12-23)
+
+### Features
+
+* credit the creator in the header and the homepage footer ([e383ba9](https://github.com/jamie-codez/kest/commit/e383ba9fae42ad186bca93c8b69ae908972b25ec))
+* log why the application stopped, bound the shutdown, and stop the HTTP server first ([cb04b56](https://github.com/jamie-codez/kest/commit/cb04b56ac56ba5ceb2911b61cae10275561901da))
+
+### Bug Fixes
+
+* a main-thread failure exits with status 1, and a blocked log cannot hold shutdown past its deadline ([d187422](https://github.com/jamie-codez/kest/commit/d187422cf52297caaef40108b8b02536a5279897))
+* a response that closes the connection ends its pipelined queue ([934c06f](https://github.com/jamie-codez/kest/commit/934c06fdfea6ec45bdda927cf4eb98809952038c))
+* a shutdown deadline of zero, negative, NaN or under 1 ms falls back to 8 s ([1b48232](https://github.com/jamie-codez/kest/commit/1b48232504aeb6d3279b86a9b8fd7f5dc73716b8))
+* an aborted stream is a truncated body, and every protocol reply is drained ([3550a38](https://github.com/jamie-codez/kest/commit/3550a384af8a94d77453978451d1e88510277d2e))
+* drain counts refused requests, holds Netty responses until written, and cancels JDK streams ([59e9b9f](https://github.com/jamie-codez/kest/commit/59e9b9f14b3f1dc61b9bf57ec86dd499e80c6a25))
+* Netty releases its groups when bind fails, and a malformed URL is a counted 400 ([c2f8f0d](https://github.com/jamie-codez/kest/commit/c2f8f0ddfadcfde46f5bbf4049f2db1478242331))
+* Netty stop cancels request and stream threads past the drain deadline, with a bounded wait ([9c4031c](https://github.com/jamie-codez/kest/commit/9c4031ca862acc76792600bef406056ba742180c))
+* run the stopping hooks without the container lock ([c119736](https://github.com/jamie-codez/kest/commit/c1197361ae229aa16b349843bdc5f454660614c2))
+* stop answers requests in flight before it closes client connections ([fc2a1d1](https://github.com/jamie-codez/kest/commit/fc2a1d1812d690006345c49714c1e7b7fc7a67a6))
+* the shutdown deadline runs on a platform thread, so a pinned log sink cannot stall it ([d35359e](https://github.com/jamie-codez/kest/commit/d35359ea308137f55c0e3555bcd4b35890f388ef))
+* the Vert.x constructor keeps its published signatures ([c7faddc](https://github.com/jamie-codez/kest/commit/c7faddced9d3f11af56fb7714b848d10dd6dfa5c))
+* Vert.x stop drains requests in flight, then cancels what remains ([73cdead](https://github.com/jamie-codez/kest/commit/73cdead525d681ea5a696281f733e293ab8070ce))
+
 ## [2.3.0](https://github.com/jamie-codez/kest/compare/v2.2.1...v2.3.0) (2026-12-23)
 
 ### Features
