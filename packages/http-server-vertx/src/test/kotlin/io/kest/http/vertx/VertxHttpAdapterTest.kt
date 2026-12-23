@@ -95,7 +95,7 @@ class VertxHttpAdapterTest {
     /** Stop lets the request in flight finish: the handler ends about 400 ms after stop() is called, and the client still gets its 200. */
     @Test fun `stop lets an ordinary request in flight receive its full response`() {
         Testing.createModule<VertxStreamModule>().use { m ->
-            val server = m.container.http(VertxHttpAdapter(0, shutdownTimeoutMillis = 5_000))
+            val server = m.container.http(VertxHttpAdapter(0))
             val request = CompletableFuture.supplyAsync {
                 HttpClient.newBuilder().version(HttpClient.Version.HTTP_1_1).build()
                     .send(HttpRequest.newBuilder(URI("http://127.0.0.1:${server.port}/slow")).build(), HttpResponse.BodyHandlers.ofString())
@@ -114,7 +114,7 @@ class VertxHttpAdapterTest {
      */
     @Test fun `an idle event stream does not hold stop past the budget`() {
         Testing.createModule<VertxStreamModule>().use { m ->
-            val server = m.container.http(VertxHttpAdapter(0, shutdownTimeoutMillis = 300))
+            val server = m.container.http(VertxHttpAdapter(0).apply { shutdownTimeoutMillis = 300 })
             try {
                 Socket("127.0.0.1", server.port).use { socket ->
                     socket.soTimeout = 10_000
@@ -136,6 +136,24 @@ class VertxHttpAdapterTest {
             } finally {
                 VertxFeed.release.countDown()
             }
+        }
+    }
+
+    /**
+     * Compiled callers bind to these JVM signatures: the constructors that `@JvmOverloads` generates, and the default-arguments constructor Kotlin
+     * calls when it omits arguments. A release must not change them, or a caller built against the older one fails with NoSuchMethodError.
+     */
+    @Test fun `the constructors keep the signatures that compiled callers were built against`() {
+        val marker = "kotlin.jvm.internal.DefaultConstructorMarker"
+        val signatures = VertxHttpAdapter::class.java.declaredConstructors.map { c -> c.parameterTypes.map { it.name } }.toSet()
+        listOf(
+            emptyList(),
+            listOf("int"),
+            listOf("int", "java.lang.String"),
+            listOf("int", "java.lang.String", "io.vertx.core.Vertx"),
+            listOf("int", "java.lang.String", "io.vertx.core.Vertx", "int", marker),
+        ).forEach { expected ->
+            assertTrue(expected in signatures, "constructor $expected is missing; the signatures are ${signatures.map { it.joinToString() }}")
         }
     }
 

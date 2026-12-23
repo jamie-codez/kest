@@ -41,9 +41,13 @@ class VertxHttpAdapter @JvmOverloads constructor(
     private val port: Int = 8080,
     private val host: String = "0.0.0.0",
     private val vertx: Vertx? = null,
-    /** How long [RunningServer.stop] lets requests in flight finish before it closes their connections. */
-    private val shutdownTimeoutMillis: Long = 5_000,
 ) : HttpAdapter {
+
+    /**
+     * How long [RunningServer.stop] lets requests in flight finish before it closes their connections. Read when the server starts, so set it
+     * before [start]. A property rather than a constructor parameter: the constructor keeps the signatures that compiled callers were built against.
+     */
+    var shutdownTimeoutMillis: Long = 5_000
 
     override fun start(app: HttpApplication): RunningServer {
         check(!app.hasWebSockets) { "The Vert.x engine does not support WebSockets yet. Use NettyHttpAdapter." }
@@ -59,6 +63,7 @@ class VertxHttpAdapter @JvmOverloads constructor(
             throw e
         }
         val stopped = AtomicBoolean(false)
+        val drainMillis = shutdownTimeoutMillis
         return object : RunningServer {
             override val port: Int get() = started.actualPort()
             override fun stop() {
@@ -66,7 +71,7 @@ class VertxHttpAdapter @JvmOverloads constructor(
                 // Graceful and bounded: the server stops accepting, the requests in flight finish, and the connections close once they have, or
                 // when the timeout fires. Then whatever still runs is interrupted (a stream waiting for its next event ends now), and waited for
                 // only briefly, so the process deadline still has time for the providers.
-                started.shutdown(Duration.ofMillis(shutdownTimeoutMillis)).toCompletionStage().toCompletableFuture().get()
+                started.shutdown(Duration.ofMillis(drainMillis)).toCompletionStage().toCompletableFuture().get()
                 executor.shutdownNow()
                 executor.awaitTermination(CANCEL_BUDGET_MILLIS, TimeUnit.MILLISECONDS)
                 if (ownsVertx) vx.close().toCompletionStage().toCompletableFuture().get()
