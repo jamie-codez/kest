@@ -18,6 +18,9 @@ NettyHttpAdapter(
     port = 8080, host = "0.0.0.0",
     maxBodyBytes = 10 shl 20,           // bigger bodies are refused with 413
     idleTimeoutSeconds = 60,            // idle keep-alive connections are closed
+    backlog = 4096,                     // connections the OS queues before they are accepted
+    shutdownQuietMillis = 100,          // quiet period Netty waits for before its event loops close on stop
+    shutdownTimeoutMillis = 5000,       // how long requests in flight may finish on stop
     sslContext = null,                  // TLS
     http2 = false,                      // HTTP/2 as well as HTTP/1.1
     dispatch = Dispatch.VIRTUAL_THREADS,
@@ -56,7 +59,32 @@ startHttp(NettyHttpAdapter(8443, sslContext = http2TlsContext(certChain, private
 Each HTTP/2 stream is handled like an HTTP/1.1 request, so routes, guards, pipes and filters are unchanged, and HTTP/1.1 clients keep working on the same port. Many requests multiplex over one connection. Tested with the JDK client over cleartext and TLS.
 Not covered: WebSocket and Server-Sent Events over HTTP/2 (WebSocket stays on HTTP/1.1), server push, and the JDK engine (Netty only).
 
+## Vert.x
+
+```kotlin
+val vertx = Vertx.vertx()                                              // optional: share your own instance
+val adapter = VertxHttpAdapter(8080, vertx = vertx)
+adapter.shutdownTimeoutMillis = 10_000                                 // set before the server starts; default 5000
+app.http(adapter)
+```
+
+`VertxHttpAdapter(port, host, vertx)` reads requests on the Vert.x event loops and runs each handler on a virtual thread. With your own `Vertx`, the adapter leaves it running when the server stops; without one, it creates an instance and closes it on stop. `shutdownTimeoutMillis` is a property rather than a constructor parameter. The Vert.x engine has no WebSocket support yet.
+
+## Stopping the server
+
+When the application stops, the HTTP server stops first, before the providers its requests use are shut down (see [Lifecycle events](/docs/core/lifecycle)):
+
+| Engine | Requests that arrive during the stop | Requests in flight | Still running when the timeout passes |
+|---|---|---|---|
+| Netty | `503 Service Unavailable`, and the connection closes | finish, for up to `shutdownTimeoutMillis` | the connection closes; a stream waiting for its next event is interrupted |
+| JDK | `503 Service Unavailable` | finish, for up to `shutdownTimeoutMillis` | interrupted; they get a short budget to end |
+| Vert.x | not refused with 503 by the adapter: the server stops accepting connections | finish, for up to `shutdownTimeoutMillis` | cancelled, and the connection closes |
+
+An interrupted or cancelled stream ends **without** its final chunk, so the client gets a truncated body and can tell it is incomplete. Netty and the JDK engine use `shutdownTimeoutMillis` (5000 ms by default). The process-wide deadline is separate: 8 seconds by default, set with `KEST_SHUTDOWN_TIMEOUT`. If you raise the HTTP timeout above that deadline, the process halts first.
+
+The Netty engine also handles malformed requests and pipelining itself. A URL that does not decode gets a counted `400` and the connection closes; an unknown method gets `501`. A response that closes the connection (a `400`, a refusal, or a request with `Connection: close`) ends that connection's pipelined queue: requests queued behind it are not run.
+
 ## Read more
 
-- [Engines and performance](/docs/http/http-adapters)
+- [Lifecycle events](/docs/core/lifecycle)
 - [Benchmarks](/docs/reference/benchmarks)

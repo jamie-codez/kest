@@ -51,6 +51,8 @@ Implement `ResponseStream` (`contentType`, optional `headers`, `writeTo(sink)`) 
 - Behind a proxy, make sure response buffering is off for streams.
 - Large **uploads** are the opposite direction and are held in memory: see [File upload and streaming](/docs/http/files-streaming).
 
+**Shutdown.** A stream still writing when the application stops is interrupted once the HTTP shutdown timeout passes (5 seconds by default). Its response then ends without the final chunk, so the client sees an incomplete body. Keep exports short enough to finish, or make them resumable. See [HTTP adapters](/docs/http/http-adapters#stopping-the-server).
+
 For events pushed to a browser use [Server-Sent Events](/docs/http/server-sent-events).
 
 

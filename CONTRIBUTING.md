@@ -42,7 +42,7 @@ tools/test-infra.sh up all           # start PostgreSQL, MySQL, MongoDB, Redis, 
 tools/test-infra.sh down
 ```
 
-JDK 21 is required (`JAVA_HOME`). The docs site is in `website/` (`pnpm install && pnpm dev`). Docs pages are hand-written MDX in `website/content/`: edit them directly. `bash tools/gen-pages.sh` rebuilds the sidebar and checks the links. It never rewrites a page.
+JDK 21 is required (`JAVA_HOME`). The `:examples:platform-tests` task also needs a JDK 21 toolchain: its graceful-shutdown tests start a subprocess on Java 21, and the task fails if Gradle cannot find one. The docs site is in `website/` (`pnpm install && pnpm dev`). Docs pages are hand-written MDX in `website/content/`: edit them directly. `bash tools/gen-pages.sh` rebuilds the sidebar and checks the links. It never rewrites a page.
 
 ## Branches and releases
 

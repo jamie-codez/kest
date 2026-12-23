@@ -35,7 +35,7 @@ If the HTTP part and the message part need **different scaling** (many HTTP repl
 
 ## Shutdown
 
-Closing the container (SIGTERM) stops every server and transport, in reverse order, running [lifecycle hooks](/docs/core/lifecycle).
+Closing the container (SIGTERM) stops the HTTP server first, so it answers new requests with `503` and drains the ones in flight. Then the rest of the container shuts down through its [lifecycle hooks](/docs/core/lifecycle), in reverse creation order. The whole shutdown is limited to 8 seconds by default (`KEST_SHUTDOWN_TIMEOUT`).
 
 
 ## Read more

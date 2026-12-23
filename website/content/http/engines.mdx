@@ -3,14 +3,15 @@ title: "Engines and performance"
 description: "Netty and the JDK server, dispatch modes and @NonBlocking."
 ---
 
-An engine implements the `HttpAdapter` SPI. Kest ships two:
+An engine implements the `HttpAdapter` SPI. Kest ships three:
 
 | Package | Use |
 |---|---|
-| `http-server-netty` | Netty 4.2: epoll, kqueue or NIO, pooled direct buffers, TLS, body limit, idle timeout, graceful stop |
+| `http-server-netty` | Netty 4.2: epoll, kqueue or NIO, pooled direct buffers, TLS, HTTP/2, body limit, idle timeout, graceful stop |
+| `http-server-vertx` | Eclipse Vert.x: non-blocking event loops, handlers on virtual threads; can share a `Vertx` instance with your application; bounded graceful stop; no WebSockets yet |
 | `http-server-jdk` | the JDK's built-in server, one virtual thread per request, zero dependencies; for tests and small services |
 
-Both run the same pipeline and pass the same test suite. HTTP/2 is not supported.
+Netty and the JDK engine run the same pipeline and pass the same test suite. The Vert.x engine runs the same pipeline for HTTP. HTTP/2 and the `@NonBlocking` dispatch below are Netty features. For every setting, and how each engine stops, see [HTTP adapters](/docs/http/http-adapters).
 
 ## Dispatch on Netty
 

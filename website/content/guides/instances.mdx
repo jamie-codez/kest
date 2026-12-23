@@ -40,7 +40,7 @@ No HTTP server: `Kest.run<AppModule>(args)` starts queue processors, `@Cron` job
 
 ## Graceful shutdown
 
-`Kest.run` registers a shutdown hook that closes the container: destroy and shutdown hooks run, queue workers stop taking jobs, the HTTP server stops accepting and drains. Send `SIGTERM` and give it a few seconds.
+`Kest.run` registers a shutdown hook that closes the container: the HTTP server answers new requests with `503` and drains the ones in flight, destroy and shutdown hooks run, and queue workers stop taking jobs. Send `SIGTERM` and give it time: the whole shutdown is limited to 8 seconds by default, set with `KEST_SHUTDOWN_TIMEOUT`. See [Lifecycle events](/docs/core/lifecycle).
 
 See [Concurrency model](/docs/concurrency) for what happens inside one process.
 
