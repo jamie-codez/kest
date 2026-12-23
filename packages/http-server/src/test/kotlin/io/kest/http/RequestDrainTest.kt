@@ -4,13 +4,15 @@ import kotlin.concurrent.thread
 import kotlin.test.*
 
 class RequestDrainTest {
-    @Test fun `a drained server refuses new requests, and an admitted one still counts until it exits`() {
+    @Test fun `a drained server refuses new requests, and every request, refused or not, counts until it exits`() {
         val drain = RequestDrain()
         assertTrue(drain.enter())
         assertFalse(drain.drain(timeoutMillis = 0), "one request is still in flight, so the drain does not finish")
         assertFalse(drain.enter(), "after the drain started, no request is admitted")
+        assertFalse(drain.drain(timeoutMillis = 0), "the refused request is counted: its 503 is still to be written")
         drain.exit()
-        assertTrue(drain.drain(timeoutMillis = 0), "with nothing in flight the drain finishes at once")
+        drain.exit()
+        assertTrue(drain.drain(timeoutMillis = 0), "with nothing counted the drain finishes at once")
     }
 
     @Test fun `the drain waits for the request in flight to exit, and returns before the deadline`() {
