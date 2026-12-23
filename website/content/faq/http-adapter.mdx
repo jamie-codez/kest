@@ -5,7 +5,7 @@ description: "Which web server engine to use, and how to switch."
 
 **The question:** *Kest can run on more than one web server. Which should I use, and what changes when I switch?*
 
-An **engine** is the web server library underneath Kest. There are two, and your application code is the same on both: controllers, guards, pipes, filters and middleware do not know which engine runs them ([Platform agnosticism](/docs/fundamentals/platform-agnosticism)).
+An **engine** is the web server library underneath Kest. There are three, and your application code is the same on all of them: controllers, guards, pipes, filters and middleware do not know which engine runs them ([Platform agnosticism](/docs/fundamentals/platform-agnosticism)).
 
 | | `NettyHttpAdapter` | `JdkHttpAdapter` |
 |---|---|---|
@@ -14,6 +14,8 @@ An **engine** is the web server library underneath Kest. There are two, and your
 | WebSockets and Socket.IO, GraphQL subscriptions | **yes** | no |
 | `@NonBlocking` fast path | yes | no |
 | extra dependencies | Netty | none (the JDK's built-in server) |
+
+The third engine, `VertxHttpAdapter`, is for teams that already run Vert.x. It has no WebSocket support yet and no TLS setting.
 
 ## Switching is one line
 
@@ -44,7 +46,7 @@ app.http(adapter) { useCompression() }
 }
 ```
 
-Both engines pass the same test suite, so choose by features, not by fear of differences. See [HTTP adapters](/docs/http/http-adapters) for every setting (body limit, idle timeout, HTTP/2, TLS) and [Platform agnosticism](/docs/fundamentals/platform-agnosticism) for writing your own.
+Netty and the JDK engine pass the same test suite, and the Vert.x engine passes tests of the same kind, so choose by features, not by fear of differences. See [HTTP adapters](/docs/http/http-adapters) for every setting (body limit, idle timeout, HTTP/2, TLS) and [Platform agnosticism](/docs/fundamentals/platform-agnosticism) for writing your own.
 
 
 ## Read more

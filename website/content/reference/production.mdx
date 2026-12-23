@@ -25,7 +25,7 @@ app.http(NettyHttpAdapter(8080, maxBodyBytes = 2 shl 20, idleTimeoutSeconds = 60
 
 - `maxBodyBytes` caps uploads in memory (default 1 MB); a bigger body is refused.
 - Terminate TLS at a load balancer or here; behind a proxy, keep it on the same private network.
-- Shutdown is graceful: in-flight requests finish, `OnShutdown` hooks run. Give your orchestrator a termination grace period of at least 10 seconds.
+- Shutdown is graceful: on Netty and the JDK engine, new requests get `503` while requests in flight finish (for up to 5 seconds by default), then the lifecycle hooks run, `OnShutdown` last. The whole shutdown is limited to 8 seconds by default (`KEST_SHUTDOWN_TIMEOUT`). Give your orchestrator a termination grace period longer than that limit (Docker waits 10 seconds by default, Kubernetes 30).
 
 ## Security
 

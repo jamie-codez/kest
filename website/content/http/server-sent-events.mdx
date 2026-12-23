@@ -204,6 +204,8 @@ The user is passed in the URL here. Replace it with the signed-in user from your
 
 **A dropped connection reconnects by itself.** A network blip or a server restart is not a disconnect: the browser waits for the `retry` delay (about 3 seconds in most browsers, unless the server sent a `retry:` field), and reconnects with `Last-Event-ID` set to the last `id` it received. That is what makes the catch-up above work. The `onStatus` callback sees `reconnecting` during the wait and `connected` once it is back.
 
+**A server that is shutting down ends the stream.** A stream still open when the application stops is cut off once the HTTP shutdown timeout passes (5 seconds by default), without its final chunk. The browser treats that as a dropped connection and reconnects with `Last-Event-ID`, as above. A reconnect that reaches an instance which is already stopping gets a `503`. That is a refused stream, so the browser does not retry it: the page has to open a new stream itself (its `onerror` sees `stopped`).
+
 **A refused stream does not reconnect.** If the server answers with an error status (`401`, `404`, `500`) or with a content type other than `text/event-stream`, the browser moves to `CLOSED` and stops. Your `onerror` sees `stopped`. Fix the request; retrying will not help.
 
 **Ending a stream from the server.** When the block returns, the response ends, and the browser treats that as a dropped connection and reconnects. To finish a stream for good, send a final event that the client understands and call `close()` when it arrives:
