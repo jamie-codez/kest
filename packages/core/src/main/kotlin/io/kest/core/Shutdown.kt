@@ -87,9 +87,10 @@ internal object Shutdown {
         val reason: StopReason = signal.get() ?: failure.get() ?: StopReason.Normal
         val limit = timeoutMillis()
         val finished = CountDownLatch(1)
-        // The deadline is armed first, on its own thread, so it can halt the process whatever the log sink does: a sink that blocks (a full
-        // stdout pipe, say) must not hold the shutdown, nor the timeout message that is meant to end it.
-        Threads.start("kest-shutdown-deadline") {
+        // The deadline is armed first, on its own platform thread, so it can halt the process whatever the log sink does: a sink that blocks (a
+        // full stdout pipe, say) must not hold the shutdown, nor the timeout message that is meant to end it. A virtual thread would not do:
+        // a sink that holds a monitor while it waits pins the carrier, and the deadline could never resume on the virtual-thread scheduler.
+        platformThread("kest-shutdown-deadline") {
             if (!finished.await(limit, TimeUnit.MILLISECONDS)) {
                 notice { log.error("Shutdown did not finish within ${limit / 1000.0} s; exiting now") }
                 Runtime.getRuntime().halt(reason.exitCode ?: 1)
@@ -114,8 +115,14 @@ internal object Shutdown {
      * the notice, not the shutdown.
      */
     private fun notice(write: () -> Unit) {
-        Threads.start("kest-shutdown-notice") { write() }.join(NOTICE_WAIT_MILLIS)
+        platformThread("kest-shutdown-notice", write).join(NOTICE_WAIT_MILLIS)
     }
+
+    /**
+     * A started daemon platform thread. The shutdown path uses these, not [Threads], so that no part of it waits on the virtual-thread scheduler.
+     * A daemon: the JVM is already exiting when this runs, and nothing here may keep it alive.
+     */
+    private fun platformThread(name: String, block: () -> Unit): Thread = Thread({ block() }, name).apply { isDaemon = true; start() }
 
     private fun timeoutMillis(): Long = timeoutMillis(System.getProperty("kest.shutdown.timeout") ?: System.getenv("KEST_SHUTDOWN_TIMEOUT"))
 

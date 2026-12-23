@@ -32,14 +32,15 @@ class PingController {
 class ShutdownAppModule
 
 /**
- * Writes like a full stdout pipe: once the shutdown has begun, every log line blocks. Env `BLOCK_LOG=1` installs it.
- * The process must still end by its deadline.
+ * Writes like a full stdout pipe: once the shutdown has begun, every log line blocks, and it blocks while holding a monitor, as a locked
+ * stream does. On a virtual thread that pins the carrier. Env `BLOCK_LOG=1` installs it. The process must still end by its deadline.
  */
 class BlockingSink(private val inner: LogSink) : LogSink {
     @Volatile private var shuttingDown = false
+    private val lock = Any()
     override fun write(level: LogLevel, context: String, message: String, error: Throwable?) {
         if (message.startsWith("Shutting down")) shuttingDown = true
-        if (shuttingDown) Thread.sleep(600_000)
+        if (shuttingDown) synchronized(lock) { Thread.sleep(600_000) }
         inner.write(level, context, message, error)
     }
 }
@@ -49,6 +50,8 @@ class BlockingSink(private val inner: LogSink) : LogSink {
  * makes it throw once the server is bound, while its event loops are still running.
  */
 fun main(args: Array<String>) {
+    // Says whether this JVM has virtual threads (Java 21 and later), so a test can tell that its one-carrier case is real.
+    println("VIRTUAL threads: ${io.kest.core.Threads.virtualThreadsAvailable}")
     if (System.getenv("BLOCK_LOG") == "1") Logging.sink = BlockingSink(Logging.sink)
     val app = Kest.run<ShutdownAppModule>(args)
     if ("fail" in args) error("boom")

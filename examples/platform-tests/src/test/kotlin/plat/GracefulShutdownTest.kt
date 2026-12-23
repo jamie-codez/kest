@@ -22,8 +22,11 @@ class GracefulShutdownTest {
 
     private fun freePort(): Int = ServerSocket().use { it.bind(InetSocketAddress("localhost", 0)); it.localPort }
 
-    private fun start(port: Int, output: Path, env: Map<String, String>, vararg args: String): Process {
-        val builder = ProcessBuilder(listOf(java, "-cp", System.getProperty("java.class.path"), "plat.ShutdownWorker", *args))
+    /** The Java 21 launcher from the build (the tests themselves run on Java 11 by default); the test JVM when the property is missing. */
+    private val java21 = System.getProperty("kest.test.java21") ?: java
+
+    private fun start(port: Int, output: Path, env: Map<String, String>, vararg args: String, jvm: List<String> = emptyList(), java: String = this.java): Process {
+        val builder = ProcessBuilder(listOf(java, *jvm.toTypedArray(), "-cp", System.getProperty("java.class.path"), "plat.ShutdownWorker", *args))
         builder.environment().apply { remove("NO_COLOR"); remove("FORCE_COLOR"); remove("TERM"); remove("HANG"); remove("BLOCK_LOG"); remove("KEST_SHUTDOWN_TIMEOUT"); putAll(env); put("PORT", port.toString()) }
         builder.redirectErrorStream(true).redirectOutput(output.toFile())
         return builder.start()
@@ -122,8 +125,11 @@ class GracefulShutdownTest {
         assertTrue(log.contains("PROBE closing (signal: none)"), log)
     }
 
-    /** A log sink that blocks during the shutdown, and a close that hangs: the deadline must still end the process, with the signal's exit code. */
-    @Test fun `a log sink that blocks during the shutdown cannot hold the process past its deadline`() {
+    /**
+     * A log sink that blocks while holding a monitor, during the shutdown, and a close that hangs: the deadline must still end the process,
+     * with the signal's exit code.
+     */
+    @Test fun `a log sink that blocks while holding a monitor cannot hold the process past its deadline`() {
         val port = freePort()
         val out = Files.createTempFile("kest-blocked-log", ".log")
         val child = start(port, out, mapOf("HANG" to "1", "BLOCK_LOG" to "1", "KEST_SHUTDOWN_TIMEOUT" to "1"))
@@ -135,5 +141,26 @@ class GracefulShutdownTest {
             if (child.isAlive) child.destroyForcibly()
         }
         assertEquals(143, child.exitValue(), Files.readString(out))
+    }
+
+    /**
+     * The same, on Java 21 with ONE virtual-thread carrier. A sink that blocks while holding a monitor pins that carrier, so a deadline that ran
+     * on the virtual-thread scheduler could never resume. The child must say it has virtual threads, or the case is not what it claims to be.
+     */
+    @Test fun `on a single virtual-thread carrier, a blocked log sink still ends the process by its deadline`() {
+        val port = freePort()
+        val out = Files.createTempFile("kest-one-carrier", ".log")
+        val child = start(port, out, mapOf("HANG" to "1", "BLOCK_LOG" to "1", "KEST_SHUTDOWN_TIMEOUT" to "1"),
+            jvm = listOf("-Djdk.virtualThreadScheduler.parallelism=1"), java = java21)
+        try {
+            assertTrue(waitUntil(60_000) { answers(port) }, "the application should start and answer on port $port")
+            child.destroy()                                                  // SIGTERM
+            assertTrue(child.waitFor(30, TimeUnit.SECONDS), "a blocked log sink on one carrier must not keep the process alive past the deadline")
+        } finally {
+            if (child.isAlive) child.destroyForcibly()
+        }
+        val log = Files.readString(out)
+        assertTrue(log.contains("VIRTUAL threads: true"), "the child must run on Java 21 with virtual threads\n$log")
+        assertEquals(143, child.exitValue(), log)
     }
 }
