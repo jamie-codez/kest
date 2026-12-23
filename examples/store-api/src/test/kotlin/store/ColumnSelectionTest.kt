@@ -163,6 +163,19 @@ class ColumnSelectionTest {
         assertFalse(SelectAccount::email in g.findAll(listOf("name")).first(), "[$c] unnamed columns are not read")
     }
 
+    @Test fun `the typed reads take property references, the same as the column names`() = forEachDb { c, g, _ ->
+        seed(g)
+        val ada = g.query { where(SelectAccount::name eq "ada") }.single()
+        assertEquals("ada@x.io", g.findById(ada.id!!, SelectAccount::name, SelectAccount::email)?.get(SelectAccount::email), "[$c] findById with property references")
+        assertNull(g.findById("missing-id", SelectAccount::name), "[$c] findById with property references: no row")
+        assertEquals(4, g.findAll(SelectAccount::name).size, "[$c] findAll with property references")
+        assertEquals(listOf("di", "bo", "cy", "ada"), g.findAll(Sort.by(SelectAccount::score), listOf("name")).map { it[SelectAccount::name] }, "[$c] a sort by a property reference")
+        val page = g.findAll(PageRequest.of(1, 2, Sort.by(SelectAccount::name)), SelectAccount::name)
+        assertEquals(listOf("ada", "bo"), page.items.map { it[SelectAccount::name] }, "[$c] a page with property references")
+        assertEquals(4L, page.total, "[$c] its total")
+        assertFalse(SelectAccount::email in g.findAll(SelectAccount::name).first(), "[$c] unnamed properties are not read")
+    }
+
     @Test fun `a whole-entity read refuses a selection instead of ignoring it`() = forEachDb { c, g, _ ->
         seed(g)
         assertFailsWith<OrmException>("[$c] findWhere with a select") { g.findWhere(Query(select = listOf("name"))) }

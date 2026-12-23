@@ -354,7 +354,8 @@ internal fun logSafe(text: String): String = buildString(text.length) {
         c == '\n' -> append("\\n")
         c == '\r' -> append("\\r")
         c == '\t' -> append("\\t")
-        c.code < 0x20 || c.code == 0x7f -> append("\\u%04x".format(c.code))
+        // C0 and C1 controls, and the Unicode line and paragraph separators, which some log collectors split records on
+        c.code < 0x20 || c.code in 0x7f..0x9f || c == '\u2028' || c == '\u2029' -> append("\\u%04x".format(c.code))
         else -> append(c)
     }
 }

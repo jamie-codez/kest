@@ -21,6 +21,8 @@ class Sort private constructor(val orders: List<SortOrder>) {
     companion object {
         @JvmField val UNSORTED = Sort(emptyList())
         @JvmStatic fun by(vararg properties: String) = Sort(properties.map { SortOrder(it) })
+        /** Typed: `Sort.by(Account::name, Account::createdAt)`. A renamed property does not compile. */
+        @JvmStatic fun by(vararg properties: kotlin.reflect.KProperty1<*, *>) = Sort(properties.map { SortOrder(it.name) })
         @JvmStatic fun by(order: List<SortOrder>) = Sort(order)
 
         /** `name`, `-name`, `name:desc`, `name:asc`, several separated by commas. Blank means unsorted. */
