@@ -8,6 +8,7 @@ import io.kest.http.HttpApplication
 import io.kest.http.HttpMethod
 import io.kest.http.HttpRequest
 import io.kest.http.HttpResponse
+import io.kest.http.RequestDrain
 import io.kest.http.RunningServer
 import io.kest.core.runSuspendCancellable
 import kotlinx.coroutines.Job
@@ -100,7 +101,8 @@ class NettyHttpAdapter @JvmOverloads constructor(
         val workers = MultiThreadIoEventLoopGroup(ioThreads, t.factory)
         val virtual = if (dispatch == Dispatch.VIRTUAL_THREADS) Threads.executor() else null
         val watchdog = if (virtual != null && blockingThresholdMillis > 0) BlockingWatchdog(blockingThresholdMillis) else null
-        val handler = KestHandler(app, virtual, maxWebSocketFrameBytes, watchdog)
+        val drain = RequestDrain()
+        val handler = KestHandler(app, virtual, maxWebSocketFrameBytes, watchdog, drain)
 
         val server = ServerBootstrap()
             .group(boss, workers)
@@ -166,7 +168,8 @@ class NettyHttpAdapter @JvmOverloads constructor(
         return object : RunningServer {
             override val port: Int get() = (bound.localAddress() as InetSocketAddress).port
             override fun stop() {
-                bound.close().syncUninterruptibly()                       // stop accepting first
+                bound.close().syncUninterruptibly()                       // no new connections
+                drain.drain(shutdownTimeoutMillis)                        // no new requests; the ones in flight write their responses first
                 workers.shutdownGracefully(shutdownQuietMillis, shutdownTimeoutMillis, TimeUnit.MILLISECONDS).syncUninterruptibly()
                 boss.shutdownGracefully(0, shutdownTimeoutMillis, TimeUnit.MILLISECONDS).syncUninterruptibly()
                 virtual?.let { Threads.close(it) }
@@ -210,6 +213,8 @@ internal class KestHandler(
     private val virtual: java.util.concurrent.ExecutorService?,
     private val maxWsFrame: Int = 1 shl 16,
     private val watchdog: BlockingWatchdog? = null,
+    /** Every admitted request is counted here until its response is written, so the server can stop after the ones in flight. */
+    private val drain: RequestDrain,
 ) : SimpleChannelInboundHandler<FullHttpRequest>() {
 
     override fun channelRead0(ctx: ChannelHandlerContext, req: FullHttpRequest) {
@@ -222,6 +227,7 @@ internal class KestHandler(
         val keepAlive = HttpUtil.isKeepAlive(req)
         val method = HttpMethod.parse(req.method().name())
         if (method == null) { respond(ctx, HttpResponse(501), keepAlive); return }
+        if (!drain.enter()) { respond(ctx, HttpResponse(503), false); return }      // stopping: refused, and the connection closes
 
         // Copy everything we need now: the aggregated request is released when this method returns.
         val decoder = QueryStringDecoder(req.uri())
@@ -241,7 +247,7 @@ internal class KestHandler(
         val start = synchronized(connection.lock) {
             when {
                 !connection.busy -> { connection.busy = true; true }
-                connection.waiting.size >= MAX_WAITING_REQUESTS -> { ctx.close(); false }
+                connection.waiting.size >= MAX_WAITING_REQUESTS -> { drain.exit(); ctx.close(); false }
                 else -> { connection.waiting.addLast(pending); false }
             }
         }
@@ -259,7 +265,7 @@ internal class KestHandler(
                         val slot = watchdog.enter(inline); try { run(ctx, p.request, p.keepAlive) } finally { slot.leave() }
                     } else run(ctx, p.request, p.keepAlive)
                 }
-            } finally { finished(ctx) }
+            } finally { drain.exit(); finished(ctx) }
         }
         if (virtual == null || p.inline != null) work.run() else virtual.execute(work)
     }
@@ -274,7 +280,12 @@ internal class KestHandler(
     override fun channelInactive(ctx: ChannelHandlerContext) {
         // The client is gone: drop what is waiting and cancel what is running.
         val connection = connectionOf(ctx)
-        val running = synchronized(connection.lock) { connection.waiting.clear(); connection.running }
+        val (running, dropped) = synchronized(connection.lock) {
+            val count = connection.waiting.size
+            connection.waiting.clear()
+            connection.running to count
+        }
+        repeat(dropped) { drain.exit() }                  // admitted, but never going to run
         running?.cancel()
         super.channelInactive(ctx)
     }

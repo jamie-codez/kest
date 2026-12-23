@@ -9,6 +9,7 @@ import io.kest.http.HttpApplication
 import io.kest.http.HttpMethod
 import io.kest.http.HttpRequest
 import io.kest.http.HttpResponse
+import io.kest.http.RequestDrain
 import io.kest.http.RunningServer
 import io.kest.core.runSuspend
 import java.net.InetSocketAddress
@@ -24,30 +25,40 @@ import java.util.concurrent.Executors
 class JdkHttpAdapter @JvmOverloads constructor(
     private val port: Int = 8080,
     private val host: String = "0.0.0.0",
+    /** How long [RunningServer.stop] waits for requests in flight to finish their responses before it closes the connections. */
+    private val shutdownTimeoutMillis: Long = 5_000,
 ) : HttpAdapter {
 
     override fun start(app: HttpApplication): RunningServer {
         check(!app.hasWebSockets) { "The JDK engine does not support WebSockets. Use NettyHttpAdapter." }
         val server = HttpServer.create(InetSocketAddress(host, port), 0)
         val executor = Threads.executor()
+        val drain = RequestDrain()
         server.executor = executor
         server.createContext("/") { exchange ->
             exchange.closing {
-                val response = try {
-                    val request = toRequest(it)
-                    if (request == null) HttpResponse(501) else runSuspend { app.handle(request) }
-                } catch (e: Throwable) {
-                    io.kest.core.Logger("JdkHttpAdapter").error("Adapter error: $e")
-                    HttpResponse(500)
-                }
-                write(it, response)
+                // Stopping: a request that arrives now is refused, and one already admitted is answered before the connections close.
+                if (!drain.enter()) write(it, HttpResponse(503))
+                else try { write(it, answer(app, it)) } finally { drain.exit() }
             }
         }
         server.start()
         return object : RunningServer {
             override val port: Int get() = server.address.port
-            override fun stop() { server.stop(0); Threads.close(executor) }
+            override fun stop() {
+                drain.drain(shutdownTimeoutMillis)      // no new requests; the ones in flight finish their responses, up to the deadline
+                server.stop(0)                          // then the connections and the listener close
+                Threads.close(executor)
+            }
         }
+    }
+
+    private fun answer(app: HttpApplication, exchange: HttpExchange): HttpResponse = try {
+        val request = toRequest(exchange)
+        if (request == null) HttpResponse(501) else runSuspend { app.handle(request) }
+    } catch (e: Throwable) {
+        io.kest.core.Logger("JdkHttpAdapter").error("Adapter error: $e")
+        HttpResponse(500)
     }
 
     private fun toRequest(ex: HttpExchange): HttpRequest? {
