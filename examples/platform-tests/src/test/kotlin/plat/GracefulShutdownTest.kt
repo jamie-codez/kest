@@ -24,7 +24,7 @@ class GracefulShutdownTest {
 
     private fun start(port: Int, output: Path, env: Map<String, String>, vararg args: String): Process {
         val builder = ProcessBuilder(listOf(java, "-cp", System.getProperty("java.class.path"), "plat.ShutdownWorker", *args))
-        builder.environment().apply { remove("NO_COLOR"); remove("FORCE_COLOR"); remove("TERM"); remove("HANG"); remove("KEST_SHUTDOWN_TIMEOUT"); putAll(env); put("PORT", port.toString()) }
+        builder.environment().apply { remove("NO_COLOR"); remove("FORCE_COLOR"); remove("TERM"); remove("HANG"); remove("BLOCK_LOG"); remove("KEST_SHUTDOWN_TIMEOUT"); putAll(env); put("PORT", port.toString()) }
         builder.redirectErrorStream(true).redirectOutput(output.toFile())
         return builder.start()
     }
@@ -86,5 +86,54 @@ class GracefulShutdownTest {
         assertTrue(log.contains("Shutdown did not finish within 1.0 s; exiting now"), log)
         assertFalse(log.contains("Stopped in "), log)
         assertFalse(log.contains("\u001B["), "NO_COLOR turns colours off\n$log")
+    }
+
+    /** The port is taken, so the server cannot bind on the main thread. The process must end with exit code 1, not keep its event loops alive. */
+    @Test fun `a port already in use fails the start with exit code 1, and the process does not hang`() {
+        val out = Files.createTempFile("kest-bind", ".log")
+        ServerSocket().apply { reuseAddress = false; bind(InetSocketAddress(0)) }.use { taken ->
+            val child = start(taken.localPort, out, emptyMap())
+            val exited = child.waitFor(60, TimeUnit.SECONDS)
+            if (!exited) child.destroyForcibly()
+            val log = Files.readString(out)
+            assertTrue(exited, "a failed start must not keep the process alive\n$log")
+            assertEquals(1, child.exitValue(), log)
+            assertTrue(log.contains("Uncaught exception in thread 'main': java.net.BindException"), log)
+            assertTrue(log.contains("Shutting down: failed: uncaught exception in thread 'main': java.net.BindException"), log)
+            assertTrue(log.contains("PROBE closing (signal: none)"), log)
+        }
+    }
+
+    /**
+     * The server is bound, then the main thread throws. Its event loops are non-daemon threads, so without the shutdown the JVM would never
+     * exit: the process must end with exit code 1 and run the shutdown listener, which closes the server.
+     */
+    @Test fun `an exception on the main thread while the server runs ends the process with exit code 1`() {
+        val port = freePort()
+        val out = Files.createTempFile("kest-running-failure", ".log")
+        val child = start(port, out, emptyMap(), "fail-running")
+        val exited = child.waitFor(60, TimeUnit.SECONDS)
+        if (!exited) child.destroyForcibly()
+        val log = Files.readString(out)
+        assertTrue(exited, "a failure on the main thread must not leave the server's event loops keeping the process alive\n$log")
+        assertEquals(1, child.exitValue(), log)
+        assertTrue(log.contains("Shutting down: failed: uncaught exception in thread 'main': java.lang.IllegalStateException: boom after start (exit code 1)"), log)
+        assertTrue(log.contains("Stopping HTTP server on port $port"), log)
+        assertTrue(log.contains("PROBE closing (signal: none)"), log)
+    }
+
+    /** A log sink that blocks during the shutdown, and a close that hangs: the deadline must still end the process, with the signal's exit code. */
+    @Test fun `a log sink that blocks during the shutdown cannot hold the process past its deadline`() {
+        val port = freePort()
+        val out = Files.createTempFile("kest-blocked-log", ".log")
+        val child = start(port, out, mapOf("HANG" to "1", "BLOCK_LOG" to "1", "KEST_SHUTDOWN_TIMEOUT" to "1"))
+        try {
+            assertTrue(waitUntil(60_000) { answers(port) }, "the application should start and answer on port $port")
+            child.destroy()                                                  // SIGTERM
+            assertTrue(child.waitFor(30, TimeUnit.SECONDS), "a blocked log sink must not keep the process alive past the deadline")
+        } finally {
+            if (child.isAlive) child.destroyForcibly()
+        }
+        assertEquals(143, child.exitValue(), Files.readString(out))
     }
 }

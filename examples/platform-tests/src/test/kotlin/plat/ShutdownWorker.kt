@@ -5,6 +5,9 @@ package plat
 import io.kest.core.Controller
 import io.kest.core.Injectable
 import io.kest.core.Kest
+import io.kest.core.LogLevel
+import io.kest.core.LogSink
+import io.kest.core.Logging
 import io.kest.core.Module
 import io.kest.core.OnApplicationShutdown
 import io.kest.http.Get
@@ -28,10 +31,28 @@ class PingController {
 @Module(controllers = [PingController::class], providers = [ShutdownProbe::class])
 class ShutdownAppModule
 
-/** Started by [GracefulShutdownTest] as a child process. Argument `fail` makes the main thread throw before the server starts. */
+/**
+ * Writes like a full stdout pipe: once the shutdown has begun, every log line blocks. Env `BLOCK_LOG=1` installs it.
+ * The process must still end by its deadline.
+ */
+class BlockingSink(private val inner: LogSink) : LogSink {
+    @Volatile private var shuttingDown = false
+    override fun write(level: LogLevel, context: String, message: String, error: Throwable?) {
+        if (message.startsWith("Shutting down")) shuttingDown = true
+        if (shuttingDown) Thread.sleep(600_000)
+        inner.write(level, context, message, error)
+    }
+}
+
+/**
+ * Started by [GracefulShutdownTest] as a child process. Argument `fail` makes the main thread throw before the server starts; `fail-running`
+ * makes it throw once the server is bound, while its event loops are still running.
+ */
 fun main(args: Array<String>) {
+    if (System.getenv("BLOCK_LOG") == "1") Logging.sink = BlockingSink(Logging.sink)
     val app = Kest.run<ShutdownAppModule>(args)
     if ("fail" in args) error("boom")
     app.http(NettyHttpAdapter(port = System.getenv("PORT")?.toInt() ?: 8080))
+    if ("fail-running" in args) error("boom after start")
     Thread.currentThread().join()
 }

@@ -1,5 +1,7 @@
 package io.kest.core
 
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicReference
 
@@ -83,23 +85,36 @@ internal object Shutdown {
     private fun stop(application: Container?) {
         val started = System.nanoTime()
         val reason: StopReason = signal.get() ?: failure.get() ?: StopReason.Normal
-        val code = reason.exitCode?.let { " (exit code $it)" } ?: ""
-        if (reason is StopReason.Failure) log.error("Shutting down: ${reason.describe()}$code")
-        else log.log("Shutting down: ${reason.describe()}$code")
-
-        if (application != null) {
-            val closing = Thread({
-                try { application.close(signal.get()?.name) } catch (e: Throwable) { log.error("Shutdown failed: $e", e) }
-            }, "kest-close")
-            closing.start()
-            val limit = timeoutMillis()
-            closing.join(limit)
-            if (closing.isAlive) {
-                log.error("Shutdown did not finish within ${limit / 1000.0} s; exiting now")
+        val limit = timeoutMillis()
+        val finished = CountDownLatch(1)
+        // The deadline is armed first, on its own thread, so it can halt the process whatever the log sink does: a sink that blocks (a full
+        // stdout pipe, say) must not hold the shutdown, nor the timeout message that is meant to end it.
+        Threads.start("kest-shutdown-deadline") {
+            if (!finished.await(limit, TimeUnit.MILLISECONDS)) {
+                notice { log.error("Shutdown did not finish within ${limit / 1000.0} s; exiting now") }
                 Runtime.getRuntime().halt(reason.exitCode ?: 1)
             }
         }
-        log.log("Stopped in ${(System.nanoTime() - started) / 1_000_000} ms")
+        val code = reason.exitCode?.let { " (exit code $it)" } ?: ""
+        notice { if (reason is StopReason.Failure) log.error("Shutting down: ${reason.describe()}$code") else log.log("Shutting down: ${reason.describe()}$code") }
+
+        if (application != null) {
+            val closing = Thread({
+                try { application.close(signal.get()?.name) } catch (e: Throwable) { notice { log.error("Shutdown failed: $e", e) } }
+            }, "kest-close")
+            closing.start()
+            closing.join()   // the deadline above ends it if the close hangs
+        }
+        finished.countDown()
+        notice { log.log("Stopped in ${(System.nanoTime() - started) / 1_000_000} ms") }
+    }
+
+    /**
+     * Writes a shutdown notice on its own thread, and waits for it only briefly. The notices are best-effort: a log sink that blocks delays
+     * the notice, not the shutdown.
+     */
+    private fun notice(write: () -> Unit) {
+        Threads.start("kest-shutdown-notice") { write() }.join(NOTICE_WAIT_MILLIS)
     }
 
     private fun timeoutMillis(): Long = timeoutMillis(System.getProperty("kest.shutdown.timeout") ?: System.getenv("KEST_SHUTDOWN_TIMEOUT"))
@@ -115,4 +130,7 @@ internal object Shutdown {
     }
 
     private const val DEFAULT_TIMEOUT_MILLIS = 8_000L
+
+    /** How long a shutdown notice is waited for. A log sink that is slower than this is left to finish on its own. */
+    private const val NOTICE_WAIT_MILLIS = 100L
 }
