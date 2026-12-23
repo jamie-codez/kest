@@ -44,18 +44,26 @@ Shutdown runs in **reverse creation order**: what was created last (usually the 
 
 ## Graceful shutdown
 
-`Kest.run` listens for the stop signals. When the process receives **SIGINT** (Ctrl+C) or **SIGTERM** (`kill`, `docker stop`, Kubernetes), it logs the signal, closes the container, and runs the hooks above with that name as `signal`:
+`Kest.run` installs a shutdown listener. When the process stops, the listener logs **why**, with the exit code, then closes the container and runs the hooks above with the signal name as `signal`:
+
+| Why the process stops | Logged reason | Exit code | `signal` passed to hooks |
+|---|---|---|---|
+| Ctrl+C (**SIGINT**) | `interrupted by SIGINT (Ctrl+C)` | 130 | `SIGINT` |
+| `kill`, `docker stop`, Kubernetes (**SIGTERM**) | `terminated by SIGTERM` | 143 | `SIGTERM` |
+| An exception ends `main` | `failed: uncaught exception in thread 'main': …` | 1 | `null` |
+| `main` returns, or the program calls `System.exit` | `no signal and no failure (…)` | not reported by the JVM | `null` |
 
 ```text
-[KestApplication] Received SIGINT
-[KestApplication] Shutting down (SIGINT)
-[ShutdownLogger] Stopping accepting work
-[ShutdownLogger] Application shutdown complete (signal: SIGINT)
+[Process] Uncaught exception in thread 'main': java.lang.IllegalStateException: boom
+[KestApplication] Shutting down: failed: uncaught exception in thread 'main': java.lang.IllegalStateException: boom (exit code 1)
+[KestApplication] Stopped in 14 ms
 ```
 
-The web server stops accepting new connections and lets running requests finish. A process that ends without a signal (its `main` returns, or the program calls `exit`) logs `Shutting down` and passes `null` as the signal.
+With an HTTP server, a line `Stopping HTTP server on port 8080` appears before the providers' hooks run. Register your own stop step with `container.onStopping { … }`.
 
-A **second signal** while the shutdown is in progress stops the process at once. Do your final work in `BeforeApplicationShutdown` and `OnApplicationShutdown`, and keep it short: the orchestrator stops the process after its grace period (30 seconds by default in Kubernetes).
+The shutdown order is: `OnModuleDestroy`, `BeforeApplicationShutdown`, then the HTTP server stops (`onStopping` in the container), then `OnApplicationShutdown` and `OnShutdown`. The server stops taking new connections first and lets the requests in flight finish, while the providers they use are still running. A hook that throws is logged with its name, and the remaining hooks still run.
+
+A **second signal** while the shutdown is in progress stops the process at once. The whole shutdown is bounded: if it has not finished after 8 seconds, the process logs `Shutdown did not finish within 8.0 s; exiting now` and exits with the code of the stop reason. Change the limit with `KEST_SHUTDOWN_TIMEOUT=20` (seconds) or `-Dkest.shutdown.timeout=20`. Do your final work in `BeforeApplicationShutdown` and `OnApplicationShutdown`, and keep it short. Set your orchestrator's grace period above the limit: Docker waits 10 seconds by default, and Kubernetes 30 seconds.
 
 In tests, `module.close()` (or `container.close()`) runs the same hooks, with `signal = null`.
 

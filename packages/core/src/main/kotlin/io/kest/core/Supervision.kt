@@ -278,12 +278,17 @@ object ProcessSafety {
         val previous = Thread.getDefaultUncaughtExceptionHandler()
         Thread.setDefaultUncaughtExceptionHandler { thread, e ->
             Logger("Process").error("Uncaught exception in thread '${thread.name}': $e", e)
+            Shutdown.failed(thread, e)                    // the shutdown listener logs it as the reason the process stopped
             runCatching { ErrorHooks.report(e, "uncaught", mapOf("thread" to thread.name)) }
             if (e is OutOfMemoryError && Cluster.isWorker) {
                 Logger("Process").error("Out of memory in a supervised worker: exiting so the cluster supervisor starts a clean one")
                 Runtime.getRuntime().halt(70)
             }
             previous?.uncaughtException(thread, e)
+            // An exception that ends the main thread ends the application, after it has been reported. Exiting here runs the shutdown listener, which
+            // closes what did start. Without it, a non-daemon thread still running (a server's event loop, say) would keep the JVM alive, and the
+            // process would hang with no listener to stop it. Exceptions on other threads stay nonfatal.
+            if (thread.name == "main") kotlin.system.exitProcess(1)
         }
     }
 }

@@ -1,6 +1,8 @@
 import Link from "next/link";
 import { Activity, ArrowRight, Boxes, Database, LifeBuoy, Lock, Network, ShieldCheck, Sparkles, Terminal } from "lucide-react";
 import { SiteHeader } from "@/components/site-header";
+import { AuthorCredit } from "@/components/author-credit";
+import { SITE } from "@/lib/site";
 import { LogoMark } from "@/components/logo";
 import { buttonVariants } from "@/components/ui/button";
 import { codeToHtml } from "shiki";
@@ -53,7 +55,12 @@ export default async function Home() {
             ))}
           </div>
         </section>
-        <footer className="border-t py-8 text-center text-sm text-muted-foreground">Kest documentation · built with Next.js</footer>
+        <footer className="border-t px-4 py-12 text-center">
+          <AuthorCredit variant="footer" />
+          <p className="mt-8 text-xs text-muted-foreground">
+            Kest {SITE.version} · {SITE.license} license · built with Next.js
+          </p>
+        </footer>
       </main>
     </>
   );

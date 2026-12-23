@@ -20,9 +20,11 @@ import io.vertx.core.http.HttpServerOptions
 import io.vertx.core.http.HttpServerRequest
 import io.vertx.core.http.HttpServerResponse
 import java.net.URI
+import java.time.Duration
 import java.util.concurrent.ExecutionException
 import java.util.concurrent.ExecutorService
-import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 
 /**
  * Engine on Eclipse Vert.x: the event loop reads each request without blocking, and a virtual thread runs the handler, so blocking code is fine.
@@ -41,6 +43,12 @@ class VertxHttpAdapter @JvmOverloads constructor(
     private val vertx: Vertx? = null,
 ) : HttpAdapter {
 
+    /**
+     * How long [RunningServer.stop] lets requests in flight finish before it closes their connections. Read when the server starts, so set it
+     * before [start]. A property rather than a constructor parameter: the constructor keeps the signatures that compiled callers were built against.
+     */
+    var shutdownTimeoutMillis: Long = 5_000
+
     override fun start(app: HttpApplication): RunningServer {
         check(!app.hasWebSockets) { "The Vert.x engine does not support WebSockets yet. Use NettyHttpAdapter." }
         val ownsVertx = vertx == null
@@ -54,11 +62,18 @@ class VertxHttpAdapter @JvmOverloads constructor(
             Threads.close(executor); if (ownsVertx) vx.close()
             throw e
         }
+        val stopped = AtomicBoolean(false)
+        val drainMillis = shutdownTimeoutMillis
         return object : RunningServer {
             override val port: Int get() = started.actualPort()
             override fun stop() {
-                started.close().toCompletionStage().toCompletableFuture().get()
-                Threads.close(executor)
+                if (!stopped.compareAndSet(false, true)) return
+                // Graceful and bounded: the server stops accepting, the requests in flight finish, and the connections close once they have, or
+                // when the timeout fires. Then whatever still runs is interrupted (a stream waiting for its next event ends now), and waited for
+                // only briefly, so the process deadline still has time for the providers.
+                started.shutdown(Duration.ofMillis(drainMillis)).toCompletionStage().toCompletableFuture().get()
+                executor.shutdownNow()
+                executor.awaitTermination(CANCEL_BUDGET_MILLIS, TimeUnit.MILLISECONDS)
                 if (ownsVertx) vx.close().toCompletionStage().toCompletableFuture().get()
             }
         }
@@ -68,8 +83,13 @@ class VertxHttpAdapter @JvmOverloads constructor(
     private fun serve(vx: Vertx, app: HttpApplication, executor: ExecutorService, req: HttpServerRequest) {
         val loop = vx.getOrCreateContext()
         req.body()
-            .onSuccess { buffer -> executor.execute { dispatch(app, loop, req, buffer.bytes) } }
-            .onFailure { e -> executor.execute { write(loop, req.response(), HttpResponse(400)); Logger("VertxHttpAdapter").debug("Body not read: $e") } }
+            .onSuccess { buffer -> executor.execute { answering { dispatch(app, loop, req, buffer.bytes) } } }
+            .onFailure { e -> executor.execute { answering { write(loop, req, HttpResponse(400)); Logger("VertxHttpAdapter").debug("Body not read: $e") } } }
+    }
+
+    /** Runs one request on its virtual thread. Stop may interrupt it, and an interrupted request ends quietly. */
+    private inline fun answering(block: () -> Unit) {
+        try { block() } catch (e: InterruptedException) { /* cancelled by stop() */ } catch (e: Exception) { Logger("VertxHttpAdapter").debug("Request stopped: $e") }
     }
 
     private fun dispatch(app: HttpApplication, loop: Context, req: HttpServerRequest, body: ByteArray) {
@@ -80,7 +100,7 @@ class VertxHttpAdapter @JvmOverloads constructor(
             Logger("VertxHttpAdapter").error("Adapter error: $e")
             HttpResponse(500)
         }
-        write(loop, req.response(), response)
+        write(loop, req, response)
     }
 
     private fun toRequest(req: HttpServerRequest, body: ByteArray): HttpRequest? {
@@ -94,7 +114,8 @@ class VertxHttpAdapter @JvmOverloads constructor(
         return HttpRequest(method = method, path = path, query = query, headers = headers, body = body, remoteAddress = req.remoteAddress()?.hostAddress())
     }
 
-    private fun write(loop: Context, res: HttpServerResponse, r: HttpResponse) {
+    private fun write(loop: Context, req: HttpServerRequest, r: HttpResponse) {
+        val res = req.response()
         val stream = r.stream
         if (stream == null) {
             onLoop<Void>(loop) {
@@ -104,15 +125,19 @@ class VertxHttpAdapter @JvmOverloads constructor(
             return
         }
         onLoop<Void>(loop) { head(res, r); res.setChunked(true); null }
+        var aborted = false
         try {
             stream.writeTo(object : StreamSink {
                 override fun write(bytes: ByteArray) { onLoop<Void>(loop) { res.write(Buffer.buffer(bytes)) } }
                 override fun flush() {}
             })
+        } catch (e: InterruptedException) {
+            aborted = true                                  // cancelled by stop(): the connection closes without the terminating chunk
         } catch (e: Exception) {
             Logger("VertxHttpAdapter").debug("Stream stopped: $e")      // the client went away
         } finally {
-            runCatching { onLoop<Void>(loop) { res.end() } }
+            // Queued on the event loop after the writes above, so it runs after them. It does not wait: the interrupt may already be set.
+            loop.runOnContext { if (aborted) req.connection().close() else res.end() }
         }
     }
 
@@ -148,5 +173,8 @@ class VertxHttpAdapter @JvmOverloads constructor(
     private companion object {
         /** Set by the engine-independent code for a body length it already knows; not a real header. */
         const val CONTENT_LENGTH_HINT = "x-kest-content-length"
+
+        /** How long stop waits for interrupted requests to end, after the drain deadline. Short, so the process deadline still has time for providers. */
+        const val CANCEL_BUDGET_MILLIS = 500L
     }
 }
