@@ -50,7 +50,7 @@ private object NettyBig { val finished = CountDownLatch(1) }
 @Module(controllers = [NettyBigController::class]) class NettyBigModule
 
 /** Keeps a stream open between events: the handler waits, and ignores interrupts, until the test releases it. */
-private object NettyFeed { val release = CountDownLatch(1) }
+private object NettyFeed { var release = CountDownLatch(1) }
 
 @Controller("/feed") class NettyFeedController {
     @Get fun feed(): ResponseStream = SseStream { out ->
@@ -62,15 +62,25 @@ private object NettyFeed { val release = CountDownLatch(1) }
     }
 }
 
+/**
+ * Ends when the test releases it, and lets an interrupt through, as a stream waiting on a queue does (the tutorial's `queue.poll`):
+ * stop's cancel reaches the stream, and the stream's exception ends it.
+ */
+private object NettyTail { var release = CountDownLatch(1) }
+
+@Controller("/tail") class NettyTailController {
+    @Get fun tail(): ResponseStream = SseStream { out -> out.send(ServerSentEvent("first")); NettyTail.release.await() }
+}
+
 @Injectable class NettyFeedProbe : OnApplicationShutdown {
     val done = CountDownLatch(1)
     override fun onApplicationShutdown(signal: String?) { done.countDown() }
 }
 
-@Module(controllers = [NettyFeedController::class], providers = [NettyFeedProbe::class]) class NettyFeedModule
+@Module(controllers = [NettyFeedController::class, NettyTailController::class], providers = [NettyFeedProbe::class]) class NettyFeedModule
 
 /** Holds the request until the test releases it, so another request can be pipelined behind it on the same connection. */
-private object NettyHold { val started = CountDownLatch(1); val release = CountDownLatch(1) }
+private object NettyHold { var started = CountDownLatch(1); var release = CountDownLatch(1) }
 
 @Controller("/hold") class NettyHoldController {
     @Get fun hold(): String { NettyHold.started.countDown(); NettyHold.release.await(10, TimeUnit.SECONDS); return "held" }
@@ -149,6 +159,7 @@ class NettyHttpAdapterTest {
      * then B's 503, never B's 503 in A's place.
      */
     @Test fun `a request pipelined behind one in flight is refused after that response, not ahead of it`() {
+        NettyHold.started = CountDownLatch(1); NettyHold.release = CountDownLatch(1)
         Testing.createModule<NettyHoldModule>().use { m ->
             val server = m.container.http(NettyHttpAdapter(0))
             Socket("127.0.0.1", server.port).use { socket ->
@@ -178,6 +189,7 @@ class NettyHttpAdapterTest {
      * Close still runs the hooks after the HTTP stop.
      */
     @Test fun `a stream waiting between events does not hold stop past its budget, and close still runs the later hooks`() {
+        NettyFeed.release = CountDownLatch(1)
         val module = Testing.createModule<NettyFeedModule>()
         val probe = module.get<NettyFeedProbe>()
         val server = module.container.http(NettyHttpAdapter(0, shutdownTimeoutMillis = 300))
@@ -202,6 +214,90 @@ class NettyHttpAdapterTest {
             }
         } finally {
             NettyFeed.release.countDown()
+        }
+    }
+
+    /** Reads from [input] until [done] is true of what has been read, and returns it. */
+    private fun readUntil(input: java.io.InputStream, done: (String) -> Boolean): String {
+        val seen = StringBuilder()
+        while (!done(seen.toString())) {
+            val b = input.read()
+            if (b < 0) break
+            seen.append(b.toChar())
+        }
+        return seen.toString()
+    }
+
+    /**
+     * An aborted stream is told apart from a clean end by the closing chunk: a complete chunked body ends with "0\r\n\r\n", and a body cut
+     * short by stop() has no such ending before the connection closes.
+     */
+    @Test fun `a stream cut short by stop is a truncated body to the client, not a complete one`() {
+        NettyTail.release = CountDownLatch(1)
+        val module = Testing.createModule<NettyFeedModule>()
+        // The connections stay open for a second after the cut: a terminator sent in that window would reach the client.
+        val server = module.container.http(NettyHttpAdapter(0, shutdownTimeoutMillis = 300, shutdownQuietMillis = 1_000))
+        try {
+            Socket("127.0.0.1", server.port).use { socket ->
+                socket.soTimeout = 10_000
+                socket.getOutputStream().apply { write("GET /tail HTTP/1.1\r\nHost: localhost\r\n\r\n".toByteArray()); flush() }
+                val input = socket.getInputStream()
+                val head = readUntil(input) { it.contains("data: first") }
+                assertTrue(head.contains("data: first"), "the stream should start: $head")
+                val closing = thread(isDaemon = true, name = "test-close") { module.container.close(null) }
+                val rest = String(input.readBytes())              // to EOF: the server closes the connection once stop has cut the stream
+                closing.join(10_000)
+                val body = head + rest
+                assertFalse(body.endsWith("0\r\n\r\n"), "an aborted stream must not end with its closing chunk:\n$body")
+            }
+        } finally {
+            NettyTail.release.countDown()
+        }
+    }
+
+    /** The control for the test above: a stream that ends normally does end with its closing chunk. */
+    @Test fun `a stream that completes ends with its closing chunk`() {
+        NettyTail.release = CountDownLatch(1)
+        Testing.createModule<NettyFeedModule>().use { m ->
+            val server = m.container.http(NettyHttpAdapter(0))
+            Socket("127.0.0.1", server.port).use { socket ->
+                socket.soTimeout = 10_000
+                socket.getOutputStream().apply { write("GET /tail HTTP/1.1\r\nHost: localhost\r\n\r\n".toByteArray()); flush() }
+                val input = socket.getInputStream()
+                readUntil(input) { it.contains("data: first") }
+                NettyTail.release.countDown()                     // the handler returns: the response completes
+                val tail = readUntil(input) { it.endsWith("0\r\n\r\n") }
+                assertTrue(tail.endsWith("0\r\n\r\n"), "a completed stream ends with its closing chunk: $tail")
+            }
+        }
+    }
+
+    /**
+     * A protocol reply queued behind an in-flight response is counted by stop too: GET, then a pipelined unknown method, with stop called while
+     * the GET runs. The client gets the GET's 200 and then the 501.
+     */
+    @Test fun `a pipelined unsupported method is answered 501 after the in-flight response, even when stop is called`() {
+        NettyHold.started = CountDownLatch(1); NettyHold.release = CountDownLatch(1)
+        Testing.createModule<NettyHoldModule>().use { m ->
+            val server = m.container.http(NettyHttpAdapter(0))
+            Socket("127.0.0.1", server.port).use { socket ->
+                socket.soTimeout = 10_000
+                val out = socket.getOutputStream()
+                out.write("GET /hold HTTP/1.1\r\nHost: localhost\r\n\r\n".toByteArray()); out.flush()
+                assertTrue(NettyHold.started.await(5, TimeUnit.SECONDS), "the GET should reach the handler")
+                val stopping = thread(isDaemon = true, name = "test-stop") { server.stop() }
+                Thread.sleep(300)                                  // stop has started; the GET is still running
+                out.write("BREW / HTTP/1.1\r\nHost: localhost\r\n\r\n".toByteArray()); out.flush()
+                NettyHold.release.countDown()
+                val input = socket.getInputStream()
+                val first = readHead(input)
+                assertTrue(first.startsWith("HTTP/1.1 200"), "the GET's response comes first: $first")
+                assertEquals("held", String(readBody(input, first)))
+                val second = readHead(input)
+                assertTrue(second.startsWith("HTTP/1.1 501"), "the pipelined unknown method is answered 501: $second")
+                stopping.join(10_000)
+                assertFalse(stopping.isAlive)
+            }
         }
     }
 

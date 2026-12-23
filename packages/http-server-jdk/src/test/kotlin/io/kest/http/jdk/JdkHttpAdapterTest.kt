@@ -40,7 +40,7 @@ private object JdkSlow { val started = CountDownLatch(1) }
 @Module(controllers = [SlowController::class]) class SlowModule
 
 /** Keeps a stream open between events: the handler waits, and ignores interrupts, until the test releases it. */
-private object JdkFeed { val release = CountDownLatch(1) }
+private object JdkFeed { var release = CountDownLatch(1) }
 
 @Controller("/feed") class FeedController {
     @Get fun feed(): ResponseStream = SseStream { out ->
@@ -52,12 +52,19 @@ private object JdkFeed { val release = CountDownLatch(1) }
     }
 }
 
+/** Ends when the test releases it, and lets an interrupt through, as a stream waiting on a queue does (the tutorial's `queue.poll`). */
+private object JdkTail { var release = CountDownLatch(1) }
+
+@Controller("/tail") class TailController {
+    @Get fun tail(): ResponseStream = SseStream { out -> out.send(ServerSentEvent("first")); JdkTail.release.await() }
+}
+
 @Injectable class FeedProbe : OnApplicationShutdown {
     val done = CountDownLatch(1)
     override fun onApplicationShutdown(signal: String?) { done.countDown() }
 }
 
-@Module(controllers = [FeedController::class], providers = [FeedProbe::class]) class FeedModule
+@Module(controllers = [FeedController::class, TailController::class], providers = [FeedProbe::class]) class FeedModule
 
 class JdkHttpAdapterTest {
     @Test fun `a route answers over the JDK HTTP server`() {
@@ -92,6 +99,7 @@ class JdkHttpAdapterTest {
      * Close still runs the hooks after the HTTP stop.
      */
     @Test fun `a stream waiting between events does not hold stop past its budget, and close still runs the later hooks`() {
+        JdkFeed.release = CountDownLatch(1)
         val module = Testing.createModule<FeedModule>()
         val probe = module.get<FeedProbe>()
         val server = module.container.http(JdkHttpAdapter(0, shutdownTimeoutMillis = 300))
@@ -116,6 +124,59 @@ class JdkHttpAdapterTest {
             }
         } finally {
             JdkFeed.release.countDown()
+        }
+    }
+
+    private fun readUntil(input: java.io.InputStream, done: (String) -> Boolean): String {
+        val seen = StringBuilder()
+        while (!done(seen.toString())) {
+            val b = input.read()
+            if (b < 0) break
+            seen.append(b.toChar())
+        }
+        return seen.toString()
+    }
+
+    /**
+     * An aborted stream is told apart from a clean end by the closing chunk: a complete chunked body ends with "0\r\n\r\n", and a body cut
+     * short by stop() has no such ending before the connection closes.
+     */
+    @Test fun `a stream cut short by stop is a truncated body to the client, not a complete one`() {
+        JdkTail.release = CountDownLatch(1)
+        val module = Testing.createModule<FeedModule>()
+        val server = module.container.http(JdkHttpAdapter(0, shutdownTimeoutMillis = 300))
+        try {
+            Socket("127.0.0.1", server.port).use { socket ->
+                socket.soTimeout = 10_000
+                socket.getOutputStream().apply { write("GET /tail HTTP/1.1\r\nHost: localhost\r\n\r\n".toByteArray()); flush() }
+                val input = socket.getInputStream()
+                val head = readUntil(input) { it.contains("data: first") }
+                assertTrue(head.contains("data: first"), "the stream should start: $head")
+                val closing = thread(isDaemon = true, name = "test-close") { module.container.close(null) }
+                val rest = String(input.readBytes())              // to EOF: the server closes the connection once stop has cut the stream
+                closing.join(10_000)
+                val body = head + rest
+                assertFalse(body.endsWith("0\r\n\r\n"), "an aborted stream must not end with its closing chunk:\n$body")
+            }
+        } finally {
+            JdkTail.release.countDown()
+        }
+    }
+
+    /** The control for the test above: a stream that ends normally does end with its closing chunk. */
+    @Test fun `a stream that completes ends with its closing chunk`() {
+        JdkTail.release = CountDownLatch(1)
+        Testing.createModule<FeedModule>().use { m ->
+            val server = m.container.http(JdkHttpAdapter(0))
+            Socket("127.0.0.1", server.port).use { socket ->
+                socket.soTimeout = 10_000
+                socket.getOutputStream().apply { write("GET /tail HTTP/1.1\r\nHost: localhost\r\n\r\n".toByteArray()); flush() }
+                val input = socket.getInputStream()
+                readUntil(input) { it.contains("data: first") }
+                JdkTail.release.countDown()                       // the handler returns: the response completes
+                val tail = readUntil(input) { it.endsWith("0\r\n\r\n") }
+                assertTrue(tail.endsWith("0\r\n\r\n"), "a completed stream ends with its closing chunk: $tail")
+            }
         }
     }
 }

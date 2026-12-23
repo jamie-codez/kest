@@ -52,11 +52,10 @@ class JdkHttpAdapter @JvmOverloads constructor(
         return object : RunningServer {
             override val port: Int get() = server.address.port
             override fun stop() {
-                if (!drain.drain(shutdownTimeoutMillis)) {
-                    // The deadline passed with requests still running. Interrupt them, so a stream waiting for its next event ends now.
-                    tasks.forEach { it.interrupt() }
-                }
-                server.stop(0)                          // the connections and the listener close
+                val expired = !drain.drain(shutdownTimeoutMillis)
+                // The connections close BEFORE the interrupt: an interrupted stream then cannot send its terminating chunk.
+                server.stop(0)
+                if (expired) tasks.forEach { it.interrupt() }   // the deadline passed: a stream waiting for its next event ends now
                 executor.shutdownNow()                  // no new tasks; a task that ignores the interrupt is left behind, not waited for
                 val end = System.nanoTime() + CANCEL_BUDGET_MILLIS * 1_000_000
                 while (tasks.isNotEmpty() && System.nanoTime() < end) Thread.sleep(10)
@@ -100,14 +99,15 @@ class JdkHttpAdapter @JvmOverloads constructor(
             val out = ex.responseBody
             // Send the headers now: a client waiting for them must not wait for the first event (a stream can be quiet for a long time).
             out.flush()
+            var aborted = false
             try {
                 stream.writeTo(object : io.kest.http.StreamSink {
                     override fun write(bytes: ByteArray) { out.write(bytes) }
                     override fun flush() { out.flush() }
                 })
             } catch (e: java.io.IOException) { /* client went away */ }
-            catch (e: InterruptedException) { /* cancelled by stop(); the interrupt is consumed here, so closing the response is not interrupted */ }
-            finally { runCatching { out.close() } }
+            catch (e: InterruptedException) { aborted = true }   // cancelled by stop(): the response is not closed, so no terminating chunk is written
+            finally { if (!aborted) runCatching { out.close() } }
             return
         }
         if (r.body.isEmpty()) {
