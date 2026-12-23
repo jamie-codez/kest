@@ -5,7 +5,9 @@ import io.kest.core.Controller
 import io.kest.http.Get
 import io.kest.http.http
 import io.kest.testing.Testing
+import kotlin.concurrent.thread
 import kotlin.test.Test
+import kotlin.test.assertFalse
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 import java.net.Socket
@@ -31,6 +33,25 @@ private object NettySlow { val started = CountDownLatch(1) }
 }
 
 @Module(controllers = [NettySlowController::class]) class NettySlowModule
+
+/** A body far larger than the socket buffers, so its write is still pending when the handler has returned. */
+private const val BIG_BODY_BYTES = 32 * 1024 * 1024
+private object NettyBig { val finished = CountDownLatch(1) }
+
+@Controller("/big") class NettyBigController {
+    @Get fun big(): String { val body = "x".repeat(BIG_BODY_BYTES); NettyBig.finished.countDown(); return body }
+}
+
+@Module(controllers = [NettyBigController::class]) class NettyBigModule
+
+/** Holds the request until the test releases it, so another request can be pipelined behind it on the same connection. */
+private object NettyHold { val started = CountDownLatch(1); val release = CountDownLatch(1) }
+
+@Controller("/hold") class NettyHoldController {
+    @Get fun hold(): String { NettyHold.started.countDown(); NettyHold.release.await(10, TimeUnit.SECONDS); return "held" }
+}
+
+@Module(controllers = [NettyHoldController::class]) class NettyHoldModule
 
 class NettyHttpAdapterTest {
     @Test fun `a route answers over Netty`() {
@@ -74,6 +95,59 @@ class NettyHttpAdapterTest {
         }
     }
 
+    /** The client reads slowly: stop must not release the request when the handler returns, but when the last byte is written. */
+    @Test fun `stop waits for a response the client is still reading when the handler has returned`() {
+        Testing.createModule<NettyBigModule>().use { m ->
+            val server = m.container.http(NettyHttpAdapter(0))
+            Socket("127.0.0.1", server.port).use { socket ->
+                socket.soTimeout = 30_000
+                socket.getOutputStream().apply { write("GET /big HTTP/1.1\r\nHost: localhost\r\n\r\n".toByteArray()); flush() }
+                assertTrue(NettyBig.finished.await(10, TimeUnit.SECONDS), "the handler should return")
+                val input = socket.getInputStream()
+                Thread.sleep(300)                                  // the client reads nothing yet: the body is still being written
+                val stopping = thread(isDaemon = true, name = "test-stop") { server.stop() }
+                Thread.sleep(700)
+                assertTrue(stopping.isAlive, "stop must wait until the body is written")
+                val head = readHead(input)
+                assertTrue(head.startsWith("HTTP/1.1 200"), head)
+                val length = Regex("(?i)content-length: *(\\d+)").find(head)!!.groupValues[1].toInt()
+                assertEquals(BIG_BODY_BYTES, length)
+                assertEquals(BIG_BODY_BYTES, input.readNBytes(length).size, "the client receives the full body")
+                stopping.join(10_000)
+                assertFalse(stopping.isAlive, "stop returns once the response is written")
+            }
+        }
+    }
+
+    /**
+     * A request pipelined behind one in flight, arriving while stopping, is refused only AFTER the earlier response: the client reads A's 200,
+     * then B's 503, never B's 503 in A's place.
+     */
+    @Test fun `a request pipelined behind one in flight is refused after that response, not ahead of it`() {
+        Testing.createModule<NettyHoldModule>().use { m ->
+            val server = m.container.http(NettyHttpAdapter(0))
+            Socket("127.0.0.1", server.port).use { socket ->
+                socket.soTimeout = 10_000
+                val out = socket.getOutputStream()
+                val get = "GET /hold HTTP/1.1\r\nHost: localhost\r\n\r\n".toByteArray()
+                out.write(get); out.flush()
+                assertTrue(NettyHold.started.await(5, TimeUnit.SECONDS), "request A should reach the handler")
+                val stopping = thread(isDaemon = true, name = "test-stop") { server.stop() }
+                Thread.sleep(300)                                  // the drain has started; A is still running
+                out.write(get); out.flush()                        // request B, on the same connection
+                NettyHold.release.countDown()
+                val input = socket.getInputStream()
+                val first = readHead(input)
+                assertTrue(first.startsWith("HTTP/1.1 200"), "A's response must come first: $first")
+                assertEquals("held", String(readBody(input, first)))
+                val second = readHead(input)
+                assertTrue(second.startsWith("HTTP/1.1 503"), "B is refused after A: $second")
+                stopping.join(10_000)
+                assertFalse(stopping.isAlive)
+            }
+        }
+    }
+
     private fun readHead(input: java.io.InputStream): String {
         val sb = StringBuilder()
         while (!sb.endsWith("\r\n\r\n")) {
@@ -82,8 +156,8 @@ class NettyHttpAdapterTest {
         return sb.toString()
     }
 
-    private fun readBody(input: java.io.InputStream, head: String) {
+    private fun readBody(input: java.io.InputStream, head: String): ByteArray {
         val length = Regex("(?i)content-length: *(\\d+)").find(head)?.groupValues?.get(1)?.toInt() ?: 0
-        input.readNBytes(length)
+        return input.readNBytes(length)
     }
 }

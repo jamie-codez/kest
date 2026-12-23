@@ -1,12 +1,16 @@
 package io.kest.http.jdk
 
-import io.kest.core.Module
 import io.kest.core.Controller
+import io.kest.core.Injectable
+import io.kest.core.Module
+import io.kest.core.OnApplicationShutdown
 import io.kest.http.Get
+import io.kest.http.ResponseStream
+import io.kest.http.ServerSentEvent
+import io.kest.http.SseStream
 import io.kest.http.http
 import io.kest.testing.Testing
-import kotlin.test.Test
-import kotlin.test.assertEquals
+import java.net.Socket
 import java.net.URI
 import java.net.http.HttpClient
 import java.net.http.HttpRequest
@@ -14,6 +18,10 @@ import java.net.http.HttpResponse
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
+import kotlin.concurrent.thread
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
 @Controller("/ping") class PingController {
@@ -30,6 +38,26 @@ private object JdkSlow { val started = CountDownLatch(1) }
 }
 
 @Module(controllers = [SlowController::class]) class SlowModule
+
+/** Keeps a stream open between events: the handler waits, and ignores interrupts, until the test releases it. */
+private object JdkFeed { val release = CountDownLatch(1) }
+
+@Controller("/feed") class FeedController {
+    @Get fun feed(): ResponseStream = SseStream { out ->
+        out.send(ServerSentEvent("first"))
+        var waiting = true
+        while (waiting) {
+            try { JdkFeed.release.await(); waiting = false } catch (e: InterruptedException) { /* stop cancels it; the wait goes on */ }
+        }
+    }
+}
+
+@Injectable class FeedProbe : OnApplicationShutdown {
+    val done = CountDownLatch(1)
+    override fun onApplicationShutdown(signal: String?) { done.countDown() }
+}
+
+@Module(controllers = [FeedController::class], providers = [FeedProbe::class]) class FeedModule
 
 class JdkHttpAdapterTest {
     @Test fun `a route answers over the JDK HTTP server`() {
@@ -56,6 +84,38 @@ class JdkHttpAdapterTest {
             val response = request.get(10, TimeUnit.SECONDS)
             assertEquals(200, response.statusCode())
             assertEquals("finished", response.body())
+        }
+    }
+
+    /**
+     * A stream waiting between events cannot hold stop past the drain deadline plus the short cancel budget, even when it ignores the cancel.
+     * Close still runs the hooks after the HTTP stop.
+     */
+    @Test fun `a stream waiting between events does not hold stop past its budget, and close still runs the later hooks`() {
+        val module = Testing.createModule<FeedModule>()
+        val probe = module.get<FeedProbe>()
+        val server = module.container.http(JdkHttpAdapter(0, shutdownTimeoutMillis = 300))
+        try {
+            Socket("127.0.0.1", server.port).use { socket ->
+                socket.soTimeout = 10_000
+                socket.getOutputStream().apply { write("GET /feed HTTP/1.1\r\nHost: localhost\r\n\r\n".toByteArray()); flush() }
+                val seen = StringBuilder()
+                val input = socket.getInputStream()
+                while (!seen.contains("data: first")) {
+                    val b = input.read()
+                    assertTrue(b >= 0, "the stream ended before its first event: $seen")
+                    seen.append(b.toChar())
+                }
+                val closing = thread(isDaemon = true, name = "test-close") { module.container.close(null) }
+                val started = System.nanoTime()
+                closing.join(10_000)
+                val elapsedMillis = (System.nanoTime() - started) / 1_000_000
+                assertFalse(closing.isAlive, "close must return although the stream never ends")
+                assertTrue(elapsedMillis < 2_000, "stop should take the drain deadline and the cancel budget, took $elapsedMillis ms")
+                assertTrue(probe.done.await(0, TimeUnit.SECONDS), "the application shutdown hook must still run")
+            }
+        } finally {
+            JdkFeed.release.countDown()
         }
     }
 }

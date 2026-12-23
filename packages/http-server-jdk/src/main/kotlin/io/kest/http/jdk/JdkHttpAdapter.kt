@@ -15,6 +15,7 @@ import io.kest.core.runSuspend
 import java.net.InetSocketAddress
 import java.net.URLDecoder
 import java.nio.charset.StandardCharsets
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executors
 
 /**
@@ -34,21 +35,31 @@ class JdkHttpAdapter @JvmOverloads constructor(
         val server = HttpServer.create(InetSocketAddress(host, port), 0)
         val executor = Threads.executor()
         val drain = RequestDrain()
+        // The thread answering each request. A stream can wait in application code between events, so these are what stop must cancel.
+        val tasks = ConcurrentHashMap.newKeySet<Thread>()
         server.executor = executor
         server.createContext("/") { exchange ->
             exchange.closing {
-                // Stopping: a request that arrives now is refused, and one already admitted is answered before the connections close.
-                if (!drain.enter()) write(it, HttpResponse(503))
-                else try { write(it, answer(app, it)) } finally { drain.exit() }
+                tasks += Thread.currentThread()
+                try {
+                    // Stopping: a request that arrives now is refused, and one already admitted is answered before the connections close.
+                    val admitted = drain.enter()
+                    try { write(it, if (admitted) answer(app, it) else HttpResponse(503)) } finally { drain.exit() }
+                } finally { tasks -= Thread.currentThread() }
             }
         }
         server.start()
         return object : RunningServer {
             override val port: Int get() = server.address.port
             override fun stop() {
-                drain.drain(shutdownTimeoutMillis)      // no new requests; the ones in flight finish their responses, up to the deadline
-                server.stop(0)                          // then the connections and the listener close
-                Threads.close(executor)
+                if (!drain.drain(shutdownTimeoutMillis)) {
+                    // The deadline passed with requests still running. Interrupt them, so a stream waiting for its next event ends now.
+                    tasks.forEach { it.interrupt() }
+                }
+                server.stop(0)                          // the connections and the listener close
+                executor.shutdownNow()                  // no new tasks; a task that ignores the interrupt is left behind, not waited for
+                val end = System.nanoTime() + CANCEL_BUDGET_MILLIS * 1_000_000
+                while (tasks.isNotEmpty() && System.nanoTime() < end) Thread.sleep(10)
             }
         }
     }
@@ -94,7 +105,9 @@ class JdkHttpAdapter @JvmOverloads constructor(
                     override fun write(bytes: ByteArray) { out.write(bytes) }
                     override fun flush() { out.flush() }
                 })
-            } catch (e: java.io.IOException) { /* client went away */ } finally { runCatching { out.close() } }
+            } catch (e: java.io.IOException) { /* client went away */ }
+            catch (e: InterruptedException) { /* cancelled by stop(); the interrupt is consumed here, so closing the response is not interrupted */ }
+            finally { runCatching { out.close() } }
             return
         }
         if (r.body.isEmpty()) {
@@ -107,6 +120,9 @@ class JdkHttpAdapter @JvmOverloads constructor(
 
     private fun decode(s: String) = URLDecoder.decode(s, StandardCharsets.UTF_8)
 }
+
+/** How long [RunningServer.stop] waits for interrupted requests to end, after the drain deadline. Short, so the process deadline still has time for providers. */
+private const val CANCEL_BUDGET_MILLIS = 500L
 
 /** Runs [block] with this exchange, and closes it afterwards. HttpExchange is not AutoCloseable before Java 18, so `use` does not apply. */
 private inline fun <T> HttpExchange.closing(block: (HttpExchange) -> T): T = try { block(this) } finally { close() }
