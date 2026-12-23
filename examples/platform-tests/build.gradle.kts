@@ -50,4 +50,10 @@ dependencies {
     testImplementation("org.junit.jupiter:junit-jupiter:5.11.3")
     testRuntimeOnly("org.junit.platform:junit-platform-launcher")
 }
-tasks.test { useJUnitPlatform() }
+// A shutdown test starts a child JVM on Java 21, whatever the tests themselves run on: the virtual-thread case needs it (see GracefulShutdownTest).
+val java21Launcher = javaToolchains.launcherFor { languageVersion.set(JavaLanguageVersion.of(21)) }
+tasks.test {
+    useJUnitPlatform()
+    // Resolved when the task runs, not at configuration: the toolchain is only needed by this task.
+    doFirst { systemProperty("kest.test.java21", java21Launcher.get().executablePath.asFile.absolutePath) }
+}

@@ -164,7 +164,16 @@ class NettyHttpAdapter @JvmOverloads constructor(
                 }
             })
 
-        val bound = server.bind(InetSocketAddress(host, port)).syncUninterruptibly().channel()
+        val bound = try {
+            server.bind(InetSocketAddress(host, port)).syncUninterruptibly().channel()
+        } catch (e: Throwable) {
+            // Nothing was served, so the groups are released now: their threads are not daemons, and would keep the JVM alive after the failure.
+            boss.shutdownGracefully(0, 0, TimeUnit.MILLISECONDS).awaitUninterruptibly()
+            workers.shutdownGracefully(0, 0, TimeUnit.MILLISECONDS).awaitUninterruptibly()
+            virtual?.shutdownNow()
+            watchdog?.close()
+            throw e
+        }
         io.kest.core.Logger("NettyHttpAdapter").log("Transport ${t.name} ioThreads=$ioThreads dispatch=$dispatch maxBody=${maxBodyBytes}B")
         return object : RunningServer {
             override val port: Int get() = (bound.localAddress() as InetSocketAddress).port
@@ -224,6 +233,12 @@ private class Connection {
     var busy = false
     var running: Job? = null                                  // the coroutine of the request running now; a disconnect cancels it
     val waiting = ArrayDeque<KestHandler.Pending>()
+    /**
+     * Set when a response that closes the connection starts: a 400, a refusal, or a request that asked for `Connection: close`. That response is the
+     * last one on the connection. Requests queued behind it are dropped, and nothing that arrives afterwards is run, so no write is committed
+     * for a client that will never read it.
+     */
+    var closing = false
 }
 
 private val CONNECTION: io.netty.util.AttributeKey<Connection> = io.netty.util.AttributeKey.valueOf("kest.connection")
@@ -242,6 +257,7 @@ internal class KestHandler(
 ) : SimpleChannelInboundHandler<FullHttpRequest>() {
 
     override fun channelRead0(ctx: ChannelHandlerContext, req: FullHttpRequest) {
+        if (isClosing(ctx)) return                     // a response that closes the connection came first: nothing after it is answered
         if (!req.decoderResult().isSuccess) { reply(ctx, 400, keepAlive = false); return }
         if (app.hasWebSockets && req.headers().contains(HttpHeaderNames.UPGRADE, HttpHeaderValues.WEBSOCKET, true)) {
             val path = QueryStringDecoder(req.uri()).path()
@@ -251,21 +267,32 @@ internal class KestHandler(
         val keepAlive = HttpUtil.isKeepAlive(req)
         val method = HttpMethod.parse(req.method().name())
         if (method == null) { reply(ctx, 501, keepAlive); return }
+
+        // Copy everything we need now: the aggregated request is released when this method returns. Decoding comes before the request is
+        // counted: a malformed URL (a bad percent escape, say) is a 400 through the counted reply, and never leaves a count behind.
+        val request = try {
+            val decoder = QueryStringDecoder(req.uri())
+            val h = req.headers()
+            val names = Array(h.size()) { "" }; val values = Array(h.size()) { "" }
+            var i = 0
+            for (e in h) { names[i] = e.key.lowercase(); values[i] = e.value; i++ }
+            val bodyBuf: ByteBuf = req.content()
+            val body = if (bodyBuf.readableBytes() == 0) EMPTY else ByteArray(bodyBuf.readableBytes()).also { bodyBuf.readBytes(it) }
+            NettyRequest(method, decoder.path(), decoder.parameters(), names, values, body, (ctx.channel().remoteAddress() as? InetSocketAddress)?.address?.hostAddress)
+        } catch (e: Exception) {
+            reply(ctx, 400, keepAlive = false)
+            return
+        }
+
         // Every request is counted by the drain until its response is written. While stopping it is refused (503, then the connection
         // closes), and still queued behind the ones before it on this connection, so the refusal cannot overtake an earlier response.
         val admitted = drain.enter()
-
-        // Copy everything we need now: the aggregated request is released when this method returns.
-        val decoder = QueryStringDecoder(req.uri())
-        val h = req.headers()
-        val names = Array(h.size()) { "" }; val values = Array(h.size()) { "" }
-        var i = 0
-        for (e in h) { names[i] = e.key.lowercase(); values[i] = e.value; i++ }
-        val bodyBuf: ByteBuf = req.content()
-        val body = if (bodyBuf.readableBytes() == 0) EMPTY else ByteArray(bodyBuf.readableBytes()).also { bodyBuf.readBytes(it) }
-        val request = NettyRequest(method, decoder.path(), decoder.parameters(), names, values, body, (ctx.channel().remoteAddress() as? InetSocketAddress)?.address?.hostAddress)
-
-        val inline = if (virtual == null || !admitted) null else app.inlineRoute(request)
+        val inline = try {
+            if (virtual == null || !admitted) null else app.inlineRoute(request)
+        } catch (e: Throwable) {
+            drain.exit()                                 // counted, but never queued: released here, or stop would wait for it
+            throw e
+        }
         enqueue(ctx, Pending(request, if (admitted) keepAlive else false, inline, counted = true, fixed = if (admitted) null else HttpResponse(503)))
     }
 
@@ -290,6 +317,7 @@ internal class KestHandler(
         val connection = connectionOf(ctx)
         val start = synchronized(connection.lock) {
             when {
+                connection.closing -> { if (p.counted) drain.exit(); false }     // counted, but the connection is closing: never run
                 !connection.busy -> { connection.busy = true; true }
                 connection.waiting.size >= MAX_WAITING_REQUESTS -> { if (p.counted) drain.exit(); ctx.close(); false }
                 else -> { connection.waiting.addLast(p); false }
@@ -298,7 +326,14 @@ internal class KestHandler(
         if (start) dispatch(ctx, p)
     }
 
+    private fun isClosing(ctx: ChannelHandlerContext): Boolean {
+        val connection = connectionOf(ctx)
+        return synchronized(connection.lock) { connection.closing }
+    }
+
     private fun dispatch(ctx: ChannelHandlerContext, p: Pending) {
+        // A response that closes the connection is the last one: whatever is queued behind it will not run (see Connection.closing).
+        if (!p.keepAlive) { val connection = connectionOf(ctx); synchronized(connection.lock) { connection.closing = true } }
         val work = Runnable {
             var written: ChannelFuture? = null
             try {
@@ -332,7 +367,18 @@ internal class KestHandler(
     /** Starts the next request waiting on this connection, if any. */
     private fun finished(ctx: ChannelHandlerContext) {
         val connection = connectionOf(ctx)
-        val next = synchronized(connection.lock) { connection.waiting.removeFirstOrNull().also { if (it == null) connection.busy = false } }
+        val (next, dropped) = synchronized(connection.lock) {
+            if (connection.closing) {
+                // The response that closed the connection is done: what is still queued behind it is dropped, not run.
+                val rest = connection.waiting.toList()
+                connection.waiting.clear()
+                connection.busy = false
+                null to rest
+            } else {
+                connection.waiting.removeFirstOrNull().also { if (it == null) connection.busy = false } to emptyList()
+            }
+        }
+        dropped.forEach { if (it.counted) drain.exit() }      // counted, but never going to run
         if (next != null) dispatch(ctx, next)
     }
 
