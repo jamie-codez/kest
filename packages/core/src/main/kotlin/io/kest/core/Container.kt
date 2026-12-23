@@ -257,6 +257,7 @@ class Container internal constructor(
     private val instances = HashMap<ProviderDef, Any>()           // singletons, one per provider definition
     private val creationOrder = ArrayList<Any>()
     private val stopping = ArrayList<() -> Unit>()                // see onStopping
+    private val closing = Any()                                    // serializes close(); not the monitor that requests resolve under
     private val creating = ArrayList<ProviderDef>()
     private val requestScoped = HashSet<ProviderDef>()
     private val definitions = java.util.IdentityHashMap<ModuleDescriptor, DynamicModule>()
@@ -646,20 +647,32 @@ class Container internal constructor(
     @Synchronized
     fun onStopping(stop: () -> Unit) { stopping += stop }
 
-    /** [signal] is passed to the shutdown hooks (e.g. "SIGTERM"), as in NestJS. A hook that throws is logged and the rest still run. */
-    @Synchronized
+    /**
+     * [signal] is passed to the shutdown hooks (e.g. "SIGTERM"), as in NestJS. A hook that throws is logged and the rest still run.
+     *
+     * The order is OnModuleDestroy, BeforeApplicationShutdown, the [onStopping] hooks, OnApplicationShutdown, OnShutdown. The stopping hooks
+     * run WITHOUT the container monitor: the HTTP server waits there for requests in flight, and those requests resolve providers, which takes
+     * the same monitor. Holding it would deadlock the two until the process is halted. Providers that a request creates while the server drains
+     * get the application-shutdown hooks too, since the last phase reads the creation order again.
+     */
     fun close(signal: String?) {
-        val all = creationOrder.asReversed().toList()
-        all.forEach { c -> (c as? OnModuleDestroy)?.let { guarded(c, "onModuleDestroy") { it.onModuleDestroy() } } }
-        all.forEach { c -> (c as? BeforeApplicationShutdown)?.let { guarded(c, "beforeApplicationShutdown") { it.beforeApplicationShutdown(signal) } } }
-        stopping.asReversed().forEach { stop -> guarded(null, "onStopping") { stop() } }
-        stopping.clear()
-        all.forEach { c ->
-            (c as? OnApplicationShutdown)?.let { guarded(c, "onApplicationShutdown") { it.onApplicationShutdown(signal) } }
-            (c as? OnShutdown)?.let { guarded(c, "onShutdown") { it.onShutdown() } }
+        synchronized(closing) {                       // one close at a time, but requests never wait on this
+            synchronized(this) {
+                val all = creationOrder.asReversed().toList()
+                all.forEach { c -> (c as? OnModuleDestroy)?.let { guarded(c, "onModuleDestroy") { it.onModuleDestroy() } } }
+                all.forEach { c -> (c as? BeforeApplicationShutdown)?.let { guarded(c, "beforeApplicationShutdown") { it.beforeApplicationShutdown(signal) } } }
+            }
+            val hooks = synchronized(this) { stopping.asReversed().toList().also { stopping.clear() } }
+            hooks.forEach { stop -> guarded(null, "onStopping") { stop() } }
+            synchronized(this) {
+                creationOrder.asReversed().toList().forEach { c ->
+                    (c as? OnApplicationShutdown)?.let { guarded(c, "onApplicationShutdown") { it.onApplicationShutdown(signal) } }
+                    (c as? OnShutdown)?.let { guarded(c, "onShutdown") { it.onShutdown() } }
+                }
+                creationOrder.clear()
+                instances.clear()
+            }
         }
-        creationOrder.clear()
-        instances.clear()
     }
 
     private fun guarded(owner: Any?, hook: String, action: () -> Unit) {
