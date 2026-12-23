@@ -102,7 +102,17 @@ internal object Shutdown {
         log.log("Stopped in ${(System.nanoTime() - started) / 1_000_000} ms")
     }
 
-    private fun timeoutMillis(): Long =
-        (System.getProperty("kest.shutdown.timeout") ?: System.getenv("KEST_SHUTDOWN_TIMEOUT"))
-            ?.toDoubleOrNull()?.let { (it * 1000).toLong() } ?: 8_000L
+    private fun timeoutMillis(): Long = timeoutMillis(System.getProperty("kest.shutdown.timeout") ?: System.getenv("KEST_SHUTDOWN_TIMEOUT"))
+
+    /**
+     * The deadline in seconds, as milliseconds. Only a finite value of at least 1 ms is used: `join(0)` would wait forever, NaN converts to 0,
+     * and a negative value makes `join` throw. Anything else, including a missing value, falls back to 8 seconds.
+     */
+    internal fun timeoutMillis(raw: String?): Long {
+        val seconds = raw?.toDoubleOrNull() ?: return DEFAULT_TIMEOUT_MILLIS
+        val millis = seconds * 1000
+        return if (millis.isFinite() && millis >= 1.0) millis.toLong() else DEFAULT_TIMEOUT_MILLIS
+    }
+
+    private const val DEFAULT_TIMEOUT_MILLIS = 8_000L
 }

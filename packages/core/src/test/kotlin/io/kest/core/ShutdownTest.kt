@@ -19,6 +19,17 @@ class ShutdownTest {
         assertEquals("failed: uncaught exception in thread 'main': java.lang.IllegalStateException: database is down", failure.describe())
     }
 
+    @Test fun `the shutdown deadline is in seconds, and only a finite time of at least 1 ms is used`() {
+        assertEquals(2000L, Shutdown.timeoutMillis("2"))
+        // zero, negative, NaN, sub-millisecond, not a number, and unset all fall back to 8 seconds
+        assertEquals(8000L, Shutdown.timeoutMillis("0"))
+        assertEquals(8000L, Shutdown.timeoutMillis("-1"))
+        assertEquals(8000L, Shutdown.timeoutMillis("NaN"))
+        assertEquals(8000L, Shutdown.timeoutMillis("0.0001"))
+        assertEquals(8000L, Shutdown.timeoutMillis("abc"))
+        assertEquals(8000L, Shutdown.timeoutMillis(null))
+    }
+
     @Test fun `a normal stop does not claim an exit code the JVM does not report`() {
         assertNull(StopReason.Normal.exitCode)
         assertTrue(StopReason.Normal.describe().contains("System.exit"))
