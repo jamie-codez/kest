@@ -29,7 +29,7 @@ data class SubscribedOrder(val id: String, val name: String)
 @Module(imports = [JacksonJsonModule::class], providers = [Topics::class], controllers = [OrderEvents::class])
 class OrderApp
 
-class GraphQLSubscriptionTest {
+class GraphQLTransportSubscriptionTest {
     /** A `graphql-transport-ws` client: every text frame the server sends goes into [inbox], as a whole message. */
     private class Gql(port: Int) {
         val inbox = LinkedBlockingQueue<String>()
