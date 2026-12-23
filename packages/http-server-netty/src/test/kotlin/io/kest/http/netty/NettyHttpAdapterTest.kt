@@ -301,6 +301,26 @@ class NettyHttpAdapterTest {
         }
     }
 
+    /**
+     * A malformed URL (a bad percent escape) is answered 400 through the counted reply. Before, the request was counted and never released, so
+     * stop waited the whole drain deadline. With a 4 s deadline here, stop must return well inside it.
+     */
+    @Test fun `a malformed URL is answered 400 and does not hold stop until the drain deadline`() {
+        Testing.createModule<NettyPingModule>().use { m ->
+            val server = m.container.http(NettyHttpAdapter(0, shutdownTimeoutMillis = 4_000))
+            Socket("127.0.0.1", server.port).use { socket ->
+                socket.soTimeout = 5_000
+                socket.getOutputStream().apply { write("GET /ping?name=%zz HTTP/1.1\r\nHost: localhost\r\n\r\n".toByteArray()); flush() }
+                val answer = readUntil(socket.getInputStream()) { false }   // the 400 closes the connection, so this reads to its end
+                assertTrue(answer.startsWith("HTTP/1.1 400"), answer)
+            }                                                              // the client disconnects here
+            val started = System.nanoTime()
+            server.stop()
+            val elapsedMillis = (System.nanoTime() - started) / 1_000_000
+            assertTrue(elapsedMillis < 2_000, "stop should not wait for the drain deadline, took $elapsedMillis ms")
+        }
+    }
+
     private fun readHead(input: java.io.InputStream): String {
         val sb = StringBuilder()
         while (!sb.endsWith("\r\n\r\n")) {
