@@ -1,3 +1,19 @@
+## [2.3.0](https://github.com/jamie-codez/kest/compare/v2.2.1...v2.3.0) (2026-12-23)
+
+### Features
+
+* log requests and read PORT from config in generated projects ([4908f60](https://github.com/jamie-codez/kest/commit/4908f607a7d1978b5fadf33551fa30b75fc302fd))
+* select columns and sort by property references ([43b08f7](https://github.com/jamie-codez/kest/commit/43b08f79290654109ede794cb64198cfb8defea4))
+
+### Bug Fixes
+
+* a generated project owns its request log, so it is safe on any release ([81a7e67](https://github.com/jamie-codez/kest/commit/81a7e67b210fb1d2b0ed5a7a28c7843dd5c5cb69))
+* escape C1 controls and Unicode line separators in logged request paths ([1c1a0bf](https://github.com/jamie-codez/kest/commit/1c1a0bfcf5be3e79355de3d90106a5f5a5a20f74))
+* escape control characters in logged request paths, reject a malformed PORT ([a6139e0](https://github.com/jamie-codez/kest/commit/a6139e03753ec7baebb099650248bc619e869aa9))
+* generate the request log only for releases that escape logged paths ([67f9335](https://github.com/jamie-codez/kest/commit/67f933599f804204555e75cd7871fd1990aa70bb))
+* keep the request log off for a Maven --local project pinned to a release ([74007bb](https://github.com/jamie-codez/kest/commit/74007bb8c892f6f73dc837c1274470c0468c9ef1))
+* link the author site over HTTPS ([fc1ddf3](https://github.com/jamie-codez/kest/commit/fc1ddf3ded233de54f6d02a70a9df77526473dd0))
+
 ## [2.2.1](https://github.com/jamie-codez/kest/compare/v2.2.0...v2.2.1) (2026-12-22)
 
 ### Bug Fixes
