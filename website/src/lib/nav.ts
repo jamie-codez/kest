@@ -266,6 +266,7 @@ export const NAV: NavSection[] = [
     { title: "Feature modules in one import", slug: "tutorials/services-module", status: "done" },
     { title: "Event-driven microservices", slug: "tutorials/event-driven-microservices", status: "done" },
     { title: "Modular monolith", slug: "tutorials/modular-monolith", status: "done" },
+    { title: "Shared core module", slug: "tutorials/shared-core-module", status: "done" },
   ] },
   { title: "FAQ", items: [
     { title: "HTTP adapter", slug: "faq/http-adapter", status: "done" },
