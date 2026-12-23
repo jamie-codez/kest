@@ -5,6 +5,7 @@ import io.kest.core.Controller
 import io.kest.core.Injectable
 import io.kest.core.OnApplicationShutdown
 import io.kest.http.Get
+import io.kest.http.Post
 import io.kest.http.ResponseStream
 import io.kest.http.ServerSentEvent
 import io.kest.http.SseStream
@@ -87,6 +88,15 @@ private object NettyHold { var started = CountDownLatch(1); var release = CountD
 }
 
 @Module(controllers = [NettyHoldController::class]) class NettyHoldModule
+
+/** Counts the POSTs that reach the handler. A request pipelined behind a response that closes the connection must never reach it. */
+private object NettyEffects { val posted = java.util.concurrent.atomic.AtomicInteger() }
+
+@Controller("/effects") class NettyEffectController {
+    @Post fun record(): String { NettyEffects.posted.incrementAndGet(); return "posted" }
+}
+
+@Module(controllers = [NettyPingController::class, NettyEffectController::class]) class NettyEffectModule
 
 class NettyHttpAdapterTest {
     @Test fun `a route answers over Netty`() {
@@ -318,6 +328,49 @@ class NettyHttpAdapterTest {
             server.stop()
             val elapsedMillis = (System.nanoTime() - started) / 1_000_000
             assertTrue(elapsedMillis < 2_000, "stop should not wait for the drain deadline, took $elapsedMillis ms")
+        }
+    }
+
+    /**
+     * A malformed URL is answered 400 and closes the connection. A POST pipelined behind it has side effects, and must not run: its response could
+     * never reach the client, and stop would otherwise commit the write for nothing.
+     */
+    @Test fun `a request pipelined behind a malformed URL never runs, and gets no response`() {
+        NettyEffects.posted.set(0)
+        Testing.createModule<NettyEffectModule>().use { m ->
+            val server = m.container.http(NettyHttpAdapter(0))
+            Socket("127.0.0.1", server.port).use { socket ->
+                socket.soTimeout = 5_000
+                socket.getOutputStream().apply {
+                    write(("GET /ping?name=%zz HTTP/1.1\r\nHost: localhost\r\n\r\n" + "POST /effects HTTP/1.1\r\nHost: localhost\r\nContent-Length: 0\r\n\r\n").toByteArray())
+                    flush()
+                }
+                val answer = readUntil(socket.getInputStream()) { false }
+                assertTrue(answer.startsWith("HTTP/1.1 400"), answer)
+                assertEquals(1, Regex("HTTP/1\\.1 ").findAll(answer).count(), "only the 400 is answered\n$answer")
+            }
+            server.stop()                                                  // waits for every counted request, the POST's included
+            assertEquals(0, NettyEffects.posted.get(), "the POST behind the closing response must never run")
+        }
+    }
+
+    /** The same rule for any response that closes the connection: a request that asks for `Connection: close` ends the queue behind it. */
+    @Test fun `a request pipelined behind one that asks to close the connection never runs`() {
+        NettyEffects.posted.set(0)
+        Testing.createModule<NettyEffectModule>().use { m ->
+            val server = m.container.http(NettyHttpAdapter(0))
+            Socket("127.0.0.1", server.port).use { socket ->
+                socket.soTimeout = 5_000
+                socket.getOutputStream().apply {
+                    write(("GET /ping HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n" + "POST /effects HTTP/1.1\r\nHost: localhost\r\nContent-Length: 0\r\n\r\n").toByteArray())
+                    flush()
+                }
+                val answer = readUntil(socket.getInputStream()) { false }
+                assertTrue(answer.startsWith("HTTP/1.1 200"), answer)
+                assertEquals(1, Regex("HTTP/1\\.1 ").findAll(answer).count(), "only the first response is answered\n$answer")
+            }
+            server.stop()
+            assertEquals(0, NettyEffects.posted.get(), "the POST behind a connection-closing response must never run")
         }
     }
 
