@@ -102,7 +102,8 @@ class NettyHttpAdapter @JvmOverloads constructor(
         val virtual = if (dispatch == Dispatch.VIRTUAL_THREADS) Threads.executor() else null
         val watchdog = if (virtual != null && blockingThresholdMillis > 0) BlockingWatchdog(blockingThresholdMillis) else null
         val drain = RequestDrain()
-        val handler = KestHandler(app, virtual, maxWebSocketFrameBytes, watchdog, drain)
+        val tasks = RunningTasks()
+        val handler = KestHandler(app, virtual, maxWebSocketFrameBytes, watchdog, drain, tasks)
 
         val server = ServerBootstrap()
             .group(boss, workers)
@@ -169,13 +170,39 @@ class NettyHttpAdapter @JvmOverloads constructor(
             override val port: Int get() = (bound.localAddress() as InetSocketAddress).port
             override fun stop() {
                 bound.close().syncUninterruptibly()                       // no new connections
-                drain.drain(shutdownTimeoutMillis)                        // no new requests; the ones in flight write their responses first
+                if (!drain.drain(shutdownTimeoutMillis)) tasks.interrupt() // the deadline passed: a stream waiting for its next event ends now
                 workers.shutdownGracefully(shutdownQuietMillis, shutdownTimeoutMillis, TimeUnit.MILLISECONDS).syncUninterruptibly()
                 boss.shutdownGracefully(0, shutdownTimeoutMillis, TimeUnit.MILLISECONDS).syncUninterruptibly()
-                virtual?.let { Threads.close(it) }
+                virtual?.let { it.shutdown(); tasks.awaitIdle(CANCEL_BUDGET_MILLIS) }   // bounded: a task that ignores the interrupt is left behind
                 watchdog?.close()
             }
         }
+    }
+}
+
+/** How long [NettyHttpAdapter] stop waits for interrupted requests to end, after the drain deadline. Short, so the process deadline still has time for providers. */
+private const val CANCEL_BUDGET_MILLIS = 500L
+
+/**
+ * The threads answering requests on the virtual executor. A stream can wait in application code between events, so stop must be able to
+ * interrupt them, and must not wait for them without a bound.
+ */
+internal class RunningTasks {
+    private val threads = java.util.concurrent.ConcurrentHashMap.newKeySet<Thread>()
+
+    /** Runs [block] on the current thread, which is registered while it runs. */
+    fun run(block: Runnable) {
+        val thread = Thread.currentThread()
+        threads += thread
+        try { block.run() } finally { threads -= thread }
+    }
+
+    fun interrupt() { threads.forEach { it.interrupt() } }
+
+    /** Waits up to [budgetMillis] for the registered threads to finish. Returns without waiting for any that remain. */
+    fun awaitIdle(budgetMillis: Long) {
+        val end = System.nanoTime() + budgetMillis * 1_000_000
+        while (threads.isNotEmpty() && System.nanoTime() < end) Thread.sleep(10)
     }
 }
 
@@ -215,6 +242,8 @@ internal class KestHandler(
     private val watchdog: BlockingWatchdog? = null,
     /** Every request is counted here until its response is written, so the server can stop after the ones in flight, refusals included. */
     private val drain: RequestDrain,
+    /** The threads answering requests on the virtual executor, so that stop can cancel them. */
+    private val tasks: RunningTasks = RunningTasks(),
 ) : SimpleChannelInboundHandler<FullHttpRequest>() {
 
     override fun channelRead0(ctx: ChannelHandlerContext, req: FullHttpRequest) {
@@ -285,7 +314,7 @@ internal class KestHandler(
                 finished(ctx)
             }
         }
-        if (virtual == null || p.inline != null) work.run() else virtual.execute(work)
+        if (virtual == null || p.inline != null) work.run() else virtual.execute { tasks.run(work) }
     }
 
     /**
@@ -382,6 +411,7 @@ internal class KestHandler(
                 override fun flush() { ctx.flush() }
             })
         } catch (e: java.io.IOException) { ok = false }
+        catch (e: InterruptedException) { ok = false }   // cancelled by stop(): the response ends here, with no error to report
         catch (e: Throwable) { ok = false; io.kest.core.Logger("NettyHttpAdapter").error("streaming handler failed: $e") }
         val last = ctx.writeAndFlush(LastHttpContent.EMPTY_LAST_CONTENT)
         if (!keepAlive || !ok) last.addListener(ChannelFutureListener.CLOSE)

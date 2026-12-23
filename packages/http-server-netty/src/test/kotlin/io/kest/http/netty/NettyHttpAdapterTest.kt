@@ -2,7 +2,12 @@ package io.kest.http.netty
 
 import io.kest.core.Module
 import io.kest.core.Controller
+import io.kest.core.Injectable
+import io.kest.core.OnApplicationShutdown
 import io.kest.http.Get
+import io.kest.http.ResponseStream
+import io.kest.http.ServerSentEvent
+import io.kest.http.SseStream
 import io.kest.http.http
 import io.kest.testing.Testing
 import kotlin.concurrent.thread
@@ -43,6 +48,26 @@ private object NettyBig { val finished = CountDownLatch(1) }
 }
 
 @Module(controllers = [NettyBigController::class]) class NettyBigModule
+
+/** Keeps a stream open between events: the handler waits, and ignores interrupts, until the test releases it. */
+private object NettyFeed { val release = CountDownLatch(1) }
+
+@Controller("/feed") class NettyFeedController {
+    @Get fun feed(): ResponseStream = SseStream { out ->
+        out.send(ServerSentEvent("first"))
+        var waiting = true
+        while (waiting) {
+            try { NettyFeed.release.await(); waiting = false } catch (e: InterruptedException) { /* stop cancels it; the wait goes on */ }
+        }
+    }
+}
+
+@Injectable class NettyFeedProbe : OnApplicationShutdown {
+    val done = CountDownLatch(1)
+    override fun onApplicationShutdown(signal: String?) { done.countDown() }
+}
+
+@Module(controllers = [NettyFeedController::class], providers = [NettyFeedProbe::class]) class NettyFeedModule
 
 /** Holds the request until the test releases it, so another request can be pipelined behind it on the same connection. */
 private object NettyHold { val started = CountDownLatch(1); val release = CountDownLatch(1) }
@@ -145,6 +170,38 @@ class NettyHttpAdapterTest {
                 stopping.join(10_000)
                 assertFalse(stopping.isAlive)
             }
+        }
+    }
+
+    /**
+     * A stream waiting between events cannot hold stop past the drain deadline plus the cancel budget, even when it ignores the cancel.
+     * Close still runs the hooks after the HTTP stop.
+     */
+    @Test fun `a stream waiting between events does not hold stop past its budget, and close still runs the later hooks`() {
+        val module = Testing.createModule<NettyFeedModule>()
+        val probe = module.get<NettyFeedProbe>()
+        val server = module.container.http(NettyHttpAdapter(0, shutdownTimeoutMillis = 300))
+        try {
+            Socket("127.0.0.1", server.port).use { socket ->
+                socket.soTimeout = 10_000
+                socket.getOutputStream().apply { write("GET /feed HTTP/1.1\r\nHost: localhost\r\n\r\n".toByteArray()); flush() }
+                val seen = StringBuilder()
+                val input = socket.getInputStream()
+                while (!seen.contains("data: first")) {
+                    val b = input.read()
+                    assertTrue(b >= 0, "the stream ended before its first event: $seen")
+                    seen.append(b.toChar())
+                }
+                val closing = thread(isDaemon = true, name = "test-close") { module.container.close(null) }
+                val started = System.nanoTime()
+                closing.join(10_000)
+                val elapsedMillis = (System.nanoTime() - started) / 1_000_000
+                assertFalse(closing.isAlive, "close must return although the stream never ends")
+                assertTrue(elapsedMillis < 2_000, "stop should take the drain deadline and the cancel budget, took $elapsedMillis ms")
+                assertTrue(probe.done.await(0, TimeUnit.SECONDS), "the application shutdown hook must still run")
+            }
+        } finally {
+            NettyFeed.release.countDown()
         }
     }
 
