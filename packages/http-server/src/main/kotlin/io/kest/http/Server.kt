@@ -160,5 +160,10 @@ fun Container.http(adapter: HttpAdapter, codec: Codec? = null, configure: HttpCo
     // like NestJS: the controller, then each route as {path, METHOD}
     controllerDefs().forEach { c -> c.attachments.filterIsInstance<HttpController>().firstOrNull()?.let { resolver.log("${c.type.simpleName} {${it.basePath.ifEmpty { "/" }}}:") } }
     app.routes.forEach { r -> val (method, path) = r.split(' ', limit = 2).let { it[0] to it.getOrElse(1) { "/" } }; explorer.log("Mapped {$path, $method} route") }
-    return adapter.start(app).also { io.kest.core.Logger("KestApplication").log("HTTP server listening on port ${it.port}") }
+    val server = adapter.start(app)
+    val log = io.kest.core.Logger("KestApplication")
+    log.log("HTTP server listening on port ${server.port}")
+    // Stopped with the application, before the providers shut down: no new requests, and the ones in flight finish.
+    onStopping { log.log("Stopping HTTP server on port ${server.port}"); server.stop() }
+    return server
 }
