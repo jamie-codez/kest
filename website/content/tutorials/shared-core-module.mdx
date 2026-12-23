@@ -131,7 +131,7 @@ class InfoController(private val config: ConfigService) {
 Serve it with the guard, as the tutorial's test does:
 
 ```kotlin
-fun Container.serveApp(adapter: HttpAdapter): RunningServer = http(adapter) {
+fun Container.serveApp(adapter: io.kest.http.HttpAdapter): RunningServer = http(adapter) {
     useGuards(JwtAuthGuard::class)
 }
 ```
