@@ -126,8 +126,9 @@ ${deps.joinToString("\n") { "                implementation(\"${source.group}:$i
             tasks.test { useJUnitPlatform() }
 
             // ./gradlew jlinkRuntime: a slim Java runtime (jlink) with only the modules this app uses, plus the app's jars, in build/jlink.
-            // Build it on the OS the container runs (an Alpine JDK image for an Alpine container). Add a module with -PjlinkAddModules=java.naming
-            val jlinkModules = listOf("java.base", "java.logging", "java.management", "java.net.http", "java.sql", "jdk.unsupported")
+            // Build it on the OS the container runs (an Alpine JDK image for an Alpine container). Add a module with -PjlinkAddModules=jdk.crypto.ec
+            // java.naming is here because the SQL pool (HikariCP) loads javax.naming at startup, even for a plain JDBC URL.
+            val jlinkModules = listOf("java.base", "java.logging", "java.management", "java.naming", "java.net.http", "java.sql", "jdk.unsupported")
             tasks.register("jlinkRuntime") {
                 group = "kest"; description = "Builds a slim Java runtime (jlink) and the app's jars into build/jlink"
                 dependsOn("installDist")
