@@ -125,6 +125,26 @@ ${deps.joinToString("\n") { "                implementation(\"${source.group}:$i
             application { mainClass.set("$pkg.MainKt") }
             tasks.test { useJUnitPlatform() }
 
+            // ./gradlew jlinkRuntime: a slim Java runtime (jlink) with only the modules this app uses, plus the app's jars, in build/jlink.
+            // Build it on the OS the container runs (an Alpine JDK image for an Alpine container). Add a module with -PjlinkAddModules=jdk.crypto.ec
+            // java.naming is here because the SQL pool (HikariCP) loads javax.naming at startup, even for a plain JDBC URL.
+            val jlinkModules = listOf("java.base", "java.logging", "java.management", "java.naming", "java.net.http", "java.sql", "jdk.unsupported")
+            tasks.register("jlinkRuntime") {
+                group = "kest"; description = "Builds a slim Java runtime (jlink) and the app's jars into build/jlink"
+                dependsOn("installDist")
+                doLast {
+                    val jdk = javaToolchains.launcherFor { languageVersion.set(org.gradle.jvm.toolchain.JavaLanguageVersion.of(21)) }.get().metadata.installationPath.asFile
+                    val out = layout.buildDirectory.dir("jlink").get().asFile
+                    delete(out)
+                    val modules = (jlinkModules + (providers.gradleProperty("jlinkAddModules").orNull?.split(",") ?: emptyList())).map { it.trim() }.filter { it.isNotEmpty() }.distinct().joinToString(",")
+                    val runtime = File(out, "runtime")
+                    val jlink = ProcessBuilder(File(jdk, "bin/jlink").path, "--add-modules", modules, "--strip-debug", "--no-header-files", "--no-man-pages", "--compress=zip-9", "--output", runtime.path).inheritIO().start()
+                    check(jlink.waitFor() == 0) { "jlink failed; the JDK at ${'$'}jdk must be a full JDK 21" }
+                    copy { from(tasks.named<Sync>("installDist").get().destinationDir); into(File(out, "app")) }
+                    println("jlink runtime: ${'$'}{runtime.path} (modules: ${'$'}modules); app jars: ${'$'}{File(out, "app").path}")
+                }
+            }
+
             // ./gradlew kest --args="g resource orders"      the command line tool, inside this project
             tasks.register<JavaExec>("kest") {
                 group = "kest"; description = "Runs the kest command line tool: ./gradlew kest --args=\"g controller users\""
