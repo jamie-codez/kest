@@ -126,7 +126,7 @@ Kest.run<AppModule> {
     import(McpModule.forRoot {
         name = "shop-observability"; version = "1.0.0"
         instructions = "Start with list_metrics. Use get_trace only with a trace id from search_logs. Never ask for more than 100 log lines."
-        bearerToken = System.getenv("OBSERVE_TOKEN")   // its own token: not an API token of the shop
+        bearerToken = System.getenv("OBSERVE_TOKEN") ?: error("OBSERVE_TOKEN is not set")   // its own token: not an API token of the shop
     })
 }
 ```

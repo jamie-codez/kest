@@ -66,8 +66,10 @@ Projects made by `kest new` have a `jlinkRuntime` task. It builds a Java runtime
 
 ```bash
 ./gradlew jlinkRuntime                                  # build/jlink/runtime + build/jlink/app
-./gradlew jlinkRuntime -PjlinkAddModules=java.naming    # add a module the app needs
+./gradlew jlinkRuntime -PjlinkAddModules=jdk.crypto.ec # add a module the app needs
 ```
+
+The default modules include `java.naming`, which the SQL connection pool needs at startup.
 
 The runtime is specific to the operating system and C library it was built on. For an Alpine container, build it in an Alpine JDK image (`eclipse-temurin:21-jdk-alpine`), then copy it into an `alpine:3.20` image:
 

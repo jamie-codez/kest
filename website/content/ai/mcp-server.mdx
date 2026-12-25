@@ -54,7 +54,7 @@ Kest.run<AppModule> {
     import(McpModule.forRoot {
         name = "inventory"; version = "1.0.0"
         instructions = "Use find_product before restock. Never restock more than 1000 at once."   // shown to the AI
-        bearerToken = System.getenv("MCP_TOKEN")                                                    // required: Authorization: Bearer ...
+        bearerToken = System.getenv("MCP_TOKEN") ?: error("MCP_TOKEN is not set")                                                    // required: Authorization: Bearer ...
         allowedOrigins = setOf("https://app.example.com")                                           // protects against browser attacks
         authorize = { request -> request.header("x-team") == "ops" }                                // any extra check
     })
