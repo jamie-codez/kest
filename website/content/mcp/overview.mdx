@@ -41,13 +41,13 @@ Parameter names and types become the tool's input schema. A tool that throws is 
 
 The same method can be both `@McpTool` and `@AiTool`.
 
-Read [MCP server](/docs/observability/mcp-server) for a full walk-through, [Primitives](/docs/mcp/primitives), [Transports](/docs/mcp/transports) and [Testing](/docs/mcp/testing).
+Read [MCP server](/docs/ai/mcp-server) for a full walk-through, [Primitives](/docs/mcp/primitives), [Transports](/docs/mcp/transports) and [Testing](/docs/mcp/testing).
 
 Tools without annotations: `tool("echo", "Repeats text", mapOf("text" to "string")) { args -> args["text"] }`. Supported: initialize, ping, tools, resources (fixed URIs), prompts, batches. Not supported: stdio transport, server-sent streaming, resource templates and subscriptions, OAuth.
 
 
 ## Read more
 
-- [MCP server](/docs/observability/mcp-server)
+- [MCP server](/docs/ai/mcp-server)
 - [Primitives](/docs/mcp/primitives)
 - [AI](/docs/ai/overview)

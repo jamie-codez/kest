@@ -18,6 +18,7 @@ class CliTest {
             assertTrue(File(p, f).isFile, "$f exists")
         val build = File(p, "build.gradle.kts").readText()
         assertTrue("com.github.jamie-codez.kest:orm-postgres" in build && "migrationGenerate" in build && "tasks.register<JavaExec>(\"kest\")" in build)
+        assertTrue("tasks.register(\"jlinkRuntime\")" in build && "\"java.naming\"" in build, "the jlink runtime task is generated, with java.naming for the SQL pool")
         assertTrue(build.indexOf("val kestCli") < build.indexOf("add(\"kestCli\""), "the configuration is declared before it is used")
         assertFailsWith<CliException> { Project.create(p, "shop", Options.parse(emptyList())) }          // not empty
         assertFailsWith<CliException> { project("--template", "nonsense") }
