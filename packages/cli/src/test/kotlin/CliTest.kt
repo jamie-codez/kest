@@ -24,6 +24,11 @@ class CliTest {
         assertFailsWith<CliException> { project("--template", "nonsense") }
     }
 
+    @Test fun `new builds a native executable through the GraalVM plugin, which only runs on nativeCompile`() {
+        val build = File(project(), "build.gradle.kts").readText()
+        assertTrue("org.graalvm.buildtools.native" in build && "graalvmNative" in build && "binaries" in build && "nativeCompile" in build && "-Os" in build, "the native image block is generated")
+    }
+
     @Test fun `new logs every request with a project-owned interceptor, and reads the port from configuration, in both build tools`() {
         for (build in listOf("gradle", "maven")) {
             // any pinned release, a checkout and a snapshot all get the same project-owned log

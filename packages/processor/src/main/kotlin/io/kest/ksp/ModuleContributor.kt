@@ -29,6 +29,7 @@ class ModuleContributor : Contributor {
         for (decl in sources) {
             val info = graph.modules[decl.fqn] ?: continue
             val name = decl.simpleName.asString() + "_Kest"
+            env.generatedLookups += decl.fqn + "_Kest"
             env.codegen.createNewFile(deps, decl.packageName.asString(), name).bufferedWriter().use {
                 it.write(generateDescriptor(info, graph))
             }
