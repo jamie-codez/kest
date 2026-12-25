@@ -1,3 +1,14 @@
+## [2.5.0](https://github.com/jamie-codez/kest/compare/v2.4.0...v2.5.0) (2026-12-25)
+
+### Features
+
+* **cli:** generate a jlinkRuntime task for a slim Java runtime ([08633dd](https://github.com/jamie-codez/kest/commit/08633ddd8c46d8bb8dde1bbaba874b25da1f6a83))
+
+### Bug Fixes
+
+* **cli:** include java.naming in the jlink runtime for SQL projects ([e6218fe](https://github.com/jamie-codez/kest/commit/e6218fecd5466f5e3d55be756058aad085130016))
+* **cli:** strip only Java debug attributes in the jlink runtime ([a67f1e9](https://github.com/jamie-codez/kest/commit/a67f1e9644e3b1aaecced2f232255fd147fb19b0))
+
 ## [2.4.0](https://github.com/jamie-codez/kest/compare/v2.3.0...v2.4.0) (2026-12-23)
 
 ### Features
