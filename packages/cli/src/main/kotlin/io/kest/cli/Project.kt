@@ -138,7 +138,7 @@ ${deps.joinToString("\n") { "                implementation(\"${source.group}:$i
                     delete(out)
                     val modules = (jlinkModules + (providers.gradleProperty("jlinkAddModules").orNull?.split(",") ?: emptyList())).map { it.trim() }.filter { it.isNotEmpty() }.distinct().joinToString(",")
                     val runtime = File(out, "runtime")
-                    val jlink = ProcessBuilder(File(jdk, "bin/jlink").path, "--add-modules", modules, "--strip-debug", "--no-header-files", "--no-man-pages", "--compress=zip-9", "--output", runtime.path).inheritIO().start()
+                    val jlink = ProcessBuilder(File(jdk, "bin/jlink").path, "--add-modules", modules, "--strip-java-debug-attributes", "--no-header-files", "--no-man-pages", "--compress=zip-9", "--output", runtime.path).inheritIO().start()
                     check(jlink.waitFor() == 0) { "jlink failed; the JDK at ${'$'}jdk must be a full JDK 21" }
                     copy { from(tasks.named<Sync>("installDist").get().destinationDir); into(File(out, "app")) }
                     println("jlink runtime: ${'$'}{runtime.path} (modules: ${'$'}modules); app jars: ${'$'}{File(out, "app").path}")
