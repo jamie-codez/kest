@@ -37,7 +37,7 @@ class OrderTools(private val orders: OrderRepository) {
 
 - A **non-nullable** parameter is required; make a parameter nullable (`String?`) to make it optional. (Kotlin default values are not visible to the framework.)
 - A tool that **throws** is reported to the model as an error, so it can correct itself (a wrong id, a missing argument) and try again.
-- The same method can also be `@McpTool`, to serve it to outside assistants ([MCP](/docs/observability/mcp-server)).
+- The same method can also be `@McpTool`, to serve it to outside assistants ([MCP](/docs/ai/mcp-server)).
 - Add tools by hand: `registry.add("now", "The current date and time") { Instant.now().toString() }`.
 
 ## Write good tools
@@ -60,5 +60,5 @@ What an agent can do is **exactly the tools you give it**.
 ## Read more
 
 - [Agents](/docs/ai/agents)
-- [MCP server](/docs/observability/mcp-server)
+- [MCP server](/docs/ai/mcp-server)
 - [Authorization](/docs/security/authorization)
