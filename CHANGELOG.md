@@ -1,3 +1,14 @@
+## [2.6.0](https://github.com/jamie-codez/kest/compare/v2.5.0...v2.6.0) (2026-12-26)
+
+### Features
+
+* build Kest apps to GraalVM native executables ([c943f0f](https://github.com/jamie-codez/kest/commit/c943f0faba3cac7787c97bcf4bdd2ea99f57b468))
+
+### Bug Fixes
+
+* **native:** register Page, annotation helpers and runtime collections; gate older pins ([db6afb2](https://github.com/jamie-codez/kest/commit/db6afb24ad484cc6b9576ace2263c1ff7bc29a26))
+* **native:** scan getter and method annotations; trust a --local checkout's native support ([0c57558](https://github.com/jamie-codez/kest/commit/0c57558a8cadd51af316a2b01281234ee7f8145f))
+
 ## [2.5.0](https://github.com/jamie-codez/kest/compare/v2.4.0...v2.5.0) (2026-12-25)
 
 ### Features
