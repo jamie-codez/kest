@@ -1,0 +1,169 @@
+---
+title: "Shared core module"
+description: "Gather configuration, JWT, the database and an audit log into one module. The application imports it once, and every feature module uses its parts without importing anything."
+---
+
+## What you build
+
+An application with a feature module, `OrdersModule`, that needs the configuration, JWT, the database and an audit log. None of them is imported in `main`. Instead, one module, `CoreModule`, makes them all available, and `AppModule` imports `CoreModule` once. `AppModule` and every module below it can then inject what `CoreModule` provides.
+
+```mermaid
+flowchart LR
+    App[AppModule] -->|imports once| Core[CoreModule<br/>global]
+    Core -->|re-exports| Config[ConfigModule]
+    Core -->|re-exports| Jwt[JwtModule]
+    Core -->|re-exports| Db[KtormModule]
+    Core -->|provides| Audit[AuditLog]
+    App -->|imports| Orders[OrdersModule]
+    Orders -. uses, no import .-> Jwt
+    Orders -. uses, no import .-> Db
+    Orders -. uses, no import .-> Audit
+    App -. uses .-> Config
+```
+
+## The code
+
+Everything is in `examples/tutorials/src/main/kotlin/tutorials/sharedmodule/`. The code blocks below are excerpts: the files hold the rest, such as the orders list and `CurrentUser`.
+
+- `CoreModule.kt`: the shared module, and the `AuditLog` it provides.
+- `App.kt`: the feature module, the controllers, and `AppModule`, which imports `CoreModule` once.
+- `src/test/kotlin/tutorials/sharedmodule/SharedModuleTest.kt`: the application over real HTTP.
+
+### The shared module
+
+`CoreModule` is a configurable object. Its definition is a dynamic module: it imports the other modules with their configuration, provides its own parts, and lists in `exports` what the modules that import it may use.
+
+```kotlin
+@Module
+object CoreModule : ConfigurableModule {
+    override fun definition(): DynamicModule = DynamicModule.create(CoreModule::class) {
+        global = true
+        imports(
+            ConfigModule.forRoot(),
+            JwtModule.registerAsync { r -> secret = r.get(ConfigService::class).get("JWT_SECRET", "tutorial-secret-that-is-long-enough-for-hs256") },
+            KtormModule.registerAsync { r -> url = r.get(ConfigService::class).get("DATABASE_URL", "jdbc:h2:mem:shared;DB_CLOSE_DELAY=-1") },
+        )
+        provide(AuditLog::class) { AuditLog() }
+        exports(ConfigModule::class, JwtModule::class, KtormModule::class, AuditLog::class)
+    }
+}
+```
+
+- `global = true` makes what `CoreModule` exports visible to every module, so a feature module does not have to import it.
+- `exports(JwtModule::class)` passes on what `JwtModule` registered: `JwtService` and `JwtAuthGuard`. A module class in `exports` works the same way for each of the modules it imports.
+- The JWT secret and the database URL are read from `ConfigService` when the application starts. `registerAsync` gives the factory a resolver, so the values come from the configuration and not from code.
+
+The audit log is the usual place for what the application records. Kest has no `LoggingModule`: logging is set up once with `Logging.configure { ... }`, and `AuditLog` is an ordinary provider that writes to the logger.
+
+```kotlin
+@Provided
+class AuditLog {
+    private val log = Logger("Audit")
+    private val recorded = CopyOnWriteArrayList<String>()
+
+    fun record(event: String) {
+        recorded += event
+        log.log(event)
+    }
+
+    fun events(): List<String> = recorded.toList()
+}
+```
+
+`@Provided` is explained under [the rules](#the-rules-behind-it) below.
+
+### The feature module
+
+`OrdersModule` imports nothing. It injects the database and the audit log, and its controller is protected by the JWT guard that `CoreModule` provides.
+
+```kotlin
+@Injectable
+class OrderStore(service: KtormService, private val audit: AuditLog) : OnApplicationBootstrap {
+    private val db = service.database
+
+    fun place(owner: String, order: NewOrder): OrderView {
+        val id = db.insertAndGenerateKey(Orders) {
+            set(it.owner, owner); set(it.item, order.item); set(it.quantity, order.quantity)
+        } as Long
+        audit.record("order $id placed by $owner")
+        return OrderView(id, order.item, order.quantity)
+    }
+}
+
+@Controller("/orders")
+class OrdersController(private val orders: OrderStore) {
+    @Post @HttpCode(201)
+    fun place(@CurrentUser user: String, @Body dto: NewOrder): OrderView = orders.place(user, dto)
+}
+
+@Module(controllers = [OrdersController::class], providers = [OrderStore::class])
+class OrdersModule
+```
+
+### The application
+
+`AppModule` imports `CoreModule` once, and `OrdersModule` as a feature.
+
+```kotlin
+@Module(
+    imports = [JacksonJsonModule::class, CoreModule::class, OrdersModule::class],
+    controllers = [AuthController::class, InfoController::class],
+)
+class AppModule
+```
+
+The application's own controllers use the shared parts directly. `AuthController` signs a token with `JwtService`, and `InfoController` reads `ConfigService`:
+
+```kotlin
+@Controller("/auth")
+class AuthController(private val jwt: JwtService) {
+    @Public @Post("/login") @HttpCode(200)
+    fun login(@Body dto: LoginDto): Map<String, String> = mapOf("token" to jwt.sign(mapOf("sub" to dto.email)))
+}
+
+@Controller("/app")
+class InfoController(private val config: ConfigService) {
+    @Public @Get("/info")
+    fun info(): Map<String, String> = mapOf("name" to config.get("APP_NAME", "shared-module"))
+}
+```
+
+Serve it with the guard, as the tutorial's test does:
+
+```kotlin
+fun Container.serveApp(adapter: io.kest.http.HttpAdapter): RunningServer = http(adapter) {
+    useGuards(JwtAuthGuard::class)
+}
+```
+
+## The rules behind it
+
+| Rule | What it means here |
+|---|---|
+| `global = true` on a configurable module | Its exports are visible to every module, with no import. Set `global = false` to limit them to the modules that import it. |
+| A module class in `exports` | Re-exports what that module registered. `exports(JwtModule::class)` passes on the `JwtService` that `JwtModule.registerAsync` created. |
+| `@Provided` on a class | The compiler cannot see a provider that is registered at run time, such as `AuditLog`, so a feature module that injects it fails to compile. `@Provided` tells the compiler the application supplies it. |
+| `registerAsync` and `forRootAsync` | The values come from `ConfigService` when the application starts, not from code. |
+| Configuration defaults | The tutorial has defaults so it runs anywhere. In production set `JWT_SECRET` and `DATABASE_URL` in the environment or in `.env`. |
+
+## What the test proves
+
+- The application's own routes use `ConfigService` and `JwtService` from `CoreModule`.
+- `OrdersModule`, which imports nothing, rejects a request without a token, stores the order in the database from `CoreModule`, and records it in the `AuditLog`.
+- The `AuditLog` the test reads is the one `OrdersModule` wrote to: there is one instance for the application.
+
+## Run it
+
+```bash
+./gradlew :examples:tutorials:test --tests 'tutorials.sharedmodule.*'
+```
+
+The test uses in-memory H2 and needs no external service.
+
+## Read more
+
+- [Modules](/docs/core/modules)
+- [Dynamic modules](/docs/fundamentals/dynamic-modules)
+- [Feature modules in one import](/docs/tutorials/services-module)
+- [Modular monolith](/docs/tutorials/modular-monolith)
+- [Tutorials overview](/docs/tutorials/overview)
