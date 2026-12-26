@@ -66,6 +66,10 @@ Entries are listed newest first. See [Changelog](/docs/reference/changelog) for 
 - **docs**: a Ktorm page covering setup, relations, transactions, pagination, migrations, and Java usage with its limits. Relations, Transactions, Migrations and Pagination each gained a Ktorm section. Drizzle now points to Ktorm as the DSL-typed implementation for Kotlin.
 - **orm-migrations**: the migration algorithm lives in `MigrationRunner`, over a `MigrationStore`. Ktorm uses it, and the ORM `Migrator` keeps its API. See [Migrations](/docs/data/migrations).
 
+## 2.6.0 (2026-12-26)
+
+- **native**: a Kest app builds to a GraalVM native executable with `./gradlew nativeCompile`. The processor writes the reflection and resource metadata GraalVM needs for your routes, DTOs, validators, decorators, guards, pipes and serializers, so you do not list them by hand. `kest new` adds the native plugin to a project pinned to 2.6.0 or later, and `--local` keeps it for a checkout. The executable starts much faster and uses a fraction of the JVM's memory. See [Native executable](/docs/reference/native-image).
+
 ## Template
 
 Copy this block for a new release entry, and remove the lines you do not need.
