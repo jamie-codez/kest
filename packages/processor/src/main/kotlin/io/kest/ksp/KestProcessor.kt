@@ -29,6 +29,7 @@ class KestProcessor(codegen: CodeGenerator, logger: KSPLogger) : SymbolProcessor
         TransactionalContributor(),// io.kest.orm: @Transactional wrapper subclasses
         HandlerContributor(),      // io.kest.microservices: @MessagePattern / @EventPattern / @Ctx only in @Injectable, @Handler or @Controller classes
         // OpenApiContributor(), TransformerContributor() ... as those packages arrive
+        NativeImageContributor(),  // GraalVM reflect-config for the lookups above and the handler DTOs. Must stay last: it reads what the others wrote.
     )
 
     override fun process(resolver: Resolver): List<KSAnnotated> {

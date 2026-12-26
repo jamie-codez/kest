@@ -69,7 +69,9 @@ class OrmContributor : Contributor {
     private fun write(env: Env, source: KSClassDeclaration, name: String, code: String) {
         val file = source.containingFile
         val deps = if (file != null) Dependencies(false, file) else Dependencies(false)
-        env.codegen.createNewFile(deps, source.packageName.asString(), name).bufferedWriter().use { it.write(code) }
+        val pkg = source.packageName.asString()
+        if (name.endsWith("_Entity")) env.generatedLookups += (if (pkg.isEmpty()) "" else "$pkg.") + name
+        env.codegen.createNewFile(deps, pkg, name).bufferedWriter().use { it.write(code) }
     }
 }
 

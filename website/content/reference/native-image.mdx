@@ -1,0 +1,115 @@
+---
+title: "Native executable"
+description: "Compile a Kest app to a GraalVM native executable: no JVM to install, fast start, less memory, and the limits to know before you ship it."
+---
+
+A native executable is the app compiled ahead of time into one file that runs with no JVM installed. It starts in a fraction of the time and uses a fraction of the memory. The price is a longer build, a GraalVM JDK at build time, and a few things that need to be declared by hand. This page covers all of it.
+
+## What you get
+
+- One executable. There is no JVM to install in the image, and no `lib` directory to copy.
+- Faster start: the first `200 OK` comes in tens of milliseconds instead of most of a second.
+- Less memory: idle resident memory is about a quarter of the JVM's.
+
+## Requirements
+
+- A GraalVM JDK that includes `native-image`. A plain JDK does not work. The generated build passes `-Os`, which needs GraalVM 23 or newer. On GraalVM 21, delete that line: the starter app builds and runs without it. The numbers on this page are from GraalVM 25.0.4.
+- Point `GRAALVM_HOME` at the installation:
+
+```bash
+export GRAALVM_HOME=/path/to/graalvm-jdk-25
+"$GRAALVM_HOME/bin/native-image" --version     # fails if the JDK has no native-image
+```
+
+- The project made by `kest new` already applies the `org.graalvm.buildtools.native` Gradle plugin (version 1.1.21). The plugin does nothing until you run `nativeCompile`: a normal build such as `./gradlew installDist` does not need GraalVM.
+
+## Build
+
+```bash
+./gradlew nativeCompile
+```
+
+The executable is written to `build/native/nativeCompile/<name>`, where `<name>` is the project name. The starter app took about a minute on the machine used for the numbers below. A larger app takes longer and needs more memory than a normal Gradle build, so plan CI runners for it: the starter build peaked near 5 GB, and a Linux build in an 8 GB container VM ran out of memory. Run the result like any program:
+
+```bash
+./build/native/nativeCompile/<name>
+```
+
+To check it, start the executable and call one of your routes:
+
+```bash
+./build/native/nativeCompile/<name> &
+curl -i http://localhost:8080/
+```
+
+The generated build passes `-Os` to `native-image`, which optimises for size. The binary is about a third smaller than the default one. If you would rather have the fastest code, delete that line from the `graalvmNative` block in `build.gradle.kts`; the build still works, the executable gets bigger.
+
+## What Kest does for you
+
+You do not write native-image configuration for the framework itself. At build time the KSP processor writes `META-INF/native-image/io/kest/generated/reflect-config.json` into the jar of each module that has modules, validated classes, entities or routes. It registers:
+
+- the generated `<Module>_Kest` classes, the `<Class>_Validator` classes and the `<Entity>_Entity` classes. The runtime finds these by name, so GraalVM cannot see them being used;
+- every type a route takes or returns, with all its members, so Jackson and kotlin-reflect can read your DTOs. This includes the types inside them, and Kest's own response wrappers `Page`, `Slice` and `Sort`;
+- the classes that an annotation names and the framework builds by reflection: a custom decorator's resolver (`@ParamDecorator`), guards, interceptors, filters and pipes, and the `@Transform` serializer. Each one's constructors are registered;
+- the Kotlin empty list, map and set classes, which a response holds when a list is empty.
+
+You do not list these yourself, and a new route with a new DTO is picked up on the next `nativeCompile`. A project pinned with `--kest-version` to a release before 2.6.0 has no native build: its processor does not write this metadata, so `kest new` leaves out the GraalVM plugin for it. A type that is not registered can fail quietly rather than with an error: for example, validation constraints can be skipped. So test the executable's behaviour, validation included, and not only that it starts.
+
+Libraries such as Netty and Jackson ship their own metadata in the GraalVM reachability-metadata repository. The plugin uses that repository by default, so you do not need to add anything for them.
+
+## Measured numbers
+
+These were measured on one Apple Silicon Mac with GraalVM 25.0.4, for a starter app with HTTP on Netty, Jackson, validation and config. Your app will differ, so measure your own before you plan around these figures.
+
+| Measure | Native (`-Os`) | JVM distribution | jlink runtime |
+| --- | --- | --- | --- |
+| Executable or runtime size | 35.0 MB (one file) | JVM needed, lib 14 MB | runtime 37 MB + app jars 14 MB |
+| Time to first 200 OK (median of 5) | about 55 ms | about 690 ms | not measured |
+| Idle RSS (median of 5) | about 50 MiB | about 210 MiB | not measured |
+
+The default native build, without `-Os`, was 52.9 MB, so `-Os` saves about a third of the size. The same starter built with GraalVM 21 and no `-Os` was 63.4 MB, with the same start time and memory.
+
+These numbers are from macOS on Apple Silicon. Linux container builds are not measured yet.
+
+To measure your own app the same way, start the executable and time the first successful request, then read its memory once it is idle:
+
+```bash
+./build/native/nativeCompile/<name> & PID=$!
+curl -o /dev/null -s -w "%{http_code} %{time_total}s\n" http://localhost:8080/
+ps -o rss= -p $PID                                     # resident memory in KiB
+```
+
+Repeat each run several times and take the median, as the figures above do.
+
+The jlink column is the [slim runtime](/docs/reference/production#a-slim-runtime-image) from the production checklist, shown for comparison.
+
+## Limits
+
+Be aware of these before you rely on a native build:
+
+- **Reflection outside the generated code does not work.** The `reflect` package reads annotations at start-up. Scala, Groovy and plain Java use it when they do not run the KSP processor. It does not work in a native build.
+- **Types outside HTTP routes are not registered yet.** Microservice payloads, GraphQL types, RPC and gRPC messages, and MCP tool arguments are read by reflection at run time. Each needs its own entry in a `reflect-config.json` you write, under `src/main/resources/META-INF/native-image/`:
+
+```json
+[
+  {
+    "name": "com.example.orders.OrderPlaced",
+    "allDeclaredConstructors": true,
+    "allPublicMethods": true,
+    "allDeclaredFields": true
+  }
+]
+```
+- **Resources read by name are not included.** Templates for Mustache, FreeMarker or Thymeleaf, SQL migrations, and the API docs UI are loaded from the classpath by name. List them in a `resource-config.json`, or they are missing from the executable.
+- **Alpine (musl) is not tested.** The executable is tied to the C library it was built on, the same as the [slim runtime](/docs/reference/production#a-slim-runtime-image). Test your container base before you rely on it.
+- **Native tests are not set up.** `kest new` does not configure native test binaries. Run `./gradlew test`, which runs on the JVM, and test the native executable separately with a smoke test against its HTTP port.
+
+## When it is worth it
+
+A native executable pays off when start-up and footprint matter more than build time:
+
+- scale-to-zero services and serverless-style deployments, where each cold start is billed or felt by a user;
+- many small containers, where memory per instance decides how many fit on a node;
+- CLI-like tools and batch jobs that run briefly and often.
+
+It is not needed when a JVM image built with `jlinkRuntime` already fits your budget. The JVM is faster to build, easier to debug, and supports the full reflection surface. Start there, and move to a native build when the numbers in your own environment say you need it.

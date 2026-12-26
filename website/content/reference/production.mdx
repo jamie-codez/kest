@@ -85,6 +85,10 @@ ENTRYPOINT ["java", "-cp", "/app/lib/*", "com.example.MainKt"]
 
 Test the app on the slim runtime before you ship it. Reflection-heavy code can load a module the default list does not include: a missing module shows up as a `NoClassDefFoundError` or as an error from the database driver.
 
+## A native executable
+
+`./gradlew nativeCompile` goes further: it compiles the app into one file with no JVM to install. Start is much faster and idle memory is a fraction of the JVM's, but the build needs a GraalVM JDK and some things must be declared by hand. Reflection outside HTTP routes and resources read by name need extra care, and the native build is not tested on Alpine. The measured numbers and the full list of limits are on the [native executable page](/docs/reference/native-image).
+
 ## Known limits
 
 Be aware of what has not been proven:
