@@ -29,6 +29,24 @@ class CliTest {
         assertTrue("org.graalvm.buildtools.native" in build && "graalvmNative" in build && "binaries" in build && "nativeCompile" in build && "-Os" in build, "the native image block is generated")
     }
 
+    @Test fun `a project pinned to a release without native metadata gets no native block, and keeps the JVM build`() {
+        val p = project("--kest-version", "2.5.0")
+        val build = File(p, "build.gradle.kts").readText()
+        assertFalse("org.graalvm.buildtools.native" in build || "graalvmNative" in build || "nativeCompile" in build, "no GraalVM plugin or native block for an older pin")
+        assertTrue("tasks.register(\"jlinkRuntime\")" in build, "the rest of the build file is unchanged")
+        assertFalse("nativeCompile" in File(p, "README.md").readText(), "the README does not advertise nativeCompile")
+        assertTrue("nativeCompile" in File(project("--kest-version", "2.6.0"), "README.md").readText(), "a pin with native metadata advertises it")
+    }
+
+    @Test fun `native support is decided by the release number, not by string order`() {
+        assertFalse(supportsNativeImage("2.5.0"))
+        assertFalse(supportsNativeImage("v2.5.9"))
+        assertTrue(supportsNativeImage("2.6.0"))
+        assertTrue(supportsNativeImage("2.10.0"), "2.10 is newer than 2.6, though it sorts before it as text")
+        assertTrue(supportsNativeImage("3.0.0"))
+        assertTrue(supportsNativeImage("0.1.0-SNAPSHOT"), "a snapshot build of the CLI is treated as current")
+    }
+
     @Test fun `new logs every request with a project-owned interceptor, and reads the port from configuration, in both build tools`() {
         for (build in listOf("gradle", "maven")) {
             // any pinned release, a checkout and a snapshot all get the same project-owned log

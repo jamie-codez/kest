@@ -49,9 +49,11 @@ The generated build passes `-Os` to `native-image`, which optimises for size. Th
 You do not write native-image configuration for the framework itself. At build time the KSP processor writes `META-INF/native-image/io/kest/generated/reflect-config.json` into the jar of each module that has modules, validated classes, entities or routes. It registers:
 
 - the generated `<Module>_Kest` classes, the `<Class>_Validator` classes and the `<Entity>_Entity` classes. The runtime finds these by name, so GraalVM cannot see them being used;
-- every type a route takes or returns, with all its members, so Jackson and kotlin-reflect can read your DTOs.
+- every type a route takes or returns, with all its members, so Jackson and kotlin-reflect can read your DTOs. This includes the types inside them, and Kest's own response wrappers `Page`, `Slice` and `Sort`;
+- the classes that an annotation names and the framework builds by reflection: a custom decorator's resolver (`@ParamDecorator`), guards, interceptors, filters and pipes, and the `@Transform` serializer. Each one's constructors are registered;
+- the Kotlin empty list, map and set classes, which a response holds when a list is empty.
 
-You do not list these yourself, and a new route with a new DTO is picked up on the next `nativeCompile`. A type that is not registered can fail quietly rather than with an error: for example, validation constraints can be skipped. So test the executable's behaviour, validation included, and not only that it starts.
+You do not list these yourself, and a new route with a new DTO is picked up on the next `nativeCompile`. A project pinned with `--kest-version` to a release before 2.6.0 has no native build: its processor does not write this metadata, so `kest new` leaves out the GraalVM plugin for it. A type that is not registered can fail quietly rather than with an error: for example, validation constraints can be skipped. So test the executable's behaviour, validation included, and not only that it starts.
 
 Libraries such as Netty and Jackson ship their own metadata in the GraalVM reachability-metadata repository. The plugin uses that repository by default, so you do not need to add anything for them.
 
