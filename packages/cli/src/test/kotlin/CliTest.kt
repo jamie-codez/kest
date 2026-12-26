@@ -38,6 +38,14 @@ class CliTest {
         assertTrue("nativeCompile" in File(project("--kest-version", "2.6.0"), "README.md").readText(), "a pin with native metadata advertises it")
     }
 
+    @Test fun `a --local checkout keeps the native block whatever pin is given, because its own processor runs`() {
+        val checkout = File(".").canonicalPath
+        val p = project("--local", checkout, "--kest-version", "2.5.0")
+        assertTrue("includeBuild(" in File(p, "settings.gradle.kts").readText(), "the checkout is an included build")
+        val build = File(p, "build.gradle.kts").readText()
+        assertTrue("graalvmNative" in build && "nativeCompile" in build, "the checkout's processor writes the native metadata, so the native block stays")
+    }
+
     @Test fun `native support is decided by the release number, not by string order`() {
         assertFalse(supportsNativeImage("2.5.0"))
         assertFalse(supportsNativeImage("v2.5.9"))

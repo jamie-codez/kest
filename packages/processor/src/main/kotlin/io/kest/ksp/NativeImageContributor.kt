@@ -1,5 +1,6 @@
 package io.kest.ksp
 
+import com.google.devtools.ksp.getDeclaredFunctions
 import com.google.devtools.ksp.getDeclaredProperties
 import com.google.devtools.ksp.processing.Dependencies
 import com.google.devtools.ksp.processing.Resolver
@@ -39,7 +40,10 @@ class NativeImageContributor : Contributor {
             if (!isHandlerType(d)) return
             if (!visited.add(binaryName(d))) return
             register(d)
-            listOf<KSAnnotated>(d).plus(d.primaryConstructor?.parameters.orEmpty()).plus(d.getDeclaredProperties()).forEach { s ->
+            // a `@get:Transform` sits on the getter, and a Java getter is a method: both are members Jackson reads, so both are scanned
+            val members = listOf<KSAnnotated>(d).plus(d.primaryConstructor?.parameters.orEmpty()).plus(d.getDeclaredProperties())
+                .plus(d.getDeclaredProperties().mapNotNull { it.getter }).plus(d.getDeclaredFunctions())
+            members.forEach { s ->
                 helperClasses(s).forEach(::register)
             }
             d.primaryConstructor?.parameters?.forEach { p -> visit(p.type.resolve()) }

@@ -84,8 +84,9 @@ object Project {
         if (orm != null && orm !in setOf("postgres", "mysql", "mongo")) fail("--orm must be postgres, mysql or mongo")
         // the CLI's own version: a project starts on the release it was made with. Each source writes it in its own form (KestSource.versionOf): a JitPack CLI reports its tag (v2.2.0)
         val version = o.flag("kest-version") ?: (Main::class.java.`package`.implementationVersion ?: "0.1.0-SNAPSHOT")
-        // a pin older than the release that added the native metadata builds on the JVM only: its processor would leave the app's startup descriptor unregistered
-        val nativeImage = supportsNativeImage(version)
+        // a pin older than the release that added the native metadata builds on the JVM only: its processor would leave the app's startup descriptor unregistered.
+        // A --local checkout is compiled in as an included build, so its own processor runs and the pin does not apply.
+        val nativeImage = o.flag("local") != null || supportsNativeImage(version)
         // JitPack by default; --repo github for GitHub Packages, --repo local for a publishToMavenLocal checkout.
         // A --local checkout is a composite build, which substitutes by the checkout's own group (io.kest.framework), so no other source applies.
         // A snapshot is not a JitPack tag, so a snapshot CLI (a source build) takes its artifacts from mavenLocal.
