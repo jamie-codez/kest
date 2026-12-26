@@ -101,6 +101,7 @@ object Project {
                 kotlin("jvm") version "2.3.21"
                 id("com.google.devtools.ksp") version "2.3.13"
                 application
+                id("org.graalvm.buildtools.native") version "1.1.21"
             }
 
             repositories {
@@ -123,6 +124,19 @@ ${deps.joinToString("\n") { "                implementation(\"${source.group}:$i
             }
 
             application { mainClass.set("$pkg.MainKt") }
+
+            // ./gradlew nativeCompile needs a GraalVM JDK with native-image (GRAALVM_HOME, or a GraalVM toolchain); the binary is written to build/native/nativeCompile/.
+            graalvmNative {
+                binaries {
+                    named("main") {
+                        imageName.set("${n.kebab}")
+                        mainClass.set("$pkg.MainKt")
+                        // -Os (GraalVM 23 or newer): about a third smaller than the default binary. Remove it for GraalVM 21, which rejects it, or for the fastest code.
+                        buildArgs.add("-Os")
+                    }
+                }
+            }
+
             tasks.test { useJUnitPlatform() }
 
             // ./gradlew jlinkRuntime: a slim Java runtime (jlink) with only the modules this app uses, plus the app's jars, in build/jlink.
@@ -161,7 +175,7 @@ ${if (orm != null && orm != "mongo") """
 """ else ""}""".trimIndent() + "\n"
         files["gradle.properties"] = "ksp.useKSP2=true\nkotlin.code.style=official\n"
         files[".gitignore"] = "build/\n.gradle/\n.idea/\n*.iml\n.env\n"
-        files["README.md"] = "# ${n.pascal}\n\nA Kest application.\n\n```\n./gradlew run                                   # start it\n./gradlew test\n./gradlew kest --args=\"g resource orders\"       # generate code\n```\n" + RUN_NOTES
+        files["README.md"] = "# ${n.pascal}\n\nA Kest application.\n\n```\n./gradlew run                                   # start it\n./gradlew test\n./gradlew nativeCompile                         # native executable (needs GraalVM)\n./gradlew kest --args=\"g resource orders\"       # generate code\n```\n" + RUN_NOTES
         files[".env"] = "PORT=8080\n"
         val main = "src/main/kotlin/$pkgPath"
         files["$main/AppModule.kt"] = "package $pkg\n\nimport io.kest.core.Module\nimport io.kest.json.jackson.JacksonJsonModule\nimport io.kest.validation.ValidationModule\n\n@Module(\n    imports = [JacksonJsonModule::class, ValidationModule::class],\n    controllers = [${if (template == "api") "HealthController::class" else ""}],\n    providers = [${if (template == "microservice") "MessageHandlers::class" else ""}],\n)\nclass AppModule\n"
