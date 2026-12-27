@@ -1,0 +1,200 @@
+---
+title: "Notifications over SSE and NATS"
+description: "A user subscribes to a topic and gets server-sent events when it happens, or a targeted message for them alone, across several instances."
+---
+
+A notifications service for a microservice system. Other services publish events over a broker. The notifications service stores them in PostgreSQL and streams them to each user's open browser tabs as server-sent events. The complete, tested code is in [`examples/notifications-system`](https://github.com/jamie-codez/kest/tree/main/examples/notifications-system).
+
+```
+orders service ──NATS "notifications.events"──► notifications instance A ──SSE──► browsers
+                         (every instance receives every event)   notifications instance B ──SSE──► browsers
+                                                                     │
+                                                                PostgreSQL: subscriptions, notifications
+```
+
+Two rules decide who gets an event:
+
+- **A topic event** (`orders.shipped`) goes to every subscriber of that topic.
+- **A targeted event** names one user. It goes to that user, whether or not they subscribed to anything.
+
+## The event
+
+Services publish one shape of message. `eventId` makes a repeat harmless:
+
+```kotlin
+data class DomainEvent(val eventId: String, val topic: String, val payload: String, val userId: String? = null)
+```
+
+The orders service publishes it through a NATS client registered with `ClientsModule`:
+
+```kotlin
+@Injectable
+class EventPublisher(private val clients: Clients) {
+    fun publish(topic: String, payload: String, userId: String? = null, eventId: String = UUID.randomUUID().toString()) {
+        clients["NOTIFICATIONS"].emit("notifications.events", DomainEvent(eventId = eventId, topic = topic, payload = payload, userId = userId))
+    }
+}
+```
+
+## Storage
+
+Subscriptions and notifications are two tables, with unique keys for the things that must not repeat:
+
+```kotlin
+@Entity("notifications")
+data class Notification(
+    @Id @Generated val id: Long = 0,
+    val userId: String,
+    val topic: String,
+    val payload: String,
+    @Unique val dedupeKey: String,           // "eventId|userId": the same event reaches a user once, however many instances see it
+    val createdAt: Instant = Instant.now(),
+)
+```
+
+Every instance receives every event, so every instance tries to store it. The unique key means only one row is written. The writes run one at a time under a PostgreSQL advisory lock, so ids are handed out in commit order. A stream that has read id 10 can never miss a lower id that commits later:
+
+```kotlin
+private fun store(event: DomainEvent, users: List<String>) {
+    val runner = orm.queryRunner("main")
+    try {
+        runner.startTransaction()
+        runner.query("select pg_advisory_xact_lock(?)::text", listOf(NOTIFY_LOCK))
+        runner.onConnection {
+            for (user in users) {
+                val key = "${event.eventId}|$user"
+                if (notifications.findByDedupeKey(key) == null) {
+                    notifications.save(Notification(userId = user, topic = event.topic, payload = event.payload, dedupeKey = key))
+                }
+            }
+        }
+        runner.commitTransaction()
+    } finally { runner.release() }
+}
+```
+
+## Delivering an event
+
+Each instance runs the same consumer. It has no queue group, so every instance gets every event. After the commit, it wakes only the streams of the event's recipients on that instance:
+
+```kotlin
+@Injectable
+class EventConsumer(private val service: NotificationService) {
+    @EventPattern("notifications.events")
+    fun on(event: DomainEvent) = service.handle(event)
+}
+
+fun handle(event: DomainEvent) {
+    val recipients = event.userId?.let { listOf(it) } ?: subscriptions.findByTopic(event.topic).map { it.userId }.distinct()
+    if (recipients.isEmpty()) return
+    store(event, recipients)
+    recipients.forEach { live.wake(it) }        // after the commit: a woken stream reads what is stored
+}
+```
+
+The broker only says "something happened". The database is the source of truth, and a stream always reads from it.
+
+Nothing checks that a user exists. A targeted event to a user who is not connected is stored, and it is sent when that user connects. There is no "user not found" failure, because the system never asks another service about a user.
+
+## The stream
+
+One stream per open browser tab. The first event is `connected`, and its id is the point the browser resumes from, so a tab that drops before its first notification still gets everything stored after it:
+
+```kotlin
+@Get("/stream")
+fun stream(@Header("x-user-id") userId: String, @Header("last-event-id", defaultValue = "-1") lastId: Long): ResponseStream = SseStream { out ->
+    val baseline = if (lastId >= 0) lastId else service.latestId(userId)
+    val stream = live.open(userId)                  // open before the first read: a notification stored from now on wakes it
+    try {
+        out.send(ServerSentEvent(data = "{}", event = "connected", id = baseline.toString()))
+        var cursor = baseline
+        while (true) {
+            stream.wake.drainPermits()              // a store after this point wakes us again, so nothing is missed
+            for (n in service.since(userId, cursor)) {
+                out.send(ServerSentEvent(data = n.payload, event = n.topic, id = n.id.toString()))
+                cursor = n.id
+            }
+            if (!stream.wake.tryAcquire(live.keepAlive.toMillis(), TimeUnit.MILLISECONDS)) {
+                out.comment("keep-alive")           // idle: this write also tells us whether the browser is still there
+            }
+        }
+    } finally {
+        live.close(stream)                          // the browser went away: the next write failed, and this runs
+    }
+}
+```
+
+A tab that opens with no `Last-Event-ID` starts at the newest notification, so it gets only events from now on. A tab that reconnects sends its last id and resumes after it. Each stream reads its user's rows in id order from its own cursor, so a notification is never sent twice, and a notification that arrives during catch-up is picked up by the next read.
+
+## Guarding the services
+
+Both services sit behind a gateway, and neither should trust a caller that reaches them directly. A shared service token, checked in constant time, guards every route:
+
+```kotlin
+@Injectable
+class ServiceTokenGuard : Guard {
+    private val expected: ByteArray = env("SERVICE_TOKEN", "").toByteArray()
+
+    override suspend fun canActivate(ctx: ExecutionContext): Boolean {
+        if (expected.isEmpty()) return false        // no token configured: refuse everything
+        val given = ctx.request.header("x-service-token")?.toByteArray() ?: return false
+        return MessageDigest.isEqual(expected, given)
+    }
+}
+```
+
+The gateway authenticates the user and sets `X-User-Id`, and it also sends the service token. Browsers never see the token, and clients must not be able to set `X-User-Id` themselves. The subscription endpoints use that header to identify the user:
+
+```kotlin
+@Post("/subscriptions")
+fun subscribe(@Header("x-user-id") userId: String, @Body body: TopicRequest): Map<String, List<String>> {
+    service.subscribe(userId, body.topic)          // idempotent: subscribing twice leaves one subscription
+    return mapOf("topics" to service.topicsOf(userId))
+}
+```
+
+## Running it
+
+Run one process per notifications instance and one for the orders service. Each one serves HTTP, and the notifications instances also consume the NATS events. Both listen on loopback unless `HOST` says otherwise, and every route uses the guard:
+
+```kotlin
+fun main(args: Array<String>) {
+    val natsUrl = env("NATS_URL", "nats://localhost:54240")
+    val host = env("HOST", "127.0.0.1")
+    val port = env("PORT", "8080").toInt()
+    if (args.firstOrNull() == "orders") {
+        val app = Kest.run<OrdersModule> { import(ClientsModule.register { client("NOTIFICATIONS", NatsOptions(natsUrl)) }) }
+        app.http(NettyHttpAdapter(port = port, host = host)) { useGuards(ServiceTokenGuard::class) }
+    } else {
+        val app = Kest.run<NotificationsModule> {
+            import(ormModule(env("PG_URL", "jdbc:postgresql://localhost:55440/kest"), env("PG_USER", "kest"), env("PG_PASSWORD", "kest")))
+        }
+        app.http(NettyHttpAdapter(port = port, host = host)) { useGuards(ServiceTokenGuard::class) }
+        app.microservice(NatsServer(natsUrl))              // the events from the other services
+    }
+    Thread.currentThread().join()
+}
+```
+
+With the example's containers running and `SERVICE_TOKEN` set, `curl` shows the flow:
+
+```sh
+curl -X POST localhost:8080/notifications/subscriptions -H "x-service-token: $SERVICE_TOKEN" -H 'x-user-id: alice' -H 'content-type: application/json' -d '{"topic":"orders.shipped"}'
+curl -N -H "x-service-token: $SERVICE_TOKEN" -H 'x-user-id: alice' localhost:8081/notifications/stream   # alice's tab, on instance B
+curl -X POST -H "x-service-token: $SERVICE_TOKEN" localhost:8082/orders/42/ship                          # alice is told, through instance B
+curl -X POST -H "x-service-token: $SERVICE_TOKEN" localhost:8082/orders/users/alice/messages -H 'content-type: application/json' -d '{"text":"Hi Alice"}'
+```
+
+## What it does not do
+
+- **NATS core does not keep messages.** An event published while no notifications instance is listening is lost. Use JetStream for durable delivery, or Kafka or RabbitMQ with the same handlers.
+- **The schema is created on start** (`synchronize = true`). Use migrations in production.
+- **Writes are serialized.** The advisory lock gives the ordering guarantee, at the cost of one store transaction at a time across all instances.
+- **Each instance delivers only to its own streams.** A browser is connected to one instance, which is why every instance receives every event.
+- **The token is shared, not per-caller.** Rotate it from a secret store. For per-service identities, use mutual TLS or signed tokens.
+
+## Read more
+
+- [Server-Sent Events](/docs/http/server-sent-events): the `@Sse` decorator, the `SseStream` form and their wire format
+- [NATS](/docs/microservices/nats): the transport, queue groups and what it guarantees
+- [Hybrid application](/docs/faq/hybrid-application): HTTP and a message transport in one process

@@ -14,6 +14,7 @@ packageDirs.forEach { dir ->
 // Sample apps are not published.
 include(":examples:basic")
 include(":examples:store-api")
+include(":examples:notifications-system")
 include(":examples:java-api")
 include(":examples:scala-api")
 include(":examples:groovy-api")

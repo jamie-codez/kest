@@ -244,6 +244,7 @@ export const NAV: NavSection[] = [
     { title: "Kest vs NestJS", slug: "reference/nestjs-comparison", status: "done" },
     { title: "Serverless", slug: "recipes/serverless", status: "done" },
     { title: "Cloudflare Workers", slug: "recipes/cloudflare-workers", status: "na" },
+    { title: "Notifications over SSE and NATS", slug: "recipes/notifications-system", status: "done" },
   ] },
   { title: "Tutorials", items: [
     { title: "Tutorials overview", slug: "tutorials/overview", status: "done" },
