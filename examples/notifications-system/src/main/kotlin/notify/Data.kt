@@ -66,6 +66,12 @@ interface ProcessedEventRepository : CrudRepository<ProcessedEvent, Long> {
     fun findByEventId(eventId: String): ProcessedEvent?
 }
 
+/**
+ * The broker of this example, with the development account of the README's container. It is public, because it is in this source: it
+ * stops a connection that supplies no credentials, but not one that knows the account. Set NATS_URL to a real account in production.
+ */
+const val DEV_NATS_URL = "nats://notify:notify@localhost:54240"
+
 /** The database for this example. Defaults match the container used by the tests; set PG_URL, PG_USER and PG_PASSWORD to change them. */
 fun ormModule(url: String, user: String, password: String) = OrmModule.forRoot {
     synchronize = true

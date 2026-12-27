@@ -38,11 +38,16 @@ class NotificationService(
     private val processed: ProcessedEventRepository,
     private val live: LiveStreams,
 ) {
-    /** A topic is one path segment: a slash would make the subscription impossible to delete through `/subscriptions/{topic}`. */
+    /**
+     * A topic is one path segment: a slash would make the subscription impossible to delete through `/subscriptions/{topic}`, and `.`
+     * or `..` would be normalized out of the URL by the browser, so that DELETE would hit a different path.
+     */
     private val topicName = Regex("[A-Za-z0-9._-]{1,100}")
 
     fun subscribe(userId: String, topic: String) {
-        if (!topicName.matches(topic)) throw BadRequestException("A topic is 1 to 100 letters, digits, '.', '_' or '-': $topic")
+        if (!topicName.matches(topic) || topic == "." || topic == "..") {
+            throw BadRequestException("A topic is 1 to 100 letters, digits, '.', '_' or '-', and is not '.' or '..': $topic")
+        }
         val key = "$userId|$topic"
         if (subscriptions.findByKey(key) != null) return
         try {

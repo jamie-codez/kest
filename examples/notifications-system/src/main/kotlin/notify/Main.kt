@@ -13,11 +13,12 @@ import io.kest.microservices.nats.NatsServer
 //   HOST           the interface to listen on (default 127.0.0.1: a container sets 0.0.0.0 and the gateway reaches it on the network)
 //   PORT           HTTP port (default 8080)
 //   SERVICE_TOKEN  the token the gateway sends in x-service-token; without it every request is refused
-//   NATS_URL       the broker (default nats://localhost:54240)
+//   NATS_URL       the broker, with its credentials (default nats://notify:notify@localhost:54240, the development account of the
+//                  README's container). Anyone who can connect can read and inject events, so use a real account in production.
 //   PG_URL, PG_USER, PG_PASSWORD   the database of the notifications service
 
 fun main(args: Array<String>) {
-    val natsUrl = env("NATS_URL", "nats://localhost:54240")
+    val natsUrl = env("NATS_URL", DEV_NATS_URL)
     val host = env("HOST", "127.0.0.1")
     val port = env("PORT", "8080").toInt()
     if (args.firstOrNull() == "orders") {
