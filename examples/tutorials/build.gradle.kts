@@ -10,6 +10,7 @@ dependencies {
     implementation(project(":json-jackson"))
     implementation(project(":validation"))
     implementation(project(":security"))
+    implementation(project(":config"))
     implementation(project(":ktorm"))
     implementation(project(":orm"))
     implementation(project(":orm-mongo"))

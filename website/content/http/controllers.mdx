@@ -10,10 +10,13 @@ class UserController(private val users: UserService) {
     @Get("/{id}")        fun get(@PathParam id: String): UserDto = users.find(id) ?: throw NotFoundException("no such user")
     @Post @HttpCode(201) fun create(@Body body: CreateUserDto): UserDto = users.register(body)
     @Delete("/{id}")     fun remove(@PathParam id: String) { users.remove(id) }          // Unit: 204
+    @Sse("/events")      fun events(): Flow<ServerSentEvent> = users.changes()          // text/event-stream: each element is one event
 }
 ```
 
 Routes are found by the processor and compiled into a segment trie; path variables are checked against `@PathParam` names at build time, and two routes with the same method and path are a build error.
+
+A route that streams is either `@Sse("/path")`, which sends each element of its `Flow` as a server-sent event for a browser's `EventSource`, or a plain `@Get` that returns a `Flow`, which sends one JSON value per line. See [Server-Sent Events](/docs/http/server-sent-events) and [Streaming responses](/docs/http/streaming-responses).
 
 ## Binding parameters
 

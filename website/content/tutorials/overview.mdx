@@ -26,6 +26,8 @@ Each tutorial follows a NestJS tutorial: the same application, built with Kest. 
 | 18 | [Event-driven microservices](/docs/tutorials/event-driven-microservices) | `eventdriven` | Redis on port 56379 |
 | 19 | [Modular monolith](/docs/tutorials/modular-monolith) | `modularmonolith` | nothing |
 
+A Kest pattern rather than a NestJS tutorial: [Shared core module](/docs/tutorials/shared-core-module) gathers configuration, JWT, the database and an audit log into one module that the application imports once, so its feature modules can use them. Package `sharedmodule`, in-memory H2.
+
 Start the test containers with `tools/test-infra.sh up brokers` (RabbitMQ, Redis) and `tools/test-infra.sh up db` (PostgreSQL, MySQL, MongoDB). A tutorial whose service is not running is skipped, and the test output says why.
 
 ## Where NestJS and Kest differ
