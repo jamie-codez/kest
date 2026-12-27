@@ -43,6 +43,8 @@ class RouteDef(
     val redirectUrl: String? = null,
     val redirectStatus: Int = 302,
     val nonBlocking: Boolean = false,
+    /** `@Sse`: the result is streamed as server-sent events, see [Sse]. */
+    val sse: Boolean = false,
     val handler: suspend (Any, HttpContext) -> Any?,
 )
 
@@ -664,7 +666,7 @@ class HttpApplication(
         return fallback.respond(e, exec?.request, extra)
     }
 
-    private fun toResponse(route: Route, ctx: HttpContext, result: Any?): HttpResponse {
+    private fun toResponse(route: Route, ctx: HttpContext, handlerResult: Any?): HttpResponse {
         val def = route.def
         val defaultStatus = ctx.statusOverride ?: if (def.httpCode != 0) def.httpCode else if (route.method == HttpMethod.POST) 201 else 200
         val extraHeaders = LinkedHashMap<String, String>()
@@ -676,6 +678,10 @@ class HttpApplication(
         def.redirectUrl?.let { return finish(HttpResponse(def.redirectStatus, mapOf("location" to it))) }
         // @Response without passthrough: the handler owns the response (what it returns is ignored, as in Express).
         ctx.raw?.takeIf { !it.passthrough }?.let { raw -> return finish(raw.response() ?: HttpResponse(ctx.statusOverride ?: 200)) }
+        // @Sse: a plain value is sent as one event. A Flow is streamed below; a response or stream is already complete.
+        val result: Any? = if (def.sse && handlerResult != null && handlerResult !== Unit && handlerResult !is HttpResponse &&
+            handlerResult !is ResponseStream && handlerResult !is kotlinx.coroutines.flow.Flow<*> && handlerResult !is RedirectTo && handlerResult !is View)
+            kotlinx.coroutines.flow.flowOf(handlerResult) else handlerResult
         return finish(when (result) {
             null, Unit -> HttpResponse(if (def.httpCode != 0 || ctx.statusOverride != null) defaultStatus else 204)
             is RedirectTo -> HttpResponse(result.status, mapOf("location" to result.url))
@@ -684,13 +690,26 @@ class HttpApplication(
             is ResponseStream -> HttpResponse(defaultStatus, mapOf("content-type" to result.contentType) + result.headers, stream = result)
             is kotlinx.coroutines.flow.Flow<*> -> {
                 val element = def.returnType?.arguments?.firstOrNull()?.type
-                val stream = NdjsonStream(result) { v -> if (v == null) "null".toByteArray() else codec.encode(v, element) }
-                HttpResponse(defaultStatus, mapOf("content-type" to stream.contentType), stream = stream)
+                if (def.sse) {
+                    val stream = SseFlowStream(result) { v -> sseEvent(v, element) }
+                    HttpResponse(defaultStatus, mapOf("content-type" to stream.contentType) + stream.headers, stream = stream)
+                } else {
+                    val stream = NdjsonStream(result) { v -> if (v == null) "null".toByteArray() else codec.encode(v, element) }
+                    HttpResponse(defaultStatus, mapOf("content-type" to stream.contentType), stream = stream)
+                }
             }
             is String -> HttpResponse(defaultStatus, mapOf("content-type" to "text/plain; charset=utf-8"), result.toByteArray())
             is ByteArray -> HttpResponse(defaultStatus, mapOf("content-type" to "application/octet-stream"), result)
             else -> HttpResponse(defaultStatus, mapOf("content-type" to codec.contentType), codec.encode(result, def.returnType))
         })
+    }
+
+    /** One element of an `@Sse` flow as an event: a [ServerSentEvent] as it is, a string as the data, anything else as its JSON. */
+    private fun sseEvent(v: Any?, element: KType?): ServerSentEvent = when (v) {
+        is ServerSentEvent -> v
+        is String -> ServerSentEvent(v)
+        null -> ServerSentEvent("null")
+        else -> ServerSentEvent(String(codec.encode(v, element), Charsets.UTF_8))
     }
 
     /** Hand-written JSON so error responses never depend on the codec working. Shape matches NestJS. */

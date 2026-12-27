@@ -42,6 +42,7 @@ class RouteInfo(
     val path: String,
     val params: List<ParamInfo>,
     val returnType: KSType?,  // null when the function returns Unit/void
+    val sse: Boolean = false, // @Sse: the result is streamed as server-sent events
 )
 
 class ProviderInfo(
@@ -129,7 +130,7 @@ fun joinPaths(base: String, path: String): String =
     "/" + (base.split('/') + path.split('/')).filter { it.isNotEmpty() }.joinToString("/")
 
 private const val HTTP = "io.kest.http."
-private val HTTP_METHODS = mapOf(HTTP + "Get" to "GET", HTTP + "Post" to "POST", HTTP + "Put" to "PUT", HTTP + "Patch" to "PATCH", HTTP + "Delete" to "DELETE")
+private val HTTP_METHODS = mapOf(HTTP + "Get" to "GET", HTTP + "Post" to "POST", HTTP + "Put" to "PUT", HTTP + "Patch" to "PATCH", HTTP + "Delete" to "DELETE", HTTP + "Sse" to "GET")
 private val PARAM_KINDS = mapOf(
     HTTP + "PathParam" to "PARAM", HTTP + "QueryParam" to "QUERY", HTTP + "Header" to "HEADER", HTTP + "Body" to "BODY",
     HTTP + "Cookie" to "COOKIE", HTTP + "FormFile" to "FILE", HTTP + "FormFiles" to "FILES",
@@ -189,7 +190,7 @@ fun buildRoutes(decl: KSClassDeclaration, report: (String) -> Unit): List<RouteI
         }
         val ret = fn.returnType?.resolve()
         val isUnit = ret == null || ret.declaration.qualifiedName?.asString() == "kotlin.Unit"
-        RouteInfo(fn, httpMethod, ann.string("value"), params, if (isUnit) null else ret)
+        RouteInfo(fn, httpMethod, ann.string("value"), params, if (isUnit) null else ret, sse = fn.annotation(HTTP + "Sse") != null)
     }.toList()
 
 /** Enum-typed annotation args come back as a KSType (KSP1) or KSClassDeclaration entry (KSP2); handle both. */

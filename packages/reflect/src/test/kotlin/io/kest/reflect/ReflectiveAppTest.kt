@@ -55,3 +55,26 @@ class ReflectiveValueTest {
         app.close()
     }
 }
+
+@Controller("/events")
+class EventsController {
+    @Sse("/ticks") fun ticks(): kotlinx.coroutines.flow.Flow<ServerSentEvent> =
+        kotlinx.coroutines.flow.flowOf(ServerSentEvent("a"), ServerSentEvent("b", event = "tick"))
+}
+
+@Module(controllers = [EventsController::class]) class SseReflectApp
+
+/** `@Sse` is read by the reflective loader too: the route is a GET that streams its flow as events. */
+class ReflectiveSseTest {
+    @Test fun `a route marked @Sse streams its flow as server-sent events without generated code`() {
+        val app = Kest.run(SseReflectApp::class.java)
+        val server = KestHttp.start(app, JdkHttpAdapter(0))
+        try {
+            val response = HttpClient.newHttpClient().send(
+                JReq.newBuilder(URI("http://localhost:${server.port}/events/ticks")).GET().build(), HttpResponse.BodyHandlers.ofString())
+            assertEquals(200, response.statusCode())
+            assertEquals("text/event-stream; charset=utf-8", response.headers().firstValue("content-type").get())
+            assertEquals("data: a\n\nevent: tick\ndata: b\n\n", response.body())
+        } finally { server.stop(); app.close() }
+    }
+}
