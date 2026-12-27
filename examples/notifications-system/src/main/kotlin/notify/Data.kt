@@ -1,0 +1,56 @@
+package notify
+
+import io.kest.orm.*
+import java.time.Instant
+
+// ---- the events that cross the broker ----
+
+/**
+ * What a service publishes to the notifications service. With [userId] set it is a message for that one user, whether or not
+ * they subscribed to anything. Without it, the event goes to every subscriber of [topic]. [eventId] makes a repeat harmless.
+ */
+data class DomainEvent(val eventId: String, val topic: String, val payload: String, val userId: String? = null)
+
+// ---- PostgreSQL ("main"): subscriptions and the notifications that were sent ----
+
+@Entity("subscriptions")
+data class Subscription(
+    @Id @Generated val id: Long = 0,
+    val userId: String,
+    val topic: String,
+    @Unique val key: String,                 // "userId|topic": one subscription per user and topic
+    val createdAt: Instant = Instant.now(),
+)
+
+@Entity("notifications")
+data class Notification(
+    @Id @Generated val id: Long = 0,
+    val userId: String,
+    val topic: String,
+    val payload: String,
+    @Unique val dedupeKey: String,           // "eventId|userId": the same event reaches a user once, however many instances see it
+    val createdAt: Instant = Instant.now(),
+)
+
+@Repository("main")
+interface SubscriptionRepository : CrudRepository<Subscription, Long> {
+    fun findByKey(key: String): Subscription?
+    fun findByTopic(topic: String): List<Subscription>
+    fun findByUserId(userId: String): List<Subscription>
+    fun deleteByKey(key: String)
+}
+
+@Repository("main")
+interface NotificationRepository : CrudRepository<Notification, Long> {
+    fun findByDedupeKey(key: String): Notification?
+    fun findFirstByUserIdOrderByIdDesc(userId: String): Notification?
+    fun findByUserIdAndIdGreaterThanOrderByIdAsc(userId: String, id: Long): List<Notification>
+}
+
+/** The database for this example. Defaults match the container used by the tests; set PG_URL, PG_USER and PG_PASSWORD to change them. */
+fun ormModule(url: String, user: String, password: String) = OrmModule.forRoot {
+    synchronize = true
+    postgres("main", url, user, password)
+}
+
+fun env(name: String, default: String) = System.getenv(name) ?: default
