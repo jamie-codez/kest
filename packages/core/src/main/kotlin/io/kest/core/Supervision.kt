@@ -285,6 +285,10 @@ object ProcessSafety {
                 Runtime.getRuntime().halt(70)
             }
             previous?.uncaughtException(thread, e)
+            // An exception that ends the main thread ends the application, after it has been reported. Exiting here runs the shutdown listener, which
+            // closes what did start. Without it, a non-daemon thread still running (a server's event loop, say) would keep the JVM alive, and the
+            // process would hang with no listener to stop it. Exceptions on other threads stay nonfatal.
+            if (thread.name == "main") kotlin.system.exitProcess(1)
         }
     }
 }

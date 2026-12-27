@@ -70,6 +70,8 @@ val vertx = Vertx.vertx()                                   // your instance, sh
 val server = app.http(VertxHttpAdapter(8080, vertx = vertx))
 ```
 
+The adapter's `shutdownTimeoutMillis` property (5000 ms by default) sets how long requests in flight may finish when the server stops. Set it before the server starts. See [HTTP adapters](/docs/http/http-adapters#stopping-the-server).
+
 Vert.x has its own WebSocket API, but Kest's WebSocket gateways are not wired to it yet: start the application on Netty when you need them.
 
 ## Writing your own engine

@@ -21,18 +21,20 @@ Other ways to install, and starting a project with plain Gradle or in Java: see 
 // build.gradle.kts of your app
 plugins { id("com.google.devtools.ksp") }
 dependencies {
-    implementation(platform("com.github.jamie-codez.kest:bom:v2.3.0"))   // one version for everything
+    implementation(platform("com.github.jamie-codez.kest:bom:v2.6.0"))   // one version for everything
     implementation("com.github.jamie-codez.kest:core")
     implementation("com.github.jamie-codez.kest:http-server")
     implementation("com.github.jamie-codez.kest:http-server-netty")         // HTTP engine (or http-server-jdk for tests)
     implementation("com.github.jamie-codez.kest:json-kotlinx")              // or json-jackson
     implementation("com.github.jamie-codez.kest:validation")
-    ksp(platform("com.github.jamie-codez.kest:bom:v2.3.0"))        // the BOM must be applied to ksp too
+    ksp(platform("com.github.jamie-codez.kest:bom:v2.6.0"))        // the BOM must be applied to ksp too
     ksp("com.github.jamie-codez.kest:processor")                            // once; serves every package
 }
 ```
 
 `examples/basic` is a complete app. Inside this repo the same packages are `project(":core")` etc.
+
+To ship a GraalVM native executable (faster start, less memory, no JVM at run time), run `./gradlew nativeCompile` in a project pinned to 2.6.0 or later. The [native executable](https://kest.rokenite.com/docs/reference/native-image) page covers the requirements.
 
 ## Packages
 
@@ -43,6 +45,7 @@ dependencies {
 | `processor` | (build-time, no equivalent) | KSP: module graph validation, route + validator generation. One processor, extended through `Contributor`s |
 | `http-server-jdk` | `platform-express` | JDK HTTP server, one virtual thread per request. Zero dependencies; for tests and small services |
 | `http-server-netty` | `platform-fastify` | Netty 4.2 engine: epoll/kqueue/nio, pooled direct buffers, virtual-thread or event-loop dispatch, TLS, body limit, idle timeout, graceful stop. Runs the store-api example. Not benchmarked |
+| `http-server-vertx` | (no equivalent) | Eclipse Vert.x engine: event loops, handlers on virtual threads, can share a `Vertx` instance; bounded graceful stop. No WebSockets yet |
 | `json-kotlinx`, `json-jackson` | (body parsing) | `Codec` implementations |
 | `validation` | `class-validator` + `ValidationPipe` | `@NotBlank @NotEmpty @Email @Url @Uuid @Size @Min @Max @Positive @PositiveOrZero @Negative @NegativeOrZero @Pattern @OneOf @Valid`, `ValidationPipe`, `ValidationModule` |
 | `orm`, `orm-sql`, `orm-postgres`, `orm-mysql`, `orm-mongo` | `@nestjs/typeorm` | Entities, generated repositories with derived queries, several named databases at once (SQL and MongoDB), atomic writes, transactions, optimistic locking. See docs/orm-design.md |
@@ -86,7 +89,7 @@ Work moves through three branches, and each push does something different:
 |---|---|
 | `main` | Integration. CI builds and tests every push and pull request. Nothing is published. |
 | `dev` | The release workflow publishes a **prerelease** (`v1.0.0-dev.12`): packages to GitHub Packages, and a GitHub pre-release with the CLI attached. |
-| `prod` | The release workflow publishes a **stable** version (`v2.3.0`), writes `CHANGELOG.md`, and creates the GitHub release with the CLI attached. |
+| `prod` | The release workflow publishes a **stable** version (`v2.6.0`), writes `CHANGELOG.md`, and creates the GitHub release with the CLI attached. |
 
 Promote changes with merges: `main` → `dev` → `prod`. The version comes from the commit messages (see [CONTRIBUTING.md](CONTRIBUTING.md)). After a stable release, merge `prod` back into `dev` and `main` so the changelog comes with them. The rules live in `.releaserc.cjs` and `.github/workflows/release.yml`.
 

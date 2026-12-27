@@ -37,7 +37,9 @@ sequenceDiagram
   Note over K: running, serving requests
   K->>K: OnModuleDestroy  (shutdown begins, reverse order)
   K->>K: BeforeApplicationShutdown(signal)
+  K->>K: onStopping hooks: the HTTP server stops and drains
   K->>K: OnApplicationShutdown(signal)
+  K->>K: OnShutdown
 ```
 
 Shutdown runs in **reverse creation order**: what was created last (usually the things that depend on others) is stopped first, so a service never loses its dependency while it still works.
@@ -59,11 +61,20 @@ Shutdown runs in **reverse creation order**: what was created last (usually the 
 [KestApplication] Stopped in 14 ms
 ```
 
-With an HTTP server, a line `Stopping HTTP server on port 8080` appears before the providers' hooks run. Register your own stop step with `container.onStopping { … }`.
+With an HTTP server, a line `Stopping HTTP server on port 8080` appears when the server starts to stop. Register your own stop step with `container.onStopping { … }`. The steps in this phase run in reverse registration order, so a step registered after the server runs before it.
 
-The shutdown order is: `OnModuleDestroy`, `BeforeApplicationShutdown`, then the HTTP server stops (`onStopping` in the container), then `OnApplicationShutdown` and `OnShutdown`. The server stops taking new connections first and lets the requests in flight finish, while the providers they use are still running. A hook that throws is logged with its name, and the remaining hooks still run.
+The shutdown order is: `OnModuleDestroy`, `BeforeApplicationShutdown`, then the HTTP server stops (it is one of the `onStopping` steps), then `OnApplicationShutdown` and `OnShutdown`. The server stops first, while the providers its requests use are still running. A hook that throws is logged with its name, and the remaining hooks still run.
 
-A **second signal** while the shutdown is in progress stops the process at once. The whole shutdown is bounded: if it has not finished after 8 seconds, the process logs `Shutdown did not finish within 8.0 s; exiting now` and exits with the code of the stop reason. Change the limit with `KEST_SHUTDOWN_TIMEOUT=20` (seconds) or `-Dkest.shutdown.timeout=20`. Do your final work in `BeforeApplicationShutdown` and `OnApplicationShutdown`, and keep it short. Set your orchestrator's grace period above the limit: Docker waits 10 seconds by default, and Kubernetes 30 seconds.
+How the HTTP server stops depends on the engine:
+
+- **Netty and JDK:** a request that arrives during the stop gets `503 Service Unavailable`, and its connection closes. Requests already running finish, for up to the HTTP shutdown timeout (5 seconds by default). Then the connections close, and a streaming response that is still waiting for its next event is interrupted. An interrupted stream ends **without** its final chunk, so the client sees an incomplete response and knows the body was cut short.
+- **Vert.x:** the server stops accepting connections and lets the requests in flight finish, for up to `shutdownTimeoutMillis` (5000 by default). Whatever still runs after that is cancelled, and its connection closes without the final chunk, as above.
+
+A **second signal** while the shutdown is in progress stops the process at once. The whole shutdown is bounded: if it has not finished after 8 seconds, the process logs `Shutdown did not finish within 8.0 s; exiting now` and exits with the code of the stop reason (1 when there was no signal). Change the limit with `KEST_SHUTDOWN_TIMEOUT=20` (seconds) or `-Dkest.shutdown.timeout=20`; the property wins when both are set. A value that is zero, negative, not a number, or under 1 millisecond is ignored and the limit stays at 8 seconds. The shutdown notices and the deadline run on their own platform threads, so a log sink that blocks cannot hold up the timeout.
+
+Do your final work in `BeforeApplicationShutdown` and `OnApplicationShutdown`, and keep it short. Set your orchestrator's grace period above the limit: Docker waits 10 seconds by default, and Kubernetes 30 seconds.
+
+An uncaught exception on the main thread is reported and then ends the process with exit code 1, even while server threads keep running. An uncaught exception on any other thread is reported, and the application keeps running.
 
 In tests, `module.close()` (or `container.close()`) runs the same hooks, with `signal = null`.
 

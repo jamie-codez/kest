@@ -109,6 +109,7 @@ class ValidationContributor : Contributor {
             appendLine("}")
         }
         val file = owner.containingFile ?: return
+        env.generatedLookups += (if (pkg.isEmpty()) "" else "$pkg.") + objectName
         env.codegen.createNewFile(Dependencies(false, file), pkg, objectName).bufferedWriter().use { it.write(source) }
     }
 

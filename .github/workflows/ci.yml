@@ -92,6 +92,17 @@ jobs:
             (cd "examples/maven/$app" && mvn -B -ntp verify)
           done
 
+  docs-version:
+    # The docs may name only the latest stable release or the one before it. Reads GitHub's release list, so it
+    # runs on every change, not only on website changes.
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - name: Docs name a release at most one behind
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: python3 tools/check-docs-version.py
+
   docs:
     runs-on: ubuntu-latest
     defaults:
