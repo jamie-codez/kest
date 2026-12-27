@@ -15,6 +15,7 @@ import java.time.Duration
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.TimeUnit
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
 // Runs every example of the `@Sse` decorator, on the JDK and the Netty engine: the wire format of each kind of return
@@ -200,6 +201,23 @@ class SseAnnotationTest {
             val response = connect(base, "/sse/feed")
             assertEquals("event: ping\ndata: \n", nextBlocks(response, 1).single(), name)
             response.body().close()
+        }
+    }
+
+    // The request scope closes when the body is written, not when the handler returns: the flow reads a request-scoped service as it runs.
+    @Test
+    fun `a request-scoped service is still open while the sse stream reads it`() = engines { name, adapter ->
+        withApp(adapter) { base, _ ->
+            assertEquals("data: open\n\n", get(base, "/sse-scoped/state").body(), name)
+        }
+    }
+
+    // @NonBlocking runs ordinary routes on the I/O thread. An @Sse stream must not: it stays open, so it runs on a worker thread.
+    @Test
+    fun `an sse route under a NonBlocking controller does not run on the event loop`() {
+        withApp(NettyHttpAdapter(0)) { base, _ ->
+            val body = get(base, "/sse-blocking/thread").body()
+            assertFalse(body.contains("EventLoop"), "the stream ran on the I/O thread: $body")
         }
     }
 }

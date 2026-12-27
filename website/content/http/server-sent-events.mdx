@@ -393,6 +393,8 @@ The test sets `hub.keepAlive` to 200 milliseconds, so the disconnect is noticed 
 - **Browsers limit connections per host.** HTTP/1.1 allows the browser about six connections to one host, and each `EventSource` uses one. Open one stream per page and share it between components.
 - The response sets `cache-control: no-cache` and `x-accel-buffering: no`, so nginx does not buffer the stream. Other proxies may buffer too: check that events arrive as they are sent.
 - The OpenAPI document lists an `@Sse` route as `text/event-stream`, with the data of each event as a string, so a client generator does not read it as JSON.
+- An `@Sse` route runs on a worker thread even in a `@NonBlocking` controller: a stream stays open between events, so it must not run on the I/O thread.
+- A request-scoped service stays open while the stream reads it. The request's scope closes once the last event is written (or the stream ends), not when the handler returns.
 - SSE over HTTP/2 is not covered; use HTTP/1.1 for streams.
 
 ## SSE or WebSocket?
@@ -405,7 +407,7 @@ The test sets `hub.keepAlive` to 200 milliseconds, so the disconnect is noticed 
 | use for | notifications, progress, feeds | chat, games, collaboration |
 
 <Callout type="note" title="What is tested">
-Every `@Sse` example is a route of a controller in the test suite, run on the JDK and the Netty engine: each kind of return value and its wire format, the headers, a plain `@Get` on a flow staying NDJSON, a live feed that receives only its symbol, the keep-alive `ping`, and the cancellation of a stream after its client disconnects. The `SseStream` side runs on both engines too: the wire format, catch-up after `Last-Event-ID`, keep-alive comments, cleanup after a client disconnects, delivery to one user's streams only, and that each stream runs on a virtual thread. The browser side was run in Node 24's `EventSource` against the live server: connecting, receiving, a server restart with the browser reconnecting and catching up through `Last-Event-ID`, closing the stream, and a refused stream stopping without retrying.
+Every `@Sse` example is a route of a controller in the test suite, run on the JDK and the Netty engine: each kind of return value and its wire format, the headers, a plain `@Get` on a flow staying NDJSON, a live feed that receives only its symbol, the keep-alive `ping`, the cancellation of a stream after its client disconnects, an `@Sse` route under a `@NonBlocking` controller running off the I/O thread, and a request-scoped service still open while its stream reads it. The `SseStream` side runs on both engines too: the wire format, catch-up after `Last-Event-ID`, keep-alive comments, cleanup after a client disconnects, delivery to one user's streams only, and that each stream runs on a virtual thread. The browser side was run in Node 24's `EventSource` against the live server: connecting, receiving, a server restart with the browser reconnecting and catching up through `Last-Event-ID`, closing the stream, and a refused stream stopping without retrying.
 </Callout>
 
 Read more: [Streaming responses](/docs/http/streaming-responses), [WebSocket gateways](/docs/websockets/gateways).

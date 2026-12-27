@@ -93,5 +93,28 @@ class SseExamplesController(private val market: MarketFeed) {
     @Get("/ndjson") fun ndjson(): Flow<Price> = flowOf(Price("KEST", 1.5))
 }
 
-@Module(imports = [JacksonJsonModule::class], controllers = [SseExamplesController::class], providers = [MarketFeed::class])
+// Request-scoped: a new one per request, closed when that request is over. The @Sse flow below reads it after the handler returned.
+@Injectable(scope = Scope.REQUEST)
+class RequestProbe : AutoCloseable {
+    @Volatile var closed = false
+    override fun close() { closed = true }
+}
+
+@Controller("/sse-scoped")
+class ScopedSseController(private val probe: RequestProbe) {
+    @Sse("/state") fun state(): Flow<String> = flow { emit(if (probe.closed) "closed" else "open") }
+}
+
+// @NonBlocking runs ordinary routes on the I/O thread. An @Sse stream must not: it stays open, so it runs on a virtual thread.
+@NonBlocking
+@Controller("/sse-blocking")
+class NonBlockingSseController {
+    @Sse("/thread") fun thread(): Flow<String> = flowOf(Thread.currentThread().name)   // a Netty I/O thread is named "...EventLoop..."
+}
+
+@Module(
+    imports = [JacksonJsonModule::class],
+    controllers = [SseExamplesController::class, ScopedSseController::class, NonBlockingSseController::class],
+    providers = [MarketFeed::class, RequestProbe::class],
+)
 class SseExamplesModule

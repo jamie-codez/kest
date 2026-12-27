@@ -78,3 +78,26 @@ class ReflectiveSseTest {
         } finally { server.stop(); app.close() }
     }
 }
+
+@Controller("/lists")
+class ListSseController {
+    /** One value of a generic type is one event: its JSON is the whole return type, not the first type argument. */
+    @Sse("/once") fun once(): List<Int> = listOf(1, 2, 3)
+    @Sse("/flow") fun flow(): kotlinx.coroutines.flow.Flow<Int> = kotlinx.coroutines.flow.flowOf(4, 5)
+}
+
+@Module(imports = [io.kest.json.kotlinx.KotlinxJsonModule::class], controllers = [ListSseController::class]) class KotlinxSseApp
+
+class ReflectiveSingleEventTest {
+    private fun get(port: Int, path: String): String =
+        HttpClient.newHttpClient().send(JReq.newBuilder(URI("http://localhost:$port$path")).GET().build(), HttpResponse.BodyHandlers.ofString()).body()
+
+    @Test fun `a generic value returned from an @Sse route is one event encoded as its whole type`() {
+        val app = Kest.run(KotlinxSseApp::class.java)
+        val server = KestHttp.start(app, JdkHttpAdapter(0))
+        try {
+            assertEquals("data: [1,2,3]\n\n", get(server.port, "/lists/once"))
+            assertEquals("data: 4\n\ndata: 5\n\n", get(server.port, "/lists/flow"))
+        } finally { server.stop(); app.close() }
+    }
+}

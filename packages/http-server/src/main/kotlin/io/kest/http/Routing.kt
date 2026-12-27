@@ -43,10 +43,29 @@ class RouteDef(
     val redirectUrl: String? = null,
     val redirectStatus: Int = 302,
     val nonBlocking: Boolean = false,
-    /** `@Sse`: the result is streamed as server-sent events, see [Sse]. */
-    val sse: Boolean = false,
     val handler: suspend (Any, HttpContext) -> Any?,
-)
+) {
+    /** `@Sse`: the result is streamed as server-sent events, see [Sse]. Set by the constructor below. */
+    var sse: Boolean = false
+        private set
+
+    /**
+     * The same route, with `@Sse` ([sse]). It is a second constructor rather than a parameter of the one above: that keeps the JVM signature
+     * precompiled modules were generated against, which a new parameter would break at start-up with NoSuchMethodError.
+     */
+    constructor(
+        method: HttpMethod, path: String, returnType: KType? = null, name: String = "", guards: List<KClass<out Guard>> = emptyList(),
+        metadata: List<Annotation> = emptyList(), interceptors: List<KClass<out Interceptor>> = emptyList(),
+        filters: List<KClass<out ExceptionFilter>> = emptyList(), pipes: List<KClass<out Pipe>> = emptyList(), versions: List<String> = emptyList(),
+        httpCode: Int = 0, responseHeaders: List<Pair<String, String>> = emptyList(), redirectUrl: String? = null, redirectStatus: Int = 302,
+        nonBlocking: Boolean = false, sse: Boolean, handler: suspend (Any, HttpContext) -> Any?,
+    ) : this(
+        method, path, returnType, name, guards, metadata, interceptors, filters, pipes, versions,
+        httpCode, responseHeaders, redirectUrl, redirectStatus, nonBlocking, handler,
+    ) {
+        this.sse = sse
+    }
+}
 
 /** String -> typed value conversion for @PathParam/@QueryParam/@Header. Failures become 400s. */
 object Converters {
@@ -511,7 +530,8 @@ class HttpApplication(
                         versions.map { v -> joinPaths("/${versioning.prefix}$v", base) to listOf(v) } else listOf(base to versions)
                     templates.map { (path, vs) ->
                         val prefixed = if (options.globalPrefix.isEmpty() || options.prefixExclude.any { ex -> path == ex || path.startsWith("$ex/") }) path else joinPaths("/${options.globalPrefix.trim('/')}", path)
-                        Route(r.method, prefixed, r, instance, def.type, guards, http.metadata, interceptors, filters, pipes, vs, perRequest, r.nonBlocking || http.nonBlocking, http.host.lowercase(), def)
+                        // an @Sse stream stays open as long as it runs, so it never runs on the I/O thread, even under a @NonBlocking class
+                        Route(r.method, prefixed, r, instance, def.type, guards, http.metadata, interceptors, filters, pipes, vs, perRequest, (r.nonBlocking || http.nonBlocking) && !r.sse, http.host.lowercase(), def)
                     }
                 }
             }
@@ -625,7 +645,17 @@ class HttpApplication(
 
     private suspend fun invoke(route: Route, ctx: HttpContext): HttpResponse {
         val exec = ExecutionContext(ctx, route.controllerType, route.def.name, route.def.metadata, route.classMetadata)
-        return try { invokeInScope(route, ctx, exec) } finally { ctx.disposeScope() }
+        var handedOver = false
+        try {
+            val response = invokeInScope(route, ctx, exec)
+            val stream = response.stream ?: return response
+            // A streamed body is written after this returns, and it may still use the request's scoped services (an @Sse flow does, as it runs),
+            // so the scope closes once the body is written, not here.
+            handedOver = true
+            return HttpResponse(response.status, response.headers, response.body, response.setCookies, ScopedStream(stream) { ctx.disposeScope() })
+        } finally {
+            if (!handedOver) ctx.disposeScope()
+        }
     }
 
     private suspend fun invokeInScope(route: Route, ctx: HttpContext, exec: ExecutionContext): HttpResponse {
@@ -679,9 +709,9 @@ class HttpApplication(
         // @Response without passthrough: the handler owns the response (what it returns is ignored, as in Express).
         ctx.raw?.takeIf { !it.passthrough }?.let { raw -> return finish(raw.response() ?: HttpResponse(ctx.statusOverride ?: 200)) }
         // @Sse: a plain value is sent as one event. A Flow is streamed below; a response or stream is already complete.
-        val result: Any? = if (def.sse && handlerResult != null && handlerResult !== Unit && handlerResult !is HttpResponse &&
-            handlerResult !is ResponseStream && handlerResult !is kotlinx.coroutines.flow.Flow<*> && handlerResult !is RedirectTo && handlerResult !is View)
-            kotlinx.coroutines.flow.flowOf(handlerResult) else handlerResult
+        val wrapped = def.sse && handlerResult != null && handlerResult !== Unit && handlerResult !is HttpResponse &&
+            handlerResult !is ResponseStream && handlerResult !is kotlinx.coroutines.flow.Flow<*> && handlerResult !is RedirectTo && handlerResult !is View
+        val result: Any? = if (wrapped) kotlinx.coroutines.flow.flowOf(handlerResult) else handlerResult
         return finish(when (result) {
             null, Unit -> HttpResponse(if (def.httpCode != 0 || ctx.statusOverride != null) defaultStatus else 204)
             is RedirectTo -> HttpResponse(result.status, mapOf("location" to result.url))
@@ -689,11 +719,13 @@ class HttpApplication(
             is HttpResponse -> result
             is ResponseStream -> HttpResponse(defaultStatus, mapOf("content-type" to result.contentType) + result.headers, stream = result)
             is kotlinx.coroutines.flow.Flow<*> -> {
-                val element = def.returnType?.arguments?.firstOrNull()?.type
                 if (def.sse) {
+                    // a value wrapped above is one event of the whole return type; a flow's events are of its type argument
+                    val element = if (wrapped) def.returnType else def.returnType?.arguments?.firstOrNull()?.type
                     val stream = SseFlowStream(result) { v -> sseEvent(v, element) }
                     HttpResponse(defaultStatus, mapOf("content-type" to stream.contentType) + stream.headers, stream = stream)
                 } else {
+                    val element = def.returnType?.arguments?.firstOrNull()?.type
                     val stream = NdjsonStream(result) { v -> if (v == null) "null".toByteArray() else codec.encode(v, element) }
                     HttpResponse(defaultStatus, mapOf("content-type" to stream.contentType), stream = stream)
                 }
@@ -715,6 +747,15 @@ class HttpApplication(
     /** Hand-written JSON so error responses never depend on the codec working. Shape matches NestJS. */
     private fun error(status: Int, message: String, extra: Map<String, String> = emptyMap(), error: String = reasonPhrase(status), details: List<String> = emptyList()): HttpResponse =
         jsonError(status, message, extra, error, details)
+}
+
+/** A streamed body that runs [onWritten] once it has been written, or has failed: the request's scope closes then. */
+private class ScopedStream(private val inner: ResponseStream, private val onWritten: () -> Unit) : ResponseStream {
+    override val contentType: String get() = inner.contentType
+    override val headers: Map<String, String> get() = inner.headers
+    override fun writeTo(sink: StreamSink) {
+        try { inner.writeTo(sink) } finally { onWritten() }
+    }
 }
 
 /** A `@NonBlocking` route running on an I/O thread. */
