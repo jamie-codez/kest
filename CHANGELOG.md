@@ -1,3 +1,24 @@
+## [2.8.0](https://github.com/jamie-codez/kest/compare/v2.7.0...v2.8.0) (2026-12-27)
+
+### Features
+
+* **examples:** add a notifications system over NATS and server-sent events ([9aa9b18](https://github.com/jamie-codez/kest/commit/9aa9b189244df62cc0d50ea88c1bfa3d52b9aca1))
+* **examples:** guard the notifications services and order the stream ([89d6685](https://github.com/jamie-codez/kest/commit/89d668543307d1725d676824dd438ff74030e8c6))
+
+### Bug Fixes
+
+* **examples:** give the broker's credentials as separate settings ([b30b805](https://github.com/jamie-codez/kest/commit/b30b80512c4c09c8c564ee0ea66e423d0bb19da4))
+* **examples:** record each event once, verify signatures, refuse slash topics ([9a227a4](https://github.com/jamie-codez/kest/commit/9a227a4ffff9f54a37d43c30ca0a931964313aaa))
+* **examples:** reject dot topics, require broker credentials ([a899f44](https://github.com/jamie-codez/kest/commit/a899f44142c6d67b1dd97b97dd2e2db6cbbaa154))
+* **graphql:** declare java-dataloader, which the public API exposes ([a6ff3f0](https://github.com/jamie-codez/kest/commit/a6ff3f04412d675b6c5b8cb1fa4c59530699f0f8))
+* **http:** end an SSE data line at a bare carriage return ([b024246](https://github.com/jamie-codez/kest/commit/b0242465f8ca5c1173bb352bee8eab911443c29b))
+* **microservices-nats:** drain queued publishes on close ([505f5cb](https://github.com/jamie-codez/kest/commit/505f5cbefa8756eefaffc52447c18fb8a2cec5cd))
+* **microservices-nats:** drain queued publishes on close ([88f2302](https://github.com/jamie-codez/kest/commit/88f2302963f84a0d1d1563a047b0b80bc53a9a21))
+* **microservices-nats:** one shutdown budget, and credentials outside the URL ([aa3173b](https://github.com/jamie-codez/kest/commit/aa3173ba51ddd5f9cec3c8c4d6c9b4010adfd7b9))
+* **microservices-nats:** stop flushing on every publish ([50f9791](https://github.com/jamie-codez/kest/commit/50f979102e4981700f1634a7ee1ace699966f678))
+* **processor:** defer a module whose handler parameter type is unresolved ([1f48462](https://github.com/jamie-codez/kest/commit/1f48462f34b0397bc653202f01d674e245ad3c86))
+* **tools:** keep the notifications recipe in the sidebar, and check full version pins ([bd59cdd](https://github.com/jamie-codez/kest/commit/bd59cdd64ac8a61585fde0aeb64bb1b45008df10))
+
 ## [2.7.0](https://github.com/jamie-codez/kest/compare/v2.6.0...v2.7.0) (2026-12-27)
 
 ### Features
