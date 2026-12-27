@@ -34,7 +34,7 @@ docker run -d --name kest-notify-pg -e POSTGRES_PASSWORD=kest -e POSTGRES_USER=k
 docker run -d --name kest-notify-nats -p 127.0.0.1:54240:4222 nats:2.10-alpine --user notify --pass notify
 ```
 
-The broker takes a user and password: without them a connection is refused. The default `NATS_URL` carries the development account `notify`/`notify`. That account is in this repository, so it stops an unauthenticated connection and nothing more. Give the broker a real account and pass it in `NATS_URL` in production.
+The broker takes a user and password: without them a connection is refused. The defaults are the development account `notify`/`notify`, set by `NATS_USER` and `NATS_PASSWORD`. That account is in this repository, so it stops an unauthenticated connection and nothing more. Give the broker a real account in production. The password is kept out of `NATS_URL`, so no log line built from the URL shows it.
 
 Tables are created on start (`synchronize = true`), so this example is for development. Use migrations in production.
 
@@ -50,7 +50,7 @@ PORT=8081 ./gradlew :examples:notifications-system:run       # a second instance
 PORT=8082 ./gradlew :examples:notifications-system:run --args=orders   # the orders service
 ```
 
-Environment: `SERVICE_TOKEN` (required), `HOST` (default `127.0.0.1`), `PORT` (default `8080`), `NATS_URL` (default `nats://notify:notify@localhost:54240`, the development account above), `PG_URL` (default `jdbc:postgresql://localhost:55440/kest`), `PG_USER`, `PG_PASSWORD`.
+Environment: `SERVICE_TOKEN` (required), `HOST` (default `127.0.0.1`), `PORT` (default `8080`), `NATS_URL` (default `nats://localhost:54240`), `NATS_USER` and `NATS_PASSWORD` (default: the development account above), `PG_URL` (default `jdbc:postgresql://localhost:55440/kest`), `PG_USER`, `PG_PASSWORD`.
 
 The services listen on `HOST`, which defaults to loopback. Set `HOST=0.0.0.0` only behind a gateway that terminates the public traffic.
 

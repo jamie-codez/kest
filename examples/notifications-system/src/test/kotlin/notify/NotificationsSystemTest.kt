@@ -40,20 +40,24 @@ class NotificationsSystemTest {
     private val pgUser = env("PG_USER", "kest")
     private val pgPassword = env("PG_PASSWORD", "kest")
     private val natsUrl = env("NATS_URL", DEV_NATS_URL)
+    private val natsUser = env("NATS_USER", DEV_NATS_USER)
+    private val natsPassword = env("NATS_PASSWORD", DEV_NATS_PASSWORD)
     private val http = HttpClient.newBuilder().build()
 
     /** One running notifications instance: its own port, its own NATS subscription, its own SSE streams. */
     private inner class Instance {
         val container: Container = Kest.create<NotificationsModule> { import(ormModule(pgUrl, pgUser, pgPassword)) }
         val server = container.http(NettyHttpAdapter(port = 0, host = "127.0.0.1")) { useGuards(ServiceTokenGuard::class) }
-        val nats: RunningMicroservice = container.microservice(NatsServer(natsUrl))
+        val nats: RunningMicroservice = container.microservice(NatsServer(natsUrl, username = natsUser, password = natsPassword))
         val port: Int get() = server.port
         fun close() { nats.close(); server.stop(); container.close() }
     }
 
     /** The orders service: it only publishes. */
     private inner class Orders {
-        val container: Container = Kest.create<OrdersModule> { import(ClientsModule.register { client("NOTIFICATIONS", NatsOptions(natsUrl)) }) }
+        val container: Container = Kest.create<OrdersModule> {
+            import(ClientsModule.register { client("NOTIFICATIONS", NatsOptions(natsUrl, username = natsUser, password = natsPassword)) })
+        }
         val server = container.http(NettyHttpAdapter(port = 0, host = "127.0.0.1")) { useGuards(ServiceTokenGuard::class) }
         val port: Int get() = server.port
         fun close() { server.stop(); container.close() }

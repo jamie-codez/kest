@@ -173,18 +173,22 @@ Run one process per notifications instance and one for the orders service. Each 
 
 ```kotlin
 fun main(args: Array<String>) {
-    val natsUrl = env("NATS_URL", DEV_NATS_URL)     // the broker's credentials are in the URL; the example's default is for development only
+    val natsUrl = env("NATS_URL", DEV_NATS_URL)
+    val natsUser = env("NATS_USER", DEV_NATS_USER)           // the credentials go in the options, not the URL, so logs never show them
+    val natsPassword = env("NATS_PASSWORD", DEV_NATS_PASSWORD)
     val host = env("HOST", "127.0.0.1")
     val port = env("PORT", "8080").toInt()
     if (args.firstOrNull() == "orders") {
-        val app = Kest.run<OrdersModule> { import(ClientsModule.register { client("NOTIFICATIONS", NatsOptions(natsUrl)) }) }
+        val app = Kest.run<OrdersModule> {
+            import(ClientsModule.register { client("NOTIFICATIONS", NatsOptions(natsUrl, username = natsUser, password = natsPassword)) })
+        }
         app.http(NettyHttpAdapter(port = port, host = host)) { useGuards(ServiceTokenGuard::class) }
     } else {
         val app = Kest.run<NotificationsModule> {
             import(ormModule(env("PG_URL", "jdbc:postgresql://localhost:55440/kest"), env("PG_USER", "kest"), env("PG_PASSWORD", "kest")))
         }
         app.http(NettyHttpAdapter(port = port, host = host)) { useGuards(ServiceTokenGuard::class) }
-        app.microservice(NatsServer(natsUrl))              // the events from the other services
+        app.microservice(NatsServer(natsUrl, username = natsUser, password = natsPassword))   // the events from the other services
     }
     Thread.currentThread().join()
 }
@@ -202,7 +206,7 @@ curl -X POST -H "x-service-token: $SERVICE_TOKEN" localhost:8082/orders/users/al
 ## What it does not do
 
 - **NATS core does not keep messages.** An event published while no notifications instance is listening is lost. Use JetStream for durable delivery, or Kafka or RabbitMQ with the same handlers. Events published while the broker restarts can also be lost, because core NATS gives the publisher no acknowledgement that a consumer has the message. A shutdown drains what is queued, but it does not close this gap.
-- **The broker needs credentials, and the example's are public.** The example's `NATS_URL` default is a development account from the repository. It stops a connection that gives no credentials, but anyone with the source can use it. Set a real account in production, and use TLS: events are not encrypted on the wire.
+- **The broker needs credentials, and the example's are public.** The example's `NATS_USER` and `NATS_PASSWORD` defaults are a development account from the repository. They stop a connection that gives no credentials, but anyone with the source can use them. Set a real account in production, and use TLS: events are not encrypted on the wire.
 - **The schema is created on start** (`synchronize = true`). Use migrations in production.
 - **Writes are serialized.** The advisory lock gives the ordering guarantee, at the cost of one store transaction at a time across all instances.
 - **Each instance delivers only to its own streams.** A browser is connected to one instance, which is why every instance receives every event.
