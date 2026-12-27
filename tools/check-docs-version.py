@@ -10,6 +10,8 @@ Run from the repository root. A token is optional, but avoids GitHub's anonymous
 
     GITHUB_TOKEN=... python3 tools/check-docs-version.py
 
+KEST_RELEASE_REPOSITORY names the repository whose releases count (default jamie-codez/kest).
+
 Exit status 0: every version the docs name is allowed. 1: a version is out of range, or the
 release list or the site version could not be read.
 """
@@ -21,20 +23,25 @@ import urllib.request
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-REPO = os.environ.get("GITHUB_REPOSITORY", "jamie-codez/kest")
+# The repository whose releases define "current". GITHUB_REPOSITORY is not used: on a fork it names the fork, not Kest.
+REPO = os.environ.get("KEST_RELEASE_REPOSITORY", "jamie-codez/kest")
 SITE_FILE = ROOT / "website" / "src" / "lib" / "site.ts"
 DOC_FILES = sorted([ROOT / "README.md", *(ROOT / "website" / "content").rglob("*.mdx")])
 SITE_PATTERN = re.compile(r'version: "(\d+\.\d+\.\d+)"')
-# Each pattern captures the version in group 1. A leading "v" (a JitPack tag) is allowed.
+# A version token: the numeric core and any prerelease or build suffix. The whole token is compared with the allowed releases, so
+# "2.6.0-dev.1" is checked as itself and not read as "2.6.0". A leading "v" (a JitPack tag) is allowed.
+VERSION = r"(\d+\.\d+\.\d+(?:[-+][0-9A-Za-z.-]+)*)"
 DOC_PATTERNS = [
-    re.compile(r"KEST_VERSION=v?(\d+\.\d+\.\d+)"),
-    re.compile(r"--kest-version[ `]+v?(\d+\.\d+\.\d+)"),
-    re.compile(r"such as `v?(\d+\.\d+\.\d+)`"),
-    re.compile(r"bom:v?(\d+\.\d+\.\d+)"),
-    re.compile(r"Kest is at version `v?(\d+\.\d+\.\d+)`"),
-    re.compile(r"current release is \*\*v?(\d+\.\d+\.\d+)\*\*"),
-    re.compile(r"released packages are v?(\d+\.\d+\.\d+)"),
-    re.compile(r"stable version \(`v?(\d+\.\d+\.\d+)`\)"),
+    re.compile(p) for p in [
+        r"KEST_VERSION=v?" + VERSION,
+        r"--kest-version[ `]+v?" + VERSION,
+        r"such as `v?" + VERSION + r"`",
+        r"bom:v?" + VERSION,
+        r"Kest is at version `v?" + VERSION + r"`",
+        r"current release is \*\*v?" + VERSION + r"\*\*",
+        r"released packages are v?" + VERSION,
+        r"stable version \(`v?" + VERSION + r"`\)",
+    ]
 ]
 TAG = re.compile(r"v(\d+)\.(\d+)\.(\d+)")
 

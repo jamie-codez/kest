@@ -3,5 +3,6 @@ description = "Kest GraphQL (NestJS @nestjs/graphql, schema-first): @Query / @Mu
 dependencies {
     api(project(":http-server"))
     api("com.graphql-java:graphql-java:22.3")
+    api("com.graphql-java:java-dataloader:3.3.0")                     // DataLoader is in our public API (@BatchLoader parameters), so it is declared, not left to come transitively
     implementation("org.jetbrains.kotlin:kotlin-reflect:2.3.21")      // reads data classes to generate the schema
 }

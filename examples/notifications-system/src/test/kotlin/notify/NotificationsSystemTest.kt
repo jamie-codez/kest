@@ -14,6 +14,7 @@ import org.junit.jupiter.api.Test
 import java.io.BufferedReader
 import java.io.InputStream
 import java.io.InputStreamReader
+import java.net.Socket
 import java.net.URI
 import java.sql.DriverManager
 import java.net.http.HttpClient
@@ -25,6 +26,7 @@ import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.TimeUnit
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
+import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
@@ -37,21 +39,25 @@ class NotificationsSystemTest {
     private val pgUrl = env("PG_URL", "jdbc:postgresql://localhost:55440/kest")
     private val pgUser = env("PG_USER", "kest")
     private val pgPassword = env("PG_PASSWORD", "kest")
-    private val natsUrl = env("NATS_URL", "nats://localhost:54240")
+    private val natsUrl = env("NATS_URL", DEV_NATS_URL)
+    private val natsUser = env("NATS_USER", DEV_NATS_USER)
+    private val natsPassword = env("NATS_PASSWORD", DEV_NATS_PASSWORD)
     private val http = HttpClient.newBuilder().build()
 
     /** One running notifications instance: its own port, its own NATS subscription, its own SSE streams. */
     private inner class Instance {
         val container: Container = Kest.create<NotificationsModule> { import(ormModule(pgUrl, pgUser, pgPassword)) }
         val server = container.http(NettyHttpAdapter(port = 0, host = "127.0.0.1")) { useGuards(ServiceTokenGuard::class) }
-        val nats: RunningMicroservice = container.microservice(NatsServer(natsUrl))
+        val nats: RunningMicroservice = container.microservice(NatsServer(natsUrl, username = natsUser, password = natsPassword))
         val port: Int get() = server.port
         fun close() { nats.close(); server.stop(); container.close() }
     }
 
     /** The orders service: it only publishes. */
     private inner class Orders {
-        val container: Container = Kest.create<OrdersModule> { import(ClientsModule.register { client("NOTIFICATIONS", NatsOptions(natsUrl)) }) }
+        val container: Container = Kest.create<OrdersModule> {
+            import(ClientsModule.register { client("NOTIFICATIONS", NatsOptions(natsUrl, username = natsUser, password = natsPassword)) })
+        }
         val server = container.http(NettyHttpAdapter(port = 0, host = "127.0.0.1")) { useGuards(ServiceTokenGuard::class) }
         val port: Int get() = server.port
         fun close() { server.stop(); container.close() }
@@ -345,12 +351,49 @@ class NotificationsSystemTest {
     }
 
     @Test
-    fun `a topic with a slash is refused, so every subscription can be removed`() {
+    fun `a topic that is not one path segment is refused, so every subscription can be removed`() {
         requireServers()
         val a = Instance()
         try {
-            val response = post(a.port, "/notifications/subscriptions", "heidi-${UUID.randomUUID()}", """{"topic":"orders/shipped"}""")
-            assertEquals(400, response.statusCode(), response.body())
+            for (topic in listOf("orders/shipped", ".", "..")) {
+                val response = post(a.port, "/notifications/subscriptions", "heidi-${UUID.randomUUID()}", """{"topic":"$topic"}""")
+                assertEquals(400, response.statusCode(), "accepted topic '$topic': ${response.body()}")
+            }
+        } finally { a.close() }
+    }
+
+    @Test
+    fun `the broker refuses a connection without credentials`() {
+        requireServers()
+        val uri = URI.create(natsUrl)
+        Socket(uri.host, uri.port).use { socket ->
+            socket.soTimeout = 3_000
+            val reader = socket.getInputStream().bufferedReader()
+            reader.readLine()                                                       // the server's INFO
+            socket.getOutputStream().write("CONNECT {\"verbose\":false,\"pedantic\":false}\r\nPING\r\n".toByteArray())
+            socket.getOutputStream().flush()
+            val reply = generateSequence { reader.readLine() }.take(5).firstOrNull { it.startsWith("-ERR") }
+            assertNotNull(reply, "the broker accepted a connection that gave no credentials")
+        }
+    }
+
+    @Test
+    fun `events published just before shutdown are all delivered`() {
+        requireServers()
+        val a = Instance(); val orders = Orders()
+        try {
+            val probe = "probe-${UUID.randomUUID()}"
+            awaitBroker(orders, probe, listOf(connect(a.port, probe)))
+
+            val judy = "judy-${UUID.randomUUID()}"
+            val publisher = orders.container.get(EventPublisher::class)
+            for (i in 1..50) publisher.publish(topic = "messages", payload = "m$i", userId = judy)
+            orders.close()                                                          // shutdown right after: the queued events must still go out
+
+            awaitValue(20_000) {
+                val history = get(a.port, "/notifications/history", judy)
+                history.takeIf { Regex("\"payload\"").findAll(it).count() == 50 }
+            }
         } finally { a.close() }
     }
 

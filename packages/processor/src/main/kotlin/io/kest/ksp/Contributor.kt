@@ -3,6 +3,7 @@ package io.kest.ksp
 import com.google.devtools.ksp.processing.CodeGenerator
 import com.google.devtools.ksp.processing.KSPLogger
 import com.google.devtools.ksp.processing.Resolver
+import com.google.devtools.ksp.symbol.KSAnnotated
 
 class Env(val codegen: CodeGenerator, val logger: KSPLogger) {
     /**
@@ -10,6 +11,13 @@ class Env(val codegen: CodeGenerator, val logger: KSPLogger) {
      * Contributors add theirs as they write them; [NativeImageContributor] registers them for GraalVM, which cannot see a name-based lookup.
      */
     val generatedLookups = LinkedHashSet<String>()
+
+    /**
+     * Symbols a contributor could not write this round, because a type they use was still unresolved (KSP's `validate()` is false).
+     * [KestProcessor] returns them, so KSP presents them again in the next round, once the types exist, instead of writing code that
+     * names an error type. Cleared at the start of every round.
+     */
+    val deferred = ArrayList<KSAnnotated>()
 }
 
 /**

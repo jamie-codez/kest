@@ -38,7 +38,9 @@ class KestProcessor(codegen: CodeGenerator, logger: KSPLogger) : SymbolProcessor
         if (mapped.run(resolver, env)) { fullRound = true; return emptyList() }
         val view = if (fullRound) FullRoundResolver(resolver) else resolver
         fullRound = false
+        env.deferred.clear()
         contributors.forEach { it.process(view, env) }
-        return emptyList()
+        // what could not be written yet (unresolved types) is presented again next round
+        return env.deferred.toList()
     }
 }
