@@ -20,7 +20,7 @@ export const SITE = {
     website: "https://www.jamesomondi.dev/",
   },
   license: "Apache-2.0",
-  version: "2.3.0",
+  version: "2.6.0",
 } as const;
 
 /** The absolute address of a path on this site. */
