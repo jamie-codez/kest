@@ -42,8 +42,8 @@ class BodyDoc(val type: TypeRef, val description: String = "", val example: Stri
     fun toMap() = mapOf("type" to type.toMap(), "description" to description, "example" to example)
 }
 
-class ResponseDoc(val status: Int, val description: String, val type: TypeRef? = null) {
-    fun toMap() = mapOf("status" to status, "description" to description, "type" to type?.toMap())
+class ResponseDoc(val status: Int, val description: String, val type: TypeRef? = null, val mediaType: String = "application/json") {
+    fun toMap() = mapOf("status" to status, "description" to description, "type" to type?.toMap(), "mediaType" to mediaType)
 }
 
 class PropDoc(val name: String, val type: TypeRef, val required: Boolean, val description: String = "", val example: String = "", val constraints: List<String> = emptyList()) {

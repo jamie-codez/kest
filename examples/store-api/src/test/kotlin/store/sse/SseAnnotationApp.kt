@@ -28,7 +28,7 @@ class MarketFeed {
 @Controller("/sse")
 class SseExamplesController(private val market: MarketFeed) {
 
-    /** 1. The smallest stream: three ticks, then the response ends because the flow completes. */
+    /** The smallest stream: three ticks, then the response ends because the flow completes. */
     @Sse("/ticks")
     fun ticks(): Flow<ServerSentEvent> = flow {
         for (i in 1..3) {
@@ -37,30 +37,30 @@ class SseExamplesController(private val market: MarketFeed) {
         }
     }
 
-    /** 2. Each element is sent as JSON in the event's data. A data class needs no conversion. */
+    /** Each element is sent as JSON in the event's data. A data class needs no conversion. */
     @Sse("/prices")
     fun prices(): Flow<Price> = flowOf(Price("KEST", 1.5), Price("JVM", 2.25))
 
-    /** 3. A String element is the data of the event, as it is. */
+    /** A String element is the data of the event, as it is. */
     @Sse("/greetings")
     fun greetings(): Flow<String> = flowOf("hello", "world")
 
-    /** 4. Named events with an id and a reconnect delay, when you need more than data. */
+    /** Named events with an id and a reconnect delay, when you need more than data. */
     @Sse("/named")
     fun named(): Flow<ServerSentEvent> = flowOf(
         ServerSentEvent("first", event = "order", id = "1", retry = 5000),
         ServerSentEvent("second", event = "order", id = "2"),
     )
 
-    /** 5. A payload with line breaks is one event, with one `data:` line for each line. */
+    /** A payload with line breaks is one event, with one `data:` line for each line. */
     @Sse("/multiline")
     fun multiline(): Flow<String> = flowOf("line one\nline two")
 
-    /** 6. A handler that returns one value sends it as a single event, and then the response ends. */
+    /** A handler that returns one value sends it as a single event, and then the response ends. */
     @Sse("/once")
     fun once(): String = "only one"
 
-    /** 7. Path parameters bind as on any route. The stream stays open until the client goes away. */
+    /** Path parameters bind as on any route. The stream stays open until the client goes away. */
     @Sse("/symbols/{symbol}/events")
     fun symbolEvents(@PathParam symbol: String): Flow<ServerSentEvent> = market.ticks
         .filter { it.symbol == symbol }
@@ -68,7 +68,7 @@ class SseExamplesController(private val market: MarketFeed) {
         .onCompletion { market.cancelled.incrementAndGet() }
 
     /**
-     * 8. A keep-alive: a named `ping` event at the interval, so an idle proxy keeps the stream open. A flow that waits for
+     * A keep-alive: a named `ping` event at the interval, so an idle proxy keeps the stream open. A flow that waits for
      * events only notices a disconnect when it next writes, and the ping makes that write happen.
      */
     @Sse("/feed")
@@ -77,12 +77,12 @@ class SseExamplesController(private val market: MarketFeed) {
         flow { while (true) { delay(market.pingEvery); emit(ServerSentEvent("", event = "ping")) } },
     ).onCompletion { market.cancelled.incrementAndGet() }
 
-    /** 9. Reconnecting: the browser sends `Last-Event-ID`, and the stream carries on from the event after it. */
+    /** Reconnecting: the browser sends `Last-Event-ID`, and the stream carries on from the event after it. */
     @Sse("/resume")
     fun resume(@Header("last-event-id", defaultValue = "0") lastId: Long): Flow<ServerSentEvent> =
         (1L..5L).filter { it > lastId }.asFlow().map { ServerSentEvent("event $it", id = it.toString()) }
 
-    /** 10. A typed stream: the element type is what the JSON is written from, so a Quote needs no event wrapper. */
+    /** A typed stream: the element type is what the JSON is written from, so a Quote needs no event wrapper. */
     @Sse("/quotes")
     fun quotes(): Flow<Quote> = flowOf(Quote("KEST", 3.0))
 
