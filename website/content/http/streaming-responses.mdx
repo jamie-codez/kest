@@ -44,6 +44,20 @@ class OrdersCsv(private val orders: OrderRepository) : ResponseStream {
 
 Implement `ResponseStream` (`contentType`, optional `headers`, `writeTo(sink)`) for any body produced over time; or take `@Response res: RawResponse` and call `res.stream(yourStream)`.
 
+## Streams of values from a flow
+
+A handler can return a `Flow`, and the route decides what it is sent as:
+
+```kotlin
+@Sse("/prices")                                  // text/event-stream: one server-sent event per element, for EventSource
+fun prices(): Flow<Price> = market.prices()
+
+@Get("/prices/lines")                                  // application/x-ndjson: one JSON value per line, for a program that reads it
+fun pricesLines(): Flow<Price> = market.prices()
+```
+
+Both are sent as each element is produced, and both end when the flow completes. When the client goes away, the flow is cancelled. For a browser, use `@Sse`; the [Server-Sent Events](/docs/http/server-sent-events) page covers the event format, names, ids and keep-alives.
+
 ## Good practice
 
 - Read the database in **batches** (cursor or [pagination](/docs/data/pagination)), not `findAll()`.

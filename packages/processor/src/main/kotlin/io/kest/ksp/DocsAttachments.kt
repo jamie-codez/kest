@@ -111,7 +111,19 @@ class DocsAttachmentGenerator : AttachmentGenerator {
         }
         if (declared.none { it.int("status", 0) in 200..299 }) {
             val status = if (r.returnType == null) 204 else if (r.method == "POST") 201 else 200
-            responses.add(0, "io.kest.apidocs.ResponseDoc($status, ${kstr(reason(status))}, ${r.returnType?.let { typeExpr(it, schemas) } ?: "null"})")
+            if (r.sse) {
+                // @Sse: a text/event-stream of events. Each event's data is a string, or the JSON of the Flow's element.
+                val element = sseElementType(r.returnType)
+                val data = if (element == null || element.declaration.qualifiedName?.asString() == "io.kest.http.ServerSentEvent") "io.kest.apidocs.T.string(nullable = false)"
+                    else typeExpr(element, schemas)
+                responses.add(0, "io.kest.apidocs.ResponseDoc($status, ${kstr(reason(status))}, $data, \"text/event-stream\")")
+            } else if (r.returnType?.declaration?.qualifiedName?.asString() == "kotlinx.coroutines.flow.Flow") {
+                // a plain route returning a Flow is NDJSON: one JSON element per line, not one JSON array
+                val element = sseElementType(r.returnType)?.let { typeExpr(it, schemas) } ?: "null"
+                responses.add(0, "io.kest.apidocs.ResponseDoc($status, ${kstr(reason(status))}, $element, \"application/x-ndjson\")")
+            } else {
+                responses.add(0, "io.kest.apidocs.ResponseDoc($status, ${kstr(reason(status))}, ${r.returnType?.let { typeExpr(it, schemas) } ?: "null"})")
+            }
         }
         val error = "io.kest.apidocs.T.ref(\"ErrorResponse\")"
         if ((body != null || params.isNotEmpty()) && declared.none { it.int("status", 0) == 400 }) response(400, "Malformed request or failed validation", error)
@@ -210,6 +222,12 @@ private fun selectionLevel(owner: KSClassDeclaration, operation: String, segment
     }
     return "io.kest.apidocs.T.ref(${kstr(name)})"
 }
+
+/** The type of each event of an `@Sse` route: the element of its Flow, or the value itself when the route returns one. */
+private fun sseElementType(t: KSType?): KSType? =
+    if (t == null) null
+    else if (t.declaration.qualifiedName?.asString() == "kotlinx.coroutines.flow.Flow") t.arguments.firstOrNull()?.type?.resolve()
+    else t
 
 private fun typeExpr(t: KSType, schemas: SchemaCollector): String {
     val n = "nullable = ${t.isMarkedNullable}"

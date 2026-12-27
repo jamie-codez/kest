@@ -25,7 +25,7 @@ internal fun ApiSpec.toOpenApi(schemes: Map<String, Map<String, Any?>> = emptyMa
             },
             "responses" to d.responses.associate { r ->
                 r.status.toString() to linkedMapOf<String, Any?>("description" to r.description).also { m ->
-                    r.type?.let { m["content"] = mapOf("application/json" to mapOf("schema" to schema(it))) }
+                    r.type?.let { m["content"] = mapOf(r.mediaType to mapOf("schema" to schema(it))) }
                 }
             },
         )
