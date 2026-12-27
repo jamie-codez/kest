@@ -1,3 +1,16 @@
+## [2.7.0](https://github.com/jamie-codez/kest/compare/v2.6.0...v2.7.0) (2026-12-27)
+
+### Features
+
+* **http:** add the @Sse decorator for server-sent events routes ([965ae50](https://github.com/jamie-codez/kest/commit/965ae50907a7d36e01ba056abc9d86b96fac9c80))
+* **website:** highlight a folded sidebar section that holds the current page ([abb6182](https://github.com/jamie-codez/kest/commit/abb6182b8cc1ce7c3ab93d45eaf3f5c06c0830f3))
+
+### Bug Fixes
+
+* **api-docs:** document streaming routes with the media type they send ([b523a1c](https://github.com/jamie-codez/kest/commit/b523a1cde8e8308006d855b0e41bf4b16706155d))
+* **http:** keep RouteDef's signature and run @Sse streams off the I/O thread ([376e08d](https://github.com/jamie-codez/kest/commit/376e08de1a7e1b91b3dd6bd552d38426f58e2efb))
+* use an identity column in the shared module orders table, which PostgreSQL accepts ([87b2e7d](https://github.com/jamie-codez/kest/commit/87b2e7d22fceb0e314b30b0d32054132eb489103))
+
 ## [2.6.0](https://github.com/jamie-codez/kest/compare/v2.5.0...v2.6.0) (2026-12-26)
 
 ### Features
