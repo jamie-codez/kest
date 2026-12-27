@@ -1,5 +1,7 @@
 package io.kest.ksp
 
+import com.google.devtools.ksp.getDeclaredFunctions
+import com.google.devtools.ksp.isPublic
 import com.google.devtools.ksp.processing.Dependencies
 import com.google.devtools.ksp.processing.Resolver
 import com.google.devtools.ksp.symbol.KSClassDeclaration
@@ -28,6 +30,8 @@ class ModuleContributor : Contributor {
         val deps = Dependencies(aggregating = true, *files)   // output depends on imported modules too, so be conservative
         for (decl in sources) {
             val info = graph.modules[decl.fqn] ?: continue
+            // a handler parameter whose type is still unresolved would be written as an error type: wait for the next round
+            if (info.allProviders.any { unresolvedHandlerParam(it.decl) }) { env.deferred += decl; continue }
             val name = decl.simpleName.asString() + "_Kest"
             env.generatedLookups += decl.fqn + "_Kest"
             env.codegen.createNewFile(deps, decl.packageName.asString(), name).bufferedWriter().use {
@@ -36,4 +40,14 @@ class ModuleContributor : Contributor {
             done += decl.fqn
         }
     }
+
+    /** True when a `@Discoverable` handler of [decl] takes a parameter whose type cannot be written yet (an error type, e.g. a class not generated so far). */
+    private fun unresolvedHandlerParam(decl: KSClassDeclaration): Boolean =
+        decl.getDeclaredFunctions().any { fn ->
+            fn.isPublic() &&
+                fn.annotations.any { a -> (a.annotationType.resolve().declaration as? KSClassDeclaration)?.annotation(DISCOVERABLE) != null } &&
+                fn.parameters.any { p -> !p.type.resolve().isDenotable() }
+        }
 }
+
+private const val DISCOVERABLE = "io.kest.core.Discoverable"
