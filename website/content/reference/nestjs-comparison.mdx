@@ -61,11 +61,11 @@ Test modules: `examples/store-api`, `java-api`, `parity`, `microservices-tests`,
 | Cookies, Session | `@Cookie`, `ResponseCookie`, `useSession` (memory or Redis) | Done |
 | Events | `event-emitter`: `@OnEvent`, wildcards, priority | Done |
 | Compression, Helmet, CORS, CSRF | `useCompression`, `useSecurityHeaders`, `enableCors`, `useCsrf` | Done |
-| File upload, streaming files, SSE | `@FormFile`, `StreamableFile`, `SseStream` | Done (uploads held in memory) |
+| File upload, streaming files, SSE | `@FormFile`, `StreamableFile`, `@Sse`, `SseStream` | Done (uploads held in memory) |
 | HTTP module | `http-client` with timeouts, retries, interceptors | Done |
 | MVC and template engines | `views`: `@Render`, `View`; Mustache built in, FreeMarker, Thymeleaf | Done |
 | Performance (Fastify) | Netty engine; `@NonBlocking` with a watchdog | Done |
-| Task: Server-Sent Events | `SseStream` | Done |
+| Task: Server-Sent Events | `@Sse("/path")` on a method that returns a `Flow`; `SseStream` for a block that writes | Done |
 | Mailer | `mailer` with Mustache, FreeMarker or Thymeleaf templates | Done |
 
 ## Security

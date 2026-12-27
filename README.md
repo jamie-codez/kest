@@ -39,7 +39,7 @@ dependencies {
 | Artifact | Nest equivalent | Status |
 |---|---|---|
 | `core` | `@nestjs/common` + `core` | Modules, DI, `by inject()`, `@Controller`, lifecycle hooks, provider overrides |
-| `http-server` | `@nestjs/common` (http) | Routing (segment trie), parameter binding, pipes, **guards, `@Role`/`@Roles`, custom decorators**, exceptions, `HttpStatus`, `Codec` + `HttpAdapter` SPIs |
+| `http-server` | `@nestjs/common` (http) | Routing (segment trie), parameter binding, pipes, server-sent events (@Sse), **guards, `@Role`/`@Roles`, custom decorators**, exceptions, `HttpStatus`, `Codec` + `HttpAdapter` SPIs |
 | `processor` | (build-time, no equivalent) | KSP: module graph validation, route + validator generation. One processor, extended through `Contributor`s |
 | `http-server-jdk` | `platform-express` | JDK HTTP server, one virtual thread per request. Zero dependencies; for tests and small services |
 | `http-server-netty` | `platform-fastify` | Netty 4.2 engine: epoll/kqueue/nio, pooled direct buffers, virtual-thread or event-loop dispatch, TLS, body limit, idle timeout, graceful stop. Runs the store-api example. Not benchmarked |

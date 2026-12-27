@@ -31,6 +31,7 @@ export function SidebarNav({ onNavigate }: { onNavigate?: () => void }) {
   return (
     <nav className="space-y-1 text-sm">
       {NAV.map((section) => {
+        // a section holding the current page is highlighted like its active item, so the open page is visible when the section is folded
         const holdsPage = section.title === here;
         const open = opened.has(section.title) || (holdsPage && !opened.has("~" + section.title));
         return (
@@ -39,9 +40,12 @@ export function SidebarNav({ onNavigate }: { onNavigate?: () => void }) {
               type="button"
               onClick={() => toggle(section.title)}
               aria-expanded={open}
-              className="group flex w-full items-center justify-between rounded-lg px-3 py-1.5 text-left text-[0.84rem] font-bold uppercase tracking-wider text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
+              className={cn(
+                "group flex w-full items-center justify-between rounded-lg px-3 py-1.5 text-left text-[0.84rem] font-bold uppercase tracking-wider transition-colors",
+                holdsPage ? "bg-accent text-accent-foreground" : "text-muted-foreground hover:bg-muted hover:text-foreground",
+              )}
             >
-              <span className={cn(holdsPage && "text-foreground")}>{section.title}</span>
+              <span>{section.title}</span>
               <ChevronRight className={cn("size-3.5 transition-transform", open && "rotate-90")} />
             </button>
             <div className={cn("grid transition-[grid-template-rows] duration-200", open ? "grid-rows-[1fr]" : "grid-rows-[0fr]")}>
@@ -53,6 +57,7 @@ export function SidebarNav({ onNavigate }: { onNavigate?: () => void }) {
                     <li key={item.slug}>
                       <Link
                         href={href}
+                        aria-current={active ? "page" : undefined}
                         onClick={onNavigate}
                         tabIndex={open ? 0 : -1}
                         className={cn(

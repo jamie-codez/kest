@@ -91,6 +91,7 @@ internal object ControllerReader {
         m.getAnnotation(Put::class.java)?.let { return HttpMethod.PUT to it.value }
         m.getAnnotation(Patch::class.java)?.let { return HttpMethod.PATCH to it.value }
         m.getAnnotation(Delete::class.java)?.let { return HttpMethod.DELETE to it.value }
+        m.getAnnotation(Sse::class.java)?.let { return HttpMethod.GET to it.value }
         return null
     }
 
@@ -114,6 +115,7 @@ internal object ControllerReader {
             filters = d.filters, pipes = d.pipes, versions = d.versions, httpCode = m.getAnnotation(HttpCode::class.java)?.value ?: 0,
             responseHeaders = m.getAnnotationsByType(SetHeader::class.java).map { it.name to it.value },
             redirectUrl = redirect?.url, redirectStatus = redirect?.status ?: 302, nonBlocking = m.isAnnotationPresent(NonBlocking::class.java),
+            sse = m.isAnnotationPresent(Sse::class.java),
         ) { controller, ctx ->
             val args = binders.map { it(ctx) }.toTypedArray()
             val result = try { m.invoke(controller, *args) } catch (e: InvocationTargetException) { throw e.targetException }

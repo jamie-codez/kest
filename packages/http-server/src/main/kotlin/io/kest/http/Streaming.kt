@@ -106,3 +106,24 @@ class NdjsonStream internal constructor(private val items: kotlinx.coroutines.fl
 
     private companion object { val NEWLINE = "\n".toByteArray() }
 }
+
+/**
+ * The `Flow` of an `@Sse` route: each element is one event, written as the flow produces it. The flow is collected on the
+ * request's thread, and cancelled when a write fails because the client has gone.
+ */
+class SseFlowStream internal constructor(private val items: kotlinx.coroutines.flow.Flow<*>, private val toEvent: (Any?) -> ServerSentEvent) : ResponseStream {
+    override val contentType = "text/event-stream; charset=utf-8"
+    override val headers = mapOf("cache-control" to "no-cache", "x-accel-buffering" to "no")
+    private val context = RequestContext.snapshot()     // the flow runs after the handler returned; it still sees the request's values
+    private val used = AtomicBoolean()
+
+    override fun writeTo(sink: StreamSink) {
+        check(used.compareAndSet(false, true)) { "an SSE stream can be sent once" }
+        val emitter = SseEmitter(sink)
+        RequestContext.run(context) {
+            io.kest.core.runSuspend {
+                items.collect { item -> emitter.send(toEvent(item)) }
+            }
+        }
+    }
+}
