@@ -6,6 +6,7 @@ import io.kest.microservices.*
 import io.nats.client.Connection
 import io.nats.client.Nats
 import java.time.Duration
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.TimeoutException
 
 /** The NATS context of a message: the subject it was published on and the queue group it was delivered through (if any). */
@@ -99,8 +100,18 @@ class NatsClient @JvmOverloads constructor(
         conn!!.publish(pattern, Envelope.request(pattern, null, dataJson, null, headers).toByteArray(Charsets.UTF_8))
     }
 
+    /**
+     * Drains the queued publishes, then closes. A reconnect in progress is waited for first (bounded), so the queued events go out on
+     * the restored connection rather than being dropped with it. Drain unsubscribes, flushes and closes, all within a bound: a dead
+     * broker must not block shutdown.
+     */
     override fun close() {
-        runCatching { conn?.flush(Duration.ofSeconds(5)) }    // bounded: a dead broker must not block shutdown
-        runCatching { conn?.close() }
+        val c = conn ?: return
+        runCatching {
+            val deadline = System.nanoTime() + Duration.ofSeconds(5).toNanos()
+            while (c.status != Connection.Status.CONNECTED && System.nanoTime() < deadline) Thread.sleep(50)
+            c.drain(Duration.ofSeconds(5)).get(10, TimeUnit.SECONDS)
+        }
+        runCatching { c.close() }
     }
 }
