@@ -76,7 +76,7 @@ class NatsClient @JvmOverloads constructor(
         val c = conn!!
         val inbox = c.createInbox()
         val sub = c.subscribe(inbox)
-        c.publish(pattern, inbox, Envelope.request(pattern, id, dataJson, null, headers).toByteArray(Charsets.UTF_8)); c.flush(Duration.ofSeconds(5))
+        c.publish(pattern, inbox, Envelope.request(pattern, id, dataJson, null, headers).toByteArray(Charsets.UTF_8))
         return sequence {
             try {
                 while (true) {
@@ -89,10 +89,18 @@ class NatsClient @JvmOverloads constructor(
         }
     }
 
+    /**
+     * Returns once the message is queued, not once the broker has it: no flush here, because a flush per publish sends a PING each
+     * time, and with several publishers at once more than jnats' default of 2 outstanding PINGs makes it reconnect and fail the other
+     * flushes. [close] drains what is still queued, so a graceful shutdown does not drop events.
+     */
     override fun publish(pattern: String, dataJson: String, headers: Map<String, String>) {
         connect()
-        conn!!.publish(pattern, Envelope.request(pattern, null, dataJson, null, headers).toByteArray(Charsets.UTF_8)); conn!!.flush(Duration.ofSeconds(5))
+        conn!!.publish(pattern, Envelope.request(pattern, null, dataJson, null, headers).toByteArray(Charsets.UTF_8))
     }
 
-    override fun close() { runCatching { conn?.close() } }
+    override fun close() {
+        runCatching { conn?.flush(Duration.ofSeconds(5)) }    // bounded: a dead broker must not block shutdown
+        runCatching { conn?.close() }
+    }
 }

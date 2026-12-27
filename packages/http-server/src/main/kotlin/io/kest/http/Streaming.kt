@@ -55,7 +55,8 @@ class SseEmitter internal constructor(private val sink: StreamSink) {
         event.id?.let { sb.append("id: ").append(it).append('\n') }
         event.event?.let { sb.append("event: ").append(it).append('\n') }
         event.retry?.let { sb.append("retry: ").append(it).append('\n') }
-        event.data.split('\n').forEach { sb.append("data: ").append(it).append('\n') }
+        // a line ends at \r\n, \r or \n (the SSE format allows all three): a bare \r in the text must not start a new line of the message
+        event.data.split(Regex("\r\n|\r|\n")).forEach { sb.append("data: ").append(it).append('\n') }
         sb.append('\n')
         sink.write(sb.toString().toByteArray()); sink.flush()
     }
