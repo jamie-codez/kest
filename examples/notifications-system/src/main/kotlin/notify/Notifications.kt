@@ -35,9 +35,14 @@ class NotificationService(
     private val orm: Orm,
     private val subscriptions: SubscriptionRepository,
     private val notifications: NotificationRepository,
+    private val processed: ProcessedEventRepository,
     private val live: LiveStreams,
 ) {
+    /** A topic is one path segment: a slash would make the subscription impossible to delete through `/subscriptions/{topic}`. */
+    private val topicName = Regex("[A-Za-z0-9._-]{1,100}")
+
     fun subscribe(userId: String, topic: String) {
+        if (!topicName.matches(topic)) throw BadRequestException("A topic is 1 to 100 letters, digits, '.', '_' or '-': $topic")
         val key = "$userId|$topic"
         if (subscriptions.findByKey(key) != null) return
         try {
@@ -64,31 +69,40 @@ class NotificationService(
      * its topic. Nothing checks that a user exists: a user who is not connected simply has the notification stored, and gets it on connect.
      */
     fun handle(event: DomainEvent) {
-        val recipients = event.userId?.let { listOf(it) } ?: subscriptions.findByTopic(event.topic).map { it.userId }.distinct()
-        if (recipients.isEmpty()) return
-        store(event, recipients)
-        recipients.forEach { live.wake(it) }                         // after the commit: a woken stream reads what is stored
+        val users = store(event)
+        users.forEach { live.wake(it) }                              // after the commit: a woken stream reads what is stored
     }
 
     /**
-     * Stores the event for each user, once. Every instance does this for the same event, so the dedupe key makes the second
-     * and later writes no-ops. The transaction takes a PostgreSQL advisory lock first: one writer at a time, so the ids are handed
-     * out in commit order and a stream that has read id 10 can never miss a lower id that commits later.
+     * Stores the event and returns the users it reached. The first copy of an event to take the lock decides its recipients and records
+     * it as processed, in the same transaction. Every later copy (each instance gets its own) reads those recipients back, so a
+     * subscription made after the first copy does not change who gets the event. The advisory lock makes the check and the writes
+     * one step: one writer at a time, so ids are handed out in commit order and a stream that has read id 10 can never miss a lower
+     * id that commits later.
      */
-    private fun store(event: DomainEvent, users: List<String>) {
+    private fun store(event: DomainEvent): List<String> {
         val runner = orm.queryRunner("main")
         try {
             runner.startTransaction()
             runner.query("select pg_advisory_xact_lock(?)::text", listOf(NOTIFY_LOCK))
+            var users: List<String> = emptyList()
             runner.onConnection {
-                for (user in users) {
-                    val key = "${event.eventId}|$user"
-                    if (notifications.findByDedupeKey(key) == null) {
-                        notifications.save(Notification(userId = user, topic = event.topic, payload = event.payload, dedupeKey = key))
+                if (processed.findByEventId(event.eventId) != null) {
+                    users = notifications.findByEventId(event.eventId).map { it.userId }
+                } else {
+                    val recipients = event.userId?.let { listOf(it) } ?: subscriptions.findByTopic(event.topic).map { it.userId }.distinct()
+                    processed.save(ProcessedEvent(eventId = event.eventId))
+                    for (user in recipients) {
+                        notifications.save(Notification(
+                            userId = user, topic = event.topic, payload = event.payload,
+                            eventId = event.eventId, dedupeKey = "${event.eventId}|$user",
+                        ))
                     }
+                    users = recipients
                 }
             }
             runner.commitTransaction()
+            return users
         } finally { runner.release() }
     }
 
@@ -101,8 +115,16 @@ class NotificationService(
 /** Receives every event from the broker. Each instance gets its own copy, so this is where the fan-out starts. */
 @Injectable
 class EventConsumer(private val service: NotificationService) {
+    private val log = Logger("EventConsumer")
+
     @EventPattern("notifications.events")
-    fun on(event: DomainEvent) = service.handle(event)
+    fun on(event: DomainEvent) {
+        if (!EventSignature.verify(event)) {                          // not signed with the service token: not from a trusted service
+            log.error("Dropped event ${event.eventId}: the signature does not match")
+            return
+        }
+        service.handle(event)
+    }
 }
 
 data class TopicRequest(val topic: String)
@@ -163,7 +185,7 @@ class NotificationController(private val service: NotificationService, private v
     imports = [JacksonJsonModule::class],
     controllers = [NotificationController::class],
     providers = [
-        SubscriptionRepository::class, NotificationRepository::class,
+        SubscriptionRepository::class, NotificationRepository::class, ProcessedEventRepository::class,
         LiveStreams::class, NotificationService::class, EventConsumer::class, ServiceTokenGuard::class,
     ],
 )

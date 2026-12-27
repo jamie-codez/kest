@@ -21,6 +21,9 @@ orders service ──NATS "notifications.events"──► notifications instance
 - **Reconnects.** The `connected` event carries the stream's starting id. A browser that disconnects before its first notification resumes from that id, so nothing stored in between is lost.
 - **No user lookup.** Nothing asks another service whether a user exists. A targeted message is stored under the user's id, whether or not that user has ever connected. There is no "user not found" failure.
 - **Subscribing is idempotent**: subscribing twice, or from two instances at once, leaves one subscription.
+- **Recipients are fixed once.** The first copy of an event to reach the database records its recipients. Later copies (each instance gets one) reuse them, so a subscription made in between does not change who gets the event.
+- **Events are signed.** The broker has no credentials in this example, so the orders service signs each event with the service token (HMAC) and the notifications service drops any event whose signature does not match.
+- **Topics are one path segment**: letters, digits, `.`, `_` and `-`. Anything else is refused with `400`, so every subscription can be removed.
 
 ## Run it
 
@@ -79,6 +82,9 @@ The tests start two notifications instances and an orders service against the co
 - a topic event reaches every subscriber, connected to either instance
 - a targeted message reaches only its user, subscribed or not
 - a user who is not connected gets the notification stored, and it is sent on connect
+- a copy of an event handled before a subscription does not reach the new subscriber
+- an event is trusted only with the signature the orders service made
+- a topic with a slash is refused
 - a tab that drops before any notification still gets what was stored while it was away
 - notifications from several concurrent writers arrive in id order, none missing
 - an event that arrives twice is stored once and sent once

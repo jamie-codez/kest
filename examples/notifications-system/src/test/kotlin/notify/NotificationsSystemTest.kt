@@ -15,6 +15,7 @@ import java.io.BufferedReader
 import java.io.InputStream
 import java.io.InputStreamReader
 import java.net.URI
+import java.sql.DriverManager
 import java.net.http.HttpClient
 import java.net.http.HttpRequest
 import java.net.http.HttpResponse
@@ -23,6 +24,7 @@ import java.util.concurrent.Executors
 import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.TimeUnit
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
@@ -309,6 +311,56 @@ class NotificationsSystemTest {
             assertTrue(response.statusCode() in 200..299, "refused: ${response.body()}")
             awaitValue { get(a.port, "/notifications/history", ghost).takeIf { it.contains("Hello?") } }
         } finally { orders.close(); a.close() }
+    }
+
+    @Test
+    fun `a copy of an event handled before a subscription does not reach the new subscriber`() {
+        requireServers()
+        val a = Instance(); val b = Instance(); val orders = Orders()
+        try {
+            val probe = "probe-${UUID.randomUUID()}"
+            awaitBroker(orders, probe, listOf(connect(a.port, probe), connect(b.port, probe)))
+
+            val ivan = "ivan-${UUID.randomUUID()}"
+            val eventId = "early-${UUID.randomUUID()}"
+            val publisher = orders.container.get(EventPublisher::class)
+            publisher.publish(topic = "orders.shipped", payload = "Order 3 has shipped", eventId = eventId)   // nobody subscribed yet
+            awaitValue { if (handled(eventId)) true else null }                                              // the first copy is recorded
+
+            subscribe(a.port, ivan, "orders.shipped")                                                       // subscribes after that
+            val tab = connect(b.port, ivan)
+            publisher.publish(topic = "orders.shipped", payload = "Order 3 has shipped", eventId = eventId)   // the second copy
+            Thread.sleep(1_500)                                                                              // both instances have had time to handle it
+            assertNull(tab.next(500), "the late subscriber was sent an event handled before it subscribed")
+            assertEquals(0, get(a.port, "/notifications/history", ivan).let { Regex("\"payload\"").findAll(it).count() })
+        } finally { orders.close(); b.close(); a.close() }
+    }
+
+    /** Whether the database has recorded [eventId] as handled: the first copy writes this in the transaction that stores its rows. */
+    private fun handled(eventId: String): Boolean = DriverManager.getConnection(pgUrl, pgUser, pgPassword).use { c ->
+        c.prepareStatement("select count(*) from processed_events where event_id = ?").use { s ->
+            s.setString(1, eventId)
+            s.executeQuery().use { r -> r.next(); r.getInt(1) > 0 }
+        }
+    }
+
+    @Test
+    fun `a topic with a slash is refused, so every subscription can be removed`() {
+        requireServers()
+        val a = Instance()
+        try {
+            val response = post(a.port, "/notifications/subscriptions", "heidi-${UUID.randomUUID()}", """{"topic":"orders/shipped"}""")
+            assertEquals(400, response.statusCode(), response.body())
+        } finally { a.close() }
+    }
+
+    @Test
+    fun `an event is trusted only with the signature the orders service made`() {
+        val signed = DomainEvent("e-1", "orders.shipped", "Order 1 has shipped", null, EventSignature.sign("e-1", "orders.shipped", null, "Order 1 has shipped"))
+        assertTrue(EventSignature.verify(signed))
+        assertFalse(EventSignature.verify(signed.copy(payload = "Order 2 has shipped")), "a changed payload verified")
+        assertFalse(EventSignature.verify(signed.copy(userId = "mallory")), "a changed recipient verified")
+        assertFalse(EventSignature.verify(signed.copy(signature = "")), "an unsigned event verified")
     }
 
     private fun <T : Any> awaitValue(timeoutMillis: Long = 10_000, read: () -> T?): T {

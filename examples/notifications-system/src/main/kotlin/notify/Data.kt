@@ -8,8 +8,12 @@ import java.time.Instant
 /**
  * What a service publishes to the notifications service. With [userId] set it is a message for that one user, whether or not
  * they subscribed to anything. Without it, the event goes to every subscriber of [topic]. [eventId] makes a repeat harmless.
+ * [signature] is made by the publisher with the service token (see [EventSignature]): the broker itself does not check who sent an event.
  */
-data class DomainEvent(val eventId: String, val topic: String, val payload: String, val userId: String? = null)
+data class DomainEvent(
+    val eventId: String, val topic: String, val payload: String, val userId: String? = null,
+    val signature: String = "",
+)
 
 // ---- PostgreSQL ("main"): subscriptions and the notifications that were sent ----
 
@@ -28,7 +32,16 @@ data class Notification(
     val userId: String,
     val topic: String,
     val payload: String,
+    val eventId: String,                     // the event this came from: its recipients are the notifications with this eventId
     @Unique val dedupeKey: String,           // "eventId|userId": the same event reaches a user once, however many instances see it
+    val createdAt: Instant = Instant.now(),
+)
+
+/** An event that has been handled: the first copy of it to reach the database. Later copies reuse its recipients. */
+@Entity("processed_events")
+data class ProcessedEvent(
+    @Id @Generated val id: Long = 0,
+    @Unique val eventId: String,
     val createdAt: Instant = Instant.now(),
 )
 
@@ -43,8 +56,14 @@ interface SubscriptionRepository : CrudRepository<Subscription, Long> {
 @Repository("main")
 interface NotificationRepository : CrudRepository<Notification, Long> {
     fun findByDedupeKey(key: String): Notification?
+    fun findByEventId(eventId: String): List<Notification>
     fun findFirstByUserIdOrderByIdDesc(userId: String): Notification?
     fun findByUserIdAndIdGreaterThanOrderByIdAsc(userId: String, id: Long): List<Notification>
+}
+
+@Repository("main")
+interface ProcessedEventRepository : CrudRepository<ProcessedEvent, Long> {
+    fun findByEventId(eventId: String): ProcessedEvent?
 }
 
 /** The database for this example. Defaults match the container used by the tests; set PG_URL, PG_USER and PG_PASSWORD to change them. */

@@ -22,16 +22,20 @@ Two rules decide who gets an event:
 Services publish one shape of message. `eventId` makes a repeat harmless:
 
 ```kotlin
-data class DomainEvent(val eventId: String, val topic: String, val payload: String, val userId: String? = null)
+data class DomainEvent(
+    val eventId: String, val topic: String, val payload: String, val userId: String? = null,
+    val signature: String = "",              // an HMAC of the fields, keyed with the service token
+)
 ```
 
-The orders service publishes it through a NATS client registered with `ClientsModule`:
+The orders service publishes it through a NATS client registered with `ClientsModule`. It signs each event, because the broker itself does not check who sent one:
 
 ```kotlin
 @Injectable
 class EventPublisher(private val clients: Clients) {
     fun publish(topic: String, payload: String, userId: String? = null, eventId: String = UUID.randomUUID().toString()) {
-        clients["NOTIFICATIONS"].emit("notifications.events", DomainEvent(eventId = eventId, topic = topic, payload = payload, userId = userId))
+        val signature = EventSignature.sign(eventId, topic, userId, payload)
+        clients["NOTIFICATIONS"].emit("notifications.events", DomainEvent(eventId, topic, payload, userId, signature))
     }
 }
 ```
@@ -52,23 +56,30 @@ data class Notification(
 )
 ```
 
-Every instance receives every event, so every instance tries to store it. The unique key means only one row is written. The writes run one at a time under a PostgreSQL advisory lock, so ids are handed out in commit order. A stream that has read id 10 can never miss a lower id that commits later:
+Every instance receives every event, so every instance tries to handle it. The first copy to reach the database decides the recipients and records the event as processed, in one transaction. Later copies read those recipients back, so a subscription made in between does not change who gets the event. The writes run one at a time under a PostgreSQL advisory lock, so ids are handed out in commit order. A stream that has read id 10 can never miss a lower id that commits later:
 
 ```kotlin
-private fun store(event: DomainEvent, users: List<String>) {
+private fun store(event: DomainEvent): List<String> {
     val runner = orm.queryRunner("main")
     try {
         runner.startTransaction()
         runner.query("select pg_advisory_xact_lock(?)::text", listOf(NOTIFY_LOCK))
+        var users: List<String> = emptyList()
         runner.onConnection {
-            for (user in users) {
-                val key = "${event.eventId}|$user"
-                if (notifications.findByDedupeKey(key) == null) {
-                    notifications.save(Notification(userId = user, topic = event.topic, payload = event.payload, dedupeKey = key))
+            if (processed.findByEventId(event.eventId) != null) {
+                users = notifications.findByEventId(event.eventId).map { it.userId }   // a later copy: the recipients already chosen
+            } else {
+                val recipients = event.userId?.let { listOf(it) } ?: subscriptions.findByTopic(event.topic).map { it.userId }.distinct()
+                processed.save(ProcessedEvent(eventId = event.eventId))
+                for (user in recipients) {
+                    notifications.save(Notification(userId = user, topic = event.topic, payload = event.payload,
+                        eventId = event.eventId, dedupeKey = "${event.eventId}|$user"))
                 }
+                users = recipients
             }
         }
         runner.commitTransaction()
+        return users
     } finally { runner.release() }
 }
 ```
@@ -81,14 +92,15 @@ Each instance runs the same consumer. It has no queue group, so every instance g
 @Injectable
 class EventConsumer(private val service: NotificationService) {
     @EventPattern("notifications.events")
-    fun on(event: DomainEvent) = service.handle(event)
+    fun on(event: DomainEvent) {
+        if (!EventSignature.verify(event)) return   // not signed with the service token: not from a trusted service
+        service.handle(event)
+    }
 }
 
 fun handle(event: DomainEvent) {
-    val recipients = event.userId?.let { listOf(it) } ?: subscriptions.findByTopic(event.topic).map { it.userId }.distinct()
-    if (recipients.isEmpty()) return
-    store(event, recipients)
-    recipients.forEach { live.wake(it) }        // after the commit: a woken stream reads what is stored
+    val users = store(event)
+    users.forEach { live.wake(it) }             // after the commit: a woken stream reads what is stored
 }
 ```
 
@@ -152,6 +164,8 @@ fun subscribe(@Header("x-user-id") userId: String, @Body body: TopicRequest): Ma
     return mapOf("topics" to service.topicsOf(userId))
 }
 ```
+
+A topic is one path segment: letters, digits, `.`, `_` and `-`, at most 100 characters. A topic with a slash is refused with `400`, because a slash could not be removed through `/subscriptions/{topic}`.
 
 ## Running it
 
