@@ -392,6 +392,7 @@ The test sets `hub.keepAlive` to 200 milliseconds, so the disconnect is noticed 
 - **Authenticate the stream like any request.** `EventSource` cannot set headers, so the session has to travel as a cookie (the usual choice: the browser sends it with the stream automatically), or as a short-lived token in the URL. Do not put a long-lived credential in the URL: it ends up in logs.
 - **Browsers limit connections per host.** HTTP/1.1 allows the browser about six connections to one host, and each `EventSource` uses one. Open one stream per page and share it between components.
 - The response sets `cache-control: no-cache` and `x-accel-buffering: no`, so nginx does not buffer the stream. Other proxies may buffer too: check that events arrive as they are sent.
+- The OpenAPI document lists an `@Sse` route as `text/event-stream`, with the data of each event as a string, so a client generator does not read it as JSON.
 - SSE over HTTP/2 is not covered; use HTTP/1.1 for streams.
 
 ## SSE or WebSocket?
