@@ -90,13 +90,17 @@ class NatsClient @JvmOverloads constructor(
     }
 
     /**
-     * No flush here: jnats sends queued messages in order by itself. A flush per publish sends a PING each time, and with
-     * several publishers at once more than jnats' default of 2 outstanding PINGs makes it reconnect and fail the other flushes.
+     * Returns once the message is queued, not once the broker has it: no flush here, because a flush per publish sends a PING each
+     * time, and with several publishers at once more than jnats' default of 2 outstanding PINGs makes it reconnect and fail the other
+     * flushes. [close] drains what is still queued, so a graceful shutdown does not drop events.
      */
     override fun publish(pattern: String, dataJson: String, headers: Map<String, String>) {
         connect()
         conn!!.publish(pattern, Envelope.request(pattern, null, dataJson, null, headers).toByteArray(Charsets.UTF_8))
     }
 
-    override fun close() { runCatching { conn?.close() } }
+    override fun close() {
+        runCatching { conn?.flush(Duration.ofSeconds(5)) }    // bounded: a dead broker must not block shutdown
+        runCatching { conn?.close() }
+    }
 }
