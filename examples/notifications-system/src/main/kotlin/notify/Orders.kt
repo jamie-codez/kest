@@ -35,5 +35,5 @@ class OrdersController(private val events: EventPublisher) {
     }
 }
 
-@Module(imports = [JacksonJsonModule::class], controllers = [OrdersController::class], providers = [EventPublisher::class])
+@Module(imports = [JacksonJsonModule::class], controllers = [OrdersController::class], providers = [EventPublisher::class, ServiceTokenGuard::class])
 class OrdersModule

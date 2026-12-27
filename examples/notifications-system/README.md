@@ -15,21 +15,29 @@ orders service ──NATS "notifications.events"──► notifications instance
 
 ## Why it works across instances
 
-- **Live delivery** is per instance. The NATS subscription has no queue group, so every instance receives every event, and each pushes it to the streams it holds.
+- **Live delivery** is per instance. The NATS subscription has no queue group, so every instance receives every event. An instance wakes only the open streams of the event's recipients.
 - **Storage** is idempotent. A notification has the key `eventId|userId` with a unique constraint, so when several instances store the same event only one row is written, and the rest reuse it.
+- **Order.** Each stream reads its user's rows from PostgreSQL in id order, from its own cursor. Writes run under a PostgreSQL advisory lock, so a row with a higher id is never committed before a lower one. A stream therefore never skips a notification that was still being written.
+- **Reconnects.** The `connected` event carries the stream's starting id. A browser that disconnects before its first notification resumes from that id, so nothing stored in between is lost.
 - **No user lookup.** Nothing asks another service whether a user exists. A targeted message is stored under the user's id, whether or not that user has ever connected. There is no "user not found" failure.
 - **Subscribing is idempotent**: subscribing twice, or from two instances at once, leaves one subscription.
 
 ## Run it
 
-Needs Docker for the two dependencies:
+Needs Docker for the two dependencies. The ports are bound to `127.0.0.1` so they are not reachable from the network:
 
 ```sh
-docker run -d --name kest-notify-pg -e POSTGRES_PASSWORD=kest -e POSTGRES_USER=kest -e POSTGRES_DB=kest -p 55440:5432 postgres:16-alpine
-docker run -d --name kest-notify-nats -p 54240:4222 nats:2.10-alpine
+docker run -d --name kest-notify-pg -e POSTGRES_PASSWORD=kest -e POSTGRES_USER=kest -e POSTGRES_DB=kest -p 127.0.0.1:55440:5432 postgres:16-alpine
+docker run -d --name kest-notify-nats -p 127.0.0.1:54240:4222 nats:2.10-alpine
 ```
 
 Tables are created on start (`synchronize = true`), so this example is for development. Use migrations in production.
+
+Both services need the same service token. Every request must send it in the `x-service-token` header; a request without a matching token gets `403`, and with `SERVICE_TOKEN` unset every request is refused. Pick any random value:
+
+```sh
+export SERVICE_TOKEN=$(openssl rand -hex 32)
+```
 
 ```sh
 ./gradlew :examples:notifications-system:run                 # a notifications instance on PORT (default 8080)
@@ -37,25 +45,27 @@ PORT=8081 ./gradlew :examples:notifications-system:run       # a second instance
 PORT=8082 ./gradlew :examples:notifications-system:run --args=orders   # the orders service
 ```
 
-Environment: `PORT`, `NATS_URL` (default `nats://localhost:54240`), `PG_URL` (default `jdbc:postgresql://localhost:55440/kest`), `PG_USER`, `PG_PASSWORD`.
+Environment: `SERVICE_TOKEN` (required), `HOST` (default `127.0.0.1`), `PORT` (default `8080`), `NATS_URL` (default `nats://localhost:54240`), `PG_URL` (default `jdbc:postgresql://localhost:55440/kest`), `PG_USER`, `PG_PASSWORD`.
+
+The services listen on `HOST`, which defaults to loopback. Set `HOST=0.0.0.0` only behind a gateway that terminates the public traffic.
 
 ## Try it
 
 ```sh
-# alice subscribes (the gateway sets X-User-Id after authenticating her)
-curl -X POST localhost:8080/notifications/subscriptions -H 'x-user-id: alice' -H 'content-type: application/json' -d '{"topic":"orders.shipped"}'
+# alice subscribes (the gateway sets X-User-Id after authenticating her; it also holds the service token)
+curl -X POST localhost:8080/notifications/subscriptions -H "x-service-token: $SERVICE_TOKEN" -H 'x-user-id: alice' -H 'content-type: application/json' -d '{"topic":"orders.shipped"}'
 
-# alice's browser connects (EventSource cannot set headers, so a real gateway sets X-User-Id from a cookie)
-curl -N -H 'x-user-id: alice' localhost:8081/notifications/stream
+# alice's browser connects (EventSource cannot set headers, so a real gateway adds the token and X-User-Id)
+curl -N -H "x-service-token: $SERVICE_TOKEN" -H 'x-user-id: alice' localhost:8081/notifications/stream
 
 # an order ships: alice is told, on whichever instance she is connected to
-curl -X POST localhost:8082/orders/42/ship            # the orders service, on PORT 8082
+curl -X POST -H "x-service-token: $SERVICE_TOKEN" localhost:8082/orders/42/ship            # the orders service, on PORT 8082
 
 # a targeted message to one user
-curl -X POST localhost:8082/orders/users/alice/messages -H 'content-type: application/json' -d '{"text":"Hi Alice"}'
+curl -X POST -H "x-service-token: $SERVICE_TOKEN" localhost:8082/orders/users/alice/messages -H 'content-type: application/json' -d '{"text":"Hi Alice"}'
 
 # what alice missed while offline
-curl -H 'x-user-id: alice' localhost:8080/notifications/history
+curl -H "x-service-token: $SERVICE_TOKEN" -H 'x-user-id: alice' localhost:8080/notifications/history
 ```
 
 ## Test
@@ -64,17 +74,22 @@ curl -H 'x-user-id: alice' localhost:8080/notifications/history
 ./gradlew :examples:notifications-system:test
 ```
 
-The tests start two notifications instances and an orders service against the containers above:
+The tests start two notifications instances and an orders service against the containers above. They skip when PostgreSQL or NATS is not running. They set a fixed test token, so they need no `SERVICE_TOKEN`:
 
 - a topic event reaches every subscriber, connected to either instance
 - a targeted message reaches only its user, subscribed or not
 - a user who is not connected gets the notification stored, and it is sent on connect
+- a tab that drops before any notification still gets what was stored while it was away
+- notifications from several concurrent writers arrive in id order, none missing
 - an event that arrives twice is stored once and sent once
+- a new stream sends only what happens after it opens; a reconnect resumes after `Last-Event-ID`
 - a message to a user nobody knows is accepted and stored
+- a request without the service token is refused
 
 ## Production notes
 
-- **Authentication.** The gateway authenticates the caller and sets `X-User-Id`. Clients must not be able to set that header. The example trusts it.
+- **Authentication.** Two layers. The service token (`x-service-token`) proves the caller is a trusted internal service, such as the gateway or the orders service; without it every request is refused. The gateway then sets `X-User-Id` for the user it authenticated. Clients must never be able to send either header. The example trusts `X-User-Id` once the token has been checked.
+- **Secrets.** Load `SERVICE_TOKEN` from a secret store, rotate it, and never log it.
 - **Durability.** NATS core does not keep messages: an event published while no notifications instance is listening is lost. Use JetStream, or switch to Kafka or RabbitMQ. The handlers are the same on every transport.
-- **Scale.** Each instance checks every event against its open streams with a linear scan. Keep that in mind for thousands of streams per instance.
+- **Scale.** Writes are serialized by one advisory lock, so throughput is limited by a single transaction at a time. Each event wakes only the streams of its recipients, and each of those streams queries its own rows, so a broadcast to a topic with many subscribers costs one query per open stream.
 - **Schema.** Replace `synchronize = true` with migrations.

@@ -53,4 +53,5 @@ fun ormModule(url: String, user: String, password: String) = OrmModule.forRoot {
     postgres("main", url, user, password)
 }
 
-fun env(name: String, default: String) = System.getenv(name) ?: default
+// A system property wins over the environment: the tests set the tokens that way, before the containers start.
+fun env(name: String, default: String) = System.getProperty(name) ?: System.getenv(name) ?: default

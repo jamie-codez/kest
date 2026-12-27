@@ -4,34 +4,35 @@ import io.kest.core.*
 import io.kest.http.*
 import io.kest.json.jackson.JacksonJsonModule
 import io.kest.microservices.EventPattern
-import io.kest.orm.DuplicateKeyException
+import io.kest.orm.Orm
 import java.time.Duration
 import java.util.concurrent.ConcurrentHashMap
-import java.util.concurrent.LinkedBlockingQueue
+import java.util.concurrent.Semaphore
 import java.util.concurrent.TimeUnit
 
 // The notifications service. Every instance runs the same code and keeps its own SSE streams. Every instance also receives every
-// event (the NATS subscription has no queue group), so each one can push to the users connected to it. The database makes
-// storage idempotent, so an event is stored once per user however many instances see it.
+// event (the NATS subscription has no queue group), so each one can wake the streams connected to it. The database is the source
+// of truth: a stream reads the notifications after its cursor, in id order, and never trusts what the broker delivered.
 
-/** The open SSE streams of this instance. A stream holds a queue of the notifications for its user. */
+/** The open SSE streams of this instance. A stream waits on its [Stream.wake]: a permit means "read the database again". */
 @Injectable
 class LiveStreams {
     /** How often an idle stream sends a keep-alive comment. It also bounds how long a disconnect goes unnoticed. */
     @Volatile var keepAlive: Duration = Duration.ofSeconds(15)
 
-    class Stream(val userId: String) { val queue = LinkedBlockingQueue<Notification>() }
+    class Stream(val userId: String) { val wake = Semaphore(0) }
 
     private val open = ConcurrentHashMap.newKeySet<Stream>()
 
     fun open(userId: String): Stream = Stream(userId).also { open += it }
     fun close(stream: Stream) { open -= stream }
-    fun deliver(userId: String, notification: Notification) { open.filter { it.userId == userId }.forEach { it.queue.add(notification) } }
+    fun wake(userId: String) { open.filter { it.userId == userId }.forEach { it.wake.release() } }
     fun openStreams(): Int = open.size
 }
 
 @Injectable
 class NotificationService(
+    private val orm: Orm,
     private val subscriptions: SubscriptionRepository,
     private val notifications: NotificationRepository,
     private val live: LiveStreams,
@@ -41,7 +42,7 @@ class NotificationService(
         if (subscriptions.findByKey(key) != null) return
         try {
             subscriptions.save(Subscription(userId = userId, topic = topic, key = key))
-        } catch (e: DuplicateKeyException) {
+        } catch (e: io.kest.orm.DuplicateKeyException) {
             // another request subscribed the same user first: the subscription exists, which is what was asked for
         }
     }
@@ -50,12 +51,12 @@ class NotificationService(
 
     fun topicsOf(userId: String): List<String> = subscriptions.findByUserId(userId).map { it.topic }
 
-    /** Every notification of [userId] after [lastId]: what a client that reconnects has missed. */
+    /** Every notification of [userId] after [lastId], in id order. */
     fun since(userId: String, lastId: Long): List<Notification> = notifications.findByUserIdAndIdGreaterThanOrderByIdAsc(userId, lastId)
 
-    fun history(userId: String): List<Notification> = notifications.findByUserIdAndIdGreaterThanOrderByIdAsc(userId, 0)
+    fun history(userId: String): List<Notification> = since(userId, 0)
 
-    /** The newest notification of [userId], or 0: a new stream starts after it, so old notifications are not sent again. */
+    /** The newest notification of [userId], or 0. */
     fun latestId(userId: String): Long = notifications.findFirstByUserIdOrderByIdDesc(userId)?.id ?: 0
 
     /**
@@ -64,17 +65,36 @@ class NotificationService(
      */
     fun handle(event: DomainEvent) {
         val recipients = event.userId?.let { listOf(it) } ?: subscriptions.findByTopic(event.topic).map { it.userId }.distinct()
-        for (user in recipients) live.deliver(user, store(event, user))
+        if (recipients.isEmpty()) return
+        store(event, recipients)
+        recipients.forEach { live.wake(it) }                         // after the commit: a woken stream reads what is stored
     }
 
-    private fun store(event: DomainEvent, user: String): Notification {
-        val key = "${event.eventId}|$user"
-        return try {
-            notifications.save(Notification(userId = user, topic = event.topic, payload = event.payload, dedupeKey = key))
-        } catch (e: DuplicateKeyException) {
-            // another instance stored it first: use that row, so the stream sends the same id everywhere
-            notifications.findByDedupeKey(key) ?: throw e
-        }
+    /**
+     * Stores the event for each user, once. Every instance does this for the same event, so the dedupe key makes the second
+     * and later writes no-ops. The transaction takes a PostgreSQL advisory lock first: one writer at a time, so the ids are handed
+     * out in commit order and a stream that has read id 10 can never miss a lower id that commits later.
+     */
+    private fun store(event: DomainEvent, users: List<String>) {
+        val runner = orm.queryRunner("main")
+        try {
+            runner.startTransaction()
+            runner.query("select pg_advisory_xact_lock(?)::text", listOf(NOTIFY_LOCK))
+            runner.onConnection {
+                for (user in users) {
+                    val key = "${event.eventId}|$user"
+                    if (notifications.findByDedupeKey(key) == null) {
+                        notifications.save(Notification(userId = user, topic = event.topic, payload = event.payload, dedupeKey = key))
+                    }
+                }
+            }
+            runner.commitTransaction()
+        } finally { runner.release() }
+    }
+
+    companion object {
+        /** The key of the advisory lock that serializes notification writes across instances. */
+        const val NOTIFY_LOCK = 7001L
     }
 }
 
@@ -110,31 +130,29 @@ class NotificationController(private val service: NotificationService, private v
     fun history(@Header("x-user-id") userId: String): List<Notification> = service.history(userId)
 
     /**
-     * One stream per open browser tab. A reconnecting browser sends `Last-Event-ID`, and the stream resumes after it. A new tab sends none
-     * (`-1`): it gets only what happens from now on, not the whole history. The stream subscribes before it reads the missed
-     * notifications, so nothing sent in between is lost. Duplicates are skipped by id.
+     * One stream per open browser tab. The first event is `connected`, and its id is the point the browser resumes from. A reconnect
+     * sends `Last-Event-ID` and resumes after it. A new tab (no header) starts from the newest notification it has, so it does not
+     * get old history. The stream then reads the database after its cursor, in id order, each time a notification is stored for its user.
      */
     @Get("/stream")
     fun stream(@Header("x-user-id") userId: String, @Header("last-event-id", defaultValue = "-1") lastId: Long): ResponseStream = SseStream { out ->
-        val stream = live.open(userId)
+        val baseline = if (lastId >= 0) lastId else service.latestId(userId)
+        val stream = live.open(userId)                              // open before the first read: a notification stored from now on wakes it
         try {
-            var sent = if (lastId >= 0) lastId else service.latestId(userId)
-            for (missed in service.since(userId, sent)) {
-                out.send(ServerSentEvent(data = missed.payload, event = missed.topic, id = missed.id.toString()))
-                sent = missed.id
-            }
+            out.send(ServerSentEvent(data = "{}", event = "connected", id = baseline.toString()))   // the browser keeps this id, even if nothing else is sent
+            var cursor = baseline
             while (true) {
-                val next = stream.queue.poll(live.keepAlive.toMillis(), TimeUnit.MILLISECONDS)
-                when {
-                    next == null -> out.comment("keep-alive")          // idle: this write also tells us whether the browser is still there
-                    next.id > sent -> {
-                        out.send(ServerSentEvent(data = next.payload, event = next.topic, id = next.id.toString()))
-                        sent = next.id
-                    }
+                stream.wake.drainPermits()                          // a store after this point wakes us again, so nothing is missed
+                for (n in service.since(userId, cursor)) {
+                    out.send(ServerSentEvent(data = n.payload, event = n.topic, id = n.id.toString()))
+                    cursor = n.id
+                }
+                if (!stream.wake.tryAcquire(live.keepAlive.toMillis(), TimeUnit.MILLISECONDS)) {
+                    out.comment("keep-alive")                       // idle: this write also tells us whether the browser is still there
                 }
             }
         } finally {
-            live.close(stream)                                          // the browser went away: the next write failed, and this runs
+            live.close(stream)                                      // the browser went away: the next write failed, and this runs
         }
     }
 
@@ -146,7 +164,7 @@ class NotificationController(private val service: NotificationService, private v
     controllers = [NotificationController::class],
     providers = [
         SubscriptionRepository::class, NotificationRepository::class,
-        LiveStreams::class, NotificationService::class, EventConsumer::class,
+        LiveStreams::class, NotificationService::class, EventConsumer::class, ServiceTokenGuard::class,
     ],
 )
 class NotificationsModule
