@@ -75,6 +75,8 @@ The success response is taken from the return type. List the **other outcomes** 
 
 The body of each response is the schema of its class, so a client can see the structure of the errors too. The response's `type` becomes the documented body, so give an error type a class such as `ErrorResponse`, as above.
 
+A route that streams is documented with the media type it really sends, not as JSON. An [`@Sse`](/docs/http/server-sent-events) route is `text/event-stream`, and each event's data is a string. A plain route that returns a `Flow` is `application/x-ndjson`, with one element per line. Other routes are `application/json`.
+
 Secured endpoints get a security requirement from the [decorators](/docs/openapi/decorators), not from `@Authenticated`.
 
 Open `/docs` for the site with a **Try it** panel on every endpoint, `/docs/openapi.json` for the OpenAPI 3 export.

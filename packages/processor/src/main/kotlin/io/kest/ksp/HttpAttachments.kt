@@ -29,8 +29,9 @@ class HttpAttachmentGenerator : AttachmentGenerator {
         val headers = r.fn.annotations.filter { (it.annotationType.resolve().declaration.qualifiedName?.asString()) == "io.kest.http.SetHeader" }.toList()
             .let { list -> if (list.isEmpty()) "" else ", responseHeaders = listOf(" + list.joinToString(", ") { "${kstr(it.string("name"))} to ${kstr(it.string("value"))}" } + ")" }
         val nonBlocking = if (r.fn.annotation("io.kest.http.NonBlocking") != null) ", nonBlocking = true" else ""
+        val sse = if (r.sse) ", sse = true" else ""
         val redirect = r.fn.annotation("io.kest.http.Redirect")?.let { ", redirectUrl = ${kstr(it.string("url"))}, redirectStatus = ${it.int("status", 302)}" } ?: ""
-        return "io.kest.http.RouteDef(method = io.kest.http.HttpMethod.${r.method}, path = ${kstr(r.path)}$returns$name${decorators(dec)}$code$headers$redirect$nonBlocking) { c, ctx -> $call }"
+        return "io.kest.http.RouteDef(method = io.kest.http.HttpMethod.${r.method}, path = ${kstr(r.path)}$returns$name${decorators(dec)}$code$headers$redirect$nonBlocking$sse) { c, ctx -> $call }"
     }
 
     private fun decorators(d: DecoratorInfo): String =

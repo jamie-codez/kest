@@ -5,7 +5,7 @@ description: "Uploads, downloads, server-sent events and static files."
 
 - **Uploads:** `@FormFile` binds multipart parts, with a **size limit** (below). Files are held in memory, so this is not suited to very large files. `FileValidationPipe` also checks type.
 - **Downloads:** return a `StreamableFile`.
-- **Server-sent events:** return an `SseStream` and push events to it.
+- **Server-sent events:** mark a method `@Sse("/path")` and return a `Flow` of events, or return an `SseStream` and push events to it.
 - **Static files:** `serveStatic` serves a directory.
 
 ## Uploads and the size limit

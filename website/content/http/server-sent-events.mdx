@@ -26,7 +26,147 @@ data: hello
 - `retry:` sets the reconnect delay in milliseconds.
 - A line starting with `:` is a comment. The browser ignores it; it only keeps the connection busy.
 
-## Server side
+## Server side: the `@Sse` decorator
+
+`@Sse("/path")` marks a method as a server-sent events route, the way NestJS `@Sse()` does. It is a `GET` route, and the method returns a `Flow`. Each element the flow produces is sent as one event, as soon as it is produced:
+
+| The flow emits | Sent as |
+|---|---|
+| a `ServerSentEvent` | the event as written: its `event`, `id` and `retry`, and its `data` |
+| a `String` | the `data` of an event |
+| any other value | its JSON, as the `data` |
+
+A method that returns one plain value, not a flow, sends that value as a single event. The response ends when the flow completes, and the flow is cancelled when the client goes away.
+
+The examples below use `io.kest.http.*`, `kotlinx.coroutines.flow.*` and `kotlinx.coroutines.delay`. Each one is a route of the same controller in the test suite, which runs them on the JDK and Netty engines.
+
+### A flow that completes
+
+```kotlin
+@Sse("/ticks")
+fun ticks(): Flow<ServerSentEvent> = flow {
+    for (i in 1..3) {
+        emit(ServerSentEvent("tick $i", event = "tick"))
+        delay(1_000)
+    }
+}
+```
+
+The browser gets three `tick` events and then the response ends. The browser then reconnects by itself, unless the page closes the stream (see [connecting and disconnecting](#connecting-and-disconnecting)).
+
+### Typed data, sent as JSON
+
+```kotlin
+data class Price(val symbol: String, val price: Double)
+
+@Sse("/prices")
+fun prices(): Flow<Price> = flowOf(Price("KEST", 1.5), Price("JVM", 2.25))
+```
+
+```
+data: {"symbol":"KEST","price":1.5}
+
+data: {"symbol":"JVM","price":2.25}
+
+```
+
+A data class needs no wrapping: the element is encoded with the application's JSON codec, as a response body would be.
+
+### Strings are the data as they are
+
+```kotlin
+@Sse("/greetings")
+fun greetings(): Flow<String> = flowOf("hello", "world")
+```
+
+```
+data: hello
+
+data: world
+
+```
+
+### Names, ids and a reconnect delay
+
+```kotlin
+@Sse("/named")
+fun named(): Flow<ServerSentEvent> = flowOf(
+    ServerSentEvent("first", event = "order", id = "1", retry = 5000),
+    ServerSentEvent("second", event = "order", id = "2"),
+)
+```
+
+Each `ServerSentEvent` is written with its own fields, so the browser can listen for `order` with `addEventListener("order", ...)`, and `id` is what it sends back as `Last-Event-ID`.
+
+### A payload with line breaks
+
+```kotlin
+@Sse("/multiline")
+fun multiline(): Flow<String> = flowOf("line one\nline two")
+```
+
+One event with one `data:` line for each line: `data: line one` then `data: line two`. The browser joins them with a newline.
+
+### One value, one event
+
+```kotlin
+@Sse("/once")
+fun once(): String = "only one"
+```
+
+Sends `data: only one`, then ends the response.
+
+### Path parameters and a live feed
+
+A stream that waits for events is the usual case. Publish from a service, and let each open stream of that symbol receive the events. The controller below injects the feed as `market`:
+
+```kotlin
+@Injectable
+class MarketFeed {
+    val ticks = MutableSharedFlow<Price>(extraBufferCapacity = 64)
+}
+
+@Sse("/symbols/{symbol}/events")
+fun symbolEvents(@PathParam symbol: String): Flow<ServerSentEvent> = market.ticks
+    .filter { it.symbol == symbol }
+    .map { ServerSentEvent("${it.symbol} ${it.price}", event = "price", id = it.price.toString()) }
+
+@Post("/publish") fun publish(@Body price: Price): Price { market.ticks.tryEmit(price); return price }
+```
+
+A stream receives only what is published while it is open: the feed here keeps no history. For history, see the next example.
+
+### Resuming after a reconnect
+
+```kotlin
+@Sse("/resume")
+fun resume(@Header("last-event-id", defaultValue = "0") lastId: Long): Flow<ServerSentEvent> =
+    (1L..5L).filter { it > lastId }.asFlow().map { ServerSentEvent("event $it", id = it.toString()) }
+```
+
+A browser that reconnects sends the last `id` it received in `Last-Event-ID`, and the stream starts after it. Kest does not keep events for you: where they come from, and how far back they go, is your code, as in the notifications feed above.
+
+### A keep-alive, and noticing disconnects
+
+```kotlin
+@Sse("/feed")
+fun feed(): Flow<ServerSentEvent> = merge(
+    market.ticks.map { ServerSentEvent("${it.symbol} ${it.price}", event = "price") },
+    flow { while (true) { delay(15_000); emit(ServerSentEvent("", event = "ping")) } },
+)
+```
+
+A flow writes only when it produces an element. A stream with no events for a while can be closed by a proxy, and it notices that the client has gone only at its next write. The `ping` event fixes both: it keeps the connection busy, and it makes a write happen every 15 seconds. A named event fires only the listener for its name, never `onmessage`, so a page that listens for `price` ignores `ping` without any code for it.
+
+### Plain `@Get` on a flow is not SSE
+
+A `@Get` route that returns a `Flow` is `application/x-ndjson`: one JSON value per line, not server-sent events. `EventSource` cannot read it. Use `@Sse` for a browser and NDJSON for a program that reads a stream of JSON.
+
+### `@Sse` and `SseStream`
+
+Both send the same wire format. `@Sse` is the form for a flow: a method that returns events. [`SseStream`](#the-ssestream-form) is the form for a block that writes whenever it likes, from several places, or from Java. Use whichever matches the code you have.
+
+### The SseStream form
 
 Return an `SseStream` from a handler. Its block receives an `SseEmitter` and writes events until the block returns or the client goes away.
 
@@ -252,6 +392,9 @@ The test sets `hub.keepAlive` to 200 milliseconds, so the disconnect is noticed 
 - **Authenticate the stream like any request.** `EventSource` cannot set headers, so the session has to travel as a cookie (the usual choice: the browser sends it with the stream automatically), or as a short-lived token in the URL. Do not put a long-lived credential in the URL: it ends up in logs.
 - **Browsers limit connections per host.** HTTP/1.1 allows the browser about six connections to one host, and each `EventSource` uses one. Open one stream per page and share it between components.
 - The response sets `cache-control: no-cache` and `x-accel-buffering: no`, so nginx does not buffer the stream. Other proxies may buffer too: check that events arrive as they are sent.
+- The OpenAPI document lists an `@Sse` route as `text/event-stream`, with the data of each event as a string, so a client generator does not read it as JSON.
+- An `@Sse` route runs on a worker thread even in a `@NonBlocking` controller: a stream stays open between events, so it must not run on the I/O thread.
+- A request-scoped service stays open while the stream reads it. The request's scope closes once the last event is written (or the stream ends), not when the handler returns.
 - SSE over HTTP/2 is not covered; use HTTP/1.1 for streams.
 
 ## SSE or WebSocket?
@@ -264,7 +407,7 @@ The test sets `hub.keepAlive` to 200 milliseconds, so the disconnect is noticed 
 | use for | notifications, progress, feeds | chat, games, collaboration |
 
 <Callout type="note" title="What is tested">
-The server side runs on the JDK and the Netty engine: the wire format, catch-up after `Last-Event-ID`, keep-alive comments, cleanup after a client disconnects, delivery to one user's streams only, and that each stream runs on a virtual thread. The browser side was run in Node 24's `EventSource` against the live server: connecting, receiving, a server restart with the browser reconnecting and catching up through `Last-Event-ID`, closing the stream, and a refused stream stopping without retrying.
+Every `@Sse` example is a route of a controller in the test suite, run on the JDK and the Netty engine: each kind of return value and its wire format, the headers, a plain `@Get` on a flow staying NDJSON, a live feed that receives only its symbol, the keep-alive `ping`, the cancellation of a stream after its client disconnects, an `@Sse` route under a `@NonBlocking` controller running off the I/O thread, and a request-scoped service still open while its stream reads it. The `SseStream` side runs on both engines too: the wire format, catch-up after `Last-Event-ID`, keep-alive comments, cleanup after a client disconnects, delivery to one user's streams only, and that each stream runs on a virtual thread. The browser side was run in Node 24's `EventSource` against the live server: connecting, receiving, a server restart with the browser reconnecting and catching up through `Last-Event-ID`, closing the stream, and a refused stream stopping without retrying.
 </Callout>
 
 Read more: [Streaming responses](/docs/http/streaming-responses), [WebSocket gateways](/docs/websockets/gateways).

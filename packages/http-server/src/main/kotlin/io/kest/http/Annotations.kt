@@ -17,6 +17,18 @@ annotation class Patch(val value: String = "")
 @Target(AnnotationTarget.FUNCTION) @Retention(AnnotationRetention.RUNTIME)
 annotation class Delete(val value: String = "")
 
+/**
+ * NestJS `@Sse(path)`: a `GET` route that streams server-sent events. The handler returns a `Flow`, and each element
+ * is sent as one event as the flow produces it: a [ServerSentEvent] as it is, a `String` as the event's data, and any
+ * other value as its JSON. The response ends when the flow completes, and the flow is cancelled when the client goes.
+ * A handler that returns one plain value sends it as a single event.
+ * ```
+ * @Sse("/ticks") fun ticks(): Flow<ServerSentEvent> = flow { var n = 0; while (true) { emit(ServerSentEvent("tick ${n++}")); delay(1_000) } }
+ * ```
+ */
+@Target(AnnotationTarget.FUNCTION) @Retention(AnnotationRetention.RUNTIME)
+annotation class Sse(val value: String = "")
+
 // Parameter binding. `name` defaults to the parameter's own name (Java users: pass it explicitly).
 
 /**
