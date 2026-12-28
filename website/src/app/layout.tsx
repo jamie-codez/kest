@@ -1,11 +1,20 @@
 import { SITE } from "@/lib/site";
-import type { Metadata } from "next";
+import type { Metadata, Viewport } from "next";
 import { Inter, JetBrains_Mono } from "next/font/google";
 import { ThemeProvider } from "next-themes";
 import "./globals.css";
 
 const inter = Inter({ variable: "--font-inter", subsets: ["latin"] });
 const mono = JetBrains_Mono({ variable: "--font-jetbrains", subsets: ["latin"] });
+
+// The browser's toolbar colour follows the light or dark theme.
+export const viewport: Viewport = {
+  initialScale: 1,
+  themeColor: [
+    { media: "(prefers-color-scheme: light)", color: "#ffffff" },
+    { media: "(prefers-color-scheme: dark)", color: "#0b0f1a" },
+  ],
+};
 
 export const metadata: Metadata = {
   metadataBase: new URL(SITE.url),
@@ -27,8 +36,9 @@ export const metadata: Metadata = {
     title: SITE.title,
     description: SITE.description,
     locale: SITE.locale,
+    images: [{ url: "/og.png", width: 1200, height: 630, alt: `${SITE.name}: ${SITE.title}` }],
   },
-  twitter: { card: "summary_large_image", title: SITE.title, description: SITE.description },
+  twitter: { card: "summary_large_image", title: SITE.title, description: SITE.description, images: ["/og.png"] },
   // Google Search Console: set NEXT_PUBLIC_GOOGLE_SITE_VERIFICATION to the token it gives you, and the tag is added.
   verification: { google: process.env.NEXT_PUBLIC_GOOGLE_SITE_VERIFICATION || undefined },
 };
