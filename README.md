@@ -89,9 +89,9 @@ Work moves through three branches, and each push does something different:
 |---|---|
 | `main` | Integration. CI builds and tests every push and pull request. Nothing is published. |
 | `dev` | The release workflow publishes a **prerelease** (`v1.0.0-dev.12`): packages to GitHub Packages, and a GitHub pre-release with the CLI attached. |
-| `prod` | The release workflow publishes a **stable** version (`v2.6.0`), writes `CHANGELOG.md`, and creates the GitHub release with the CLI attached. |
+| `prod` | Deploys the docs site. Does not publish a version while the project is in alpha/beta. |
 
-Promote changes with merges: `main` → `dev` → `prod`. The version comes from the commit messages (see [CONTRIBUTING.md](CONTRIBUTING.md)). After a stable release, merge `prod` back into `dev` and `main` so the changelog comes with them. The rules live in `.releaserc.cjs` and `.github/workflows/release.yml`.
+Promote changes with merges: `main` → `dev` → `prod`. The version comes from the commit messages (see [CONTRIBUTING.md](CONTRIBUTING.md)). Website-only commits (scope `website`) never publish a version. The rules live in `.releaserc.cjs`, `tools/release-analyzer.cjs` and `.github/workflows/release.yml`.
 
 Where the artifacts are:
 
