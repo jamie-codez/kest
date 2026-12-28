@@ -52,7 +52,7 @@ export default async function DocPage({ params }: { params: Promise<{ slug: stri
   const doc = readDoc(slug);
   if (!doc) notFound();
   const { current } = neighbours(slug);
-  const jsonLd = current ? docPageJsonLd({ title: doc.title, description: doc.description, slug, section: current.section }) : [];
+  const jsonLd = docPageJsonLd({ title: doc.title, description: doc.description, slug });
   return (
     <div className="flex gap-10 xl:gap-14">
       {jsonLd.map((item, i) => (
