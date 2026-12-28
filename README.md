@@ -2,6 +2,13 @@
 
 # Kest
 
+<p align="center">
+  <a href="https://github.com/jamie-codez/kest/actions/workflows/ci.yml"><img src="https://github.com/jamie-codez/kest/actions/workflows/ci.yml/badge.svg?branch=main" alt="CI"></a>
+  <a href="https://github.com/jamie-codez/kest/actions/workflows/ci.yml"><img src="https://github.com/jamie-codez/kest/actions/workflows/ci.yml/badge.svg?event=pull_request" alt="Tests on pull requests"></a>
+  <a href="https://github.com/jamie-codez/kest/actions/workflows/release.yml"><img src="https://github.com/jamie-codez/kest/actions/workflows/release.yml/badge.svg?branch=prod" alt="Release"></a>
+  <a href="https://github.com/jamie-codez/kest/releases/latest"><img src="https://img.shields.io/github/v/release/jamie-codez/kest" alt="Latest release"></a>
+</p>
+
 A NestJS-style framework for the JVM/Kotlin: modules, DI, controllers, pipes and friends, with **compile-time** wiring (KSP) instead of runtime reflection. Organised like NestJS: a small `core` plus opt-in packages.
 
 > **Preview (0.x).** Kest is tested and used in the example applications, but its API is still settling.
