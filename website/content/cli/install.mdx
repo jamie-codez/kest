@@ -69,7 +69,7 @@ kest new demo --package com.acme.demo && cd demo && gradle wrapper && ./gradlew 
 
 ## Update and remove
 
-- **Update:** run the install script again (it replaces the folder), or download the new zip.
+- **Update:** run the install script again (it replaces the folder), or download the new zip. While stable releases are paused, the script installs the latest stable release, which can be older than the dev builds. To get the newest dev build, set `KEST_VERSION` to a dev tag from the [releases page](https://github.com/jamie-codez/kest/releases), for example `KEST_VERSION=<dev tag> bash install.sh`.
 - **Remove:** delete the folder (`rm -rf ~/.kest`) and the `PATH` line.
 
 ## Troubleshooting
