@@ -3,7 +3,7 @@
 # Kest
 
 <p align="center">
-  <a href="https://github.com/jamie-codez/kest/actions/workflows/ci.yml"><img src="https://github.com/jamie-codez/kest/actions/workflows/ci.yml/badge.svg?branch=main" alt="CI"></a>
+  <a href="https://github.com/jamie-codez/kest/actions/workflows/ci.yml"><img src="https://github.com/jamie-codez/kest/actions/workflows/ci.yml/badge.svg?branch=dev" alt="CI"></a>
   <a href="https://github.com/jamie-codez/kest/actions/workflows/ci.yml"><img src="https://github.com/jamie-codez/kest/actions/workflows/ci.yml/badge.svg?event=pull_request" alt="Tests on pull requests"></a>
   <a href="https://github.com/jamie-codez/kest/actions/workflows/release.yml"><img src="https://github.com/jamie-codez/kest/actions/workflows/release.yml/badge.svg?branch=prod" alt="Release"></a>
   <a href="https://github.com/jamie-codez/kest/releases/latest"><img src="https://img.shields.io/github/v/release/jamie-codez/kest" alt="Latest release"></a>
@@ -45,7 +45,7 @@ To ship a GraalVM native executable (faster start, less memory, no JVM at run ti
 
 ## Packages
 
-| Artifact | Nest equivalent | Status |
+| Artifact | Nest equivalent |status|
 |---|---|---|
 | `core` | `@nestjs/common` + `core` | Modules, DI, `by inject()`, `@Controller`, lifecycle hooks, provider overrides |
 | `http-server` | `@nestjs/common` (http) | Routing (segment trie), parameter binding, pipes, server-sent events (@Sse), **guards, `@Role`/`@Roles`, custom decorators**, exceptions, `HttpStatus`, `Codec` + `HttpAdapter` SPIs |
