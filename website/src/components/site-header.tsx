@@ -5,6 +5,7 @@ import { Menu } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Sheet, SheetContent, SheetTitle } from "@/components/ui/sheet";
 import { AuthorCredit } from "./author-credit";
+import { HeaderBadges } from "./header-badges";
 import { Logo } from "./logo";
 import { SearchDialog } from "./search-dialog";
 import { SidebarNav } from "./sidebar-nav";
@@ -27,6 +28,7 @@ export function SiteHeader({ docs = false }: { docs?: boolean }) {
           <Link href="/docs/reference/packages" className="rounded-md px-3 py-1.5 text-muted-foreground hover:text-foreground">Packages</Link>
           <Link href="/docs/reference/roadmap" className="rounded-md px-3 py-1.5 text-muted-foreground hover:text-foreground">Roadmap</Link>
         </nav>
+        <HeaderBadges />
         <div className="ml-auto flex items-center gap-2">
           <a
             href={SITE.repository}
