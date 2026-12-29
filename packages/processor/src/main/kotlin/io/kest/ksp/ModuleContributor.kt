@@ -29,9 +29,18 @@ class ModuleContributor : Contributor {
         val files = sources.mapNotNull { it.containingFile }.toTypedArray()
         val deps = Dependencies(aggregating = true, *files)   // output depends on imported modules too, so be conservative
         for (decl in sources) {
-            val info = graph.modules[decl.fqn] ?: continue
+            val info = graph.modules[decl.fqn]
+            if (info == null) {
+                env.logger.error("@Module ${decl.fqn} is missing from the module graph, so no descriptor was written", decl)
+                continue
+            }
             // a handler parameter whose type is still unresolved would be written as an error type: wait for the next round
-            if (info.allProviders.any { unresolvedHandlerParam(it.decl) }) { env.deferred += decl; continue }
+            val unresolved = info.allProviders.filter { unresolvedHandlerParam(it.decl) }
+            if (unresolved.isNotEmpty()) {
+                env.logger.warn("@Module ${decl.fqn} waits for the next round: a handler in ${unresolved.joinToString { it.decl.simpleName.asString() }} has a parameter type KSP cannot resolve yet", decl)
+                env.deferred += decl
+                continue
+            }
             val name = decl.simpleName.asString() + "_Kest"
             env.generatedLookups += decl.fqn + "_Kest"
             env.codegen.createNewFile(deps, decl.packageName.asString(), name).bufferedWriter().use {

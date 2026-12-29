@@ -66,9 +66,12 @@ jobs:
         if: failure()
         uses: actions/upload-artifact@v6
         with:
-          name: test-reports-and-generated-code
+          # One name per matrix job: two failing Java versions in one run must not upload to the same name.
+          name: test-reports-java-${{ matrix.java }}
+          # The XML results carry each failure's message and stack trace; the HTML report often does not.
           path: |
             **/build/reports/tests/test/
+            **/build/test-results/test/*.xml
             **/build/generated/ksp/**
           retention-days: 7
 
