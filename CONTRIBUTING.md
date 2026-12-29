@@ -2,7 +2,7 @@
 
 ## Commit messages drive releases
 
-Every push to `prod` and `dev` is built, tested and passed to [semantic-release](https://semantic-release.gitbook.io), which reads the commit messages and decides the next version by itself. `dev` publishes prereleases and `prod` publishes stable versions; see [Branches and releases](#branches-and-releases). So commit messages must follow **Conventional Commits**:
+Every push to `dev` is built, tested and passed to [semantic-release](https://semantic-release.gitbook.io), which reads the commit messages and decides the next version by itself. `dev` publishes prereleases; `prod` does not release while the project is in alpha/beta. See [Branches and releases](#branches-and-releases). So commit messages must follow **Conventional Commits**:
 
 ```
 <type>(<optional scope>): <short summary>
@@ -19,6 +19,7 @@ Every push to `prod` and `dev` is built, tested and passed to [semantic-release]
 | `perf`, `refactor` | faster or cleaner, same behaviour | patch |
 | `docs`, `test`, `chore`, `ci`, `build`, `style` | everything else | no release |
 | any type with `!` (`feat!: ...`) or a `BREAKING CHANGE:` footer | an incompatible change | **major** |
+| any type with scope `website` (`docs(website): ...`) | the documentation site | **no release**, whatever the type |
 
 Examples:
 
@@ -49,8 +50,7 @@ JDK 21 is required (`JAVA_HOME`). The `:examples:platform-tests` task also needs
 Work lands on `main`, is promoted to `dev`, and then to `prod`:
 
 1. Open a pull request into `main`. Its title must be a Conventional Commit, because it becomes the commit message on squash-merge.
-2. Merge `main` into `dev`. The push publishes a prerelease such as `v0.4.0-dev.1`.
-3. Merge `dev` into `prod`. The push publishes the stable version (`v0.4.0`), writes `CHANGELOG.md` and creates the GitHub release.
-4. Merge `prod` back into `dev` and `main`, so the changelog and the release commit come with them.
+2. Merge `main` into `dev`. The push publishes a prerelease such as `1.0.0-dev.12`, if it has a releasable commit.
+3. Stable releases are paused while the project is in alpha/beta. `prod` is deployed (the docs site) but does not publish a version. When the project is ready for a stable release, the release workflow goes back on `prod`, and this step returns.
 
-Nothing is released by hand. The `release` workflow publishes every package and the BOM to GitHub Packages, builds the `kest` CLI, tags the version and creates the GitHub release with the CLI attached. The changelog is only written on `prod`, so `dev` never needs a changelog merge. The rules are in `.releaserc.cjs`; the build that JitPack runs is in `jitpack.yml`.
+Nothing is released by hand. The `release` workflow publishes every package and the BOM to GitHub Packages, builds the `kest` CLI, tags the version and creates the GitHub release with the CLI attached. The rules are in `.releaserc.cjs` and the commit analyzer is `tools/release-analyzer.cjs`; the build that JitPack runs is in `jitpack.yml`.
