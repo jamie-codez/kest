@@ -6,7 +6,9 @@ import rehypeSlug from "rehype-slug";
 import rehypeAutolinkHeadings from "rehype-autolink-headings";
 import rehypePrettyCode from "rehype-pretty-code";
 import { FLAT } from "@/lib/nav";
+import { SITE } from "@/lib/site";
 import { headingsOf, neighbours, readDoc } from "@/lib/docs";
+import { docPageJsonLd } from "@/lib/structured-data";
 import { remarkMermaid } from "@/lib/remark-mermaid";
 import { mdxComponents } from "@/components/mdx";
 import { Toc } from "@/components/toc";
@@ -30,8 +32,17 @@ export async function generateMetadata({ params }: { params: Promise<{ slug: str
     description: doc.description,
     alternates: { canonical: path },
     robots: stub ? { index: false, follow: true } : { index: true, follow: true },
-    openGraph: { type: "article", title: doc.title, description: doc.description, url: path, siteName: "Kest" },
-    twitter: { card: "summary", title: doc.title, description: doc.description },
+    // Next replaces the whole openGraph and twitter objects from the root layout, so the preview image and locale are repeated here
+    openGraph: {
+      type: "article",
+      title: doc.title,
+      description: doc.description,
+      url: path,
+      siteName: SITE.name,
+      locale: SITE.locale,
+      images: [{ url: "/og.png", width: 1200, height: 630, alt: `${doc.title} · ${SITE.name}` }],
+    },
+    twitter: { card: "summary_large_image", title: doc.title, description: doc.description, images: ["/og.png"] },
   };
 }
 
@@ -41,8 +52,13 @@ export default async function DocPage({ params }: { params: Promise<{ slug: stri
   const doc = readDoc(slug);
   if (!doc) notFound();
   const { current } = neighbours(slug);
+  const jsonLd = docPageJsonLd({ title: doc.title, description: doc.description, slug });
   return (
     <div className="flex gap-10 xl:gap-14">
+      {jsonLd.map((item, i) => (
+        // "<" is escaped so no page text can close the script tag early
+        <script key={i} type="application/ld+json" dangerouslySetInnerHTML={{ __html: JSON.stringify(item).replace(/</g, "\\u003c") }} />
+      ))}
       <article className="min-w-0 max-w-3xl flex-1 py-8 lg:px-10 lg:py-10">
         {current && <p className="mb-3 text-sm font-medium text-primary">{current.section}</p>}
         <div className="docs-prose">
