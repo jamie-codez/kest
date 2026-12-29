@@ -2,6 +2,22 @@ package io.kest.cli
 
 import java.io.File
 
+/** The first release whose processor writes the native-image metadata (it is the release that adds the GraalVM plugin to new projects). */
+private val NATIVE_IMAGE_SINCE = listOf(2, 6, 0)
+
+/**
+ * Whether a project pinned to [version] can build a native executable. A `major.minor.patch` pin older than [NATIVE_IMAGE_SINCE] cannot; a snapshot
+ * or any other version (a source build of the CLI, or a non-release tag) is treated as current.
+ */
+internal fun supportsNativeImage(version: String): Boolean {
+    val m = Regex("""v?(\d+)\.(\d+)\.(\d+)""").matchEntire(version) ?: return true
+    val pin = m.groupValues.drop(1).map { it.toInt() }
+    for (i in NATIVE_IMAGE_SINCE.indices) {
+        if (pin[i] != NATIVE_IMAGE_SINCE[i]) return pin[i] > NATIVE_IMAGE_SINCE[i]
+    }
+    return true
+}
+
 /** `kest new`: writes a runnable Kest project. */
 object Project {
     /** Appended to the generated READMEs: the settings and the request log. */
@@ -68,6 +84,9 @@ object Project {
         if (orm != null && orm !in setOf("postgres", "mysql", "mongo")) fail("--orm must be postgres, mysql or mongo")
         // the CLI's own version: a project starts on the release it was made with. Each source writes it in its own form (KestSource.versionOf): a JitPack CLI reports its tag (v2.2.0)
         val version = o.flag("kest-version") ?: (Main::class.java.`package`.implementationVersion ?: "0.1.0-SNAPSHOT")
+        // a pin older than the release that added the native metadata builds on the JVM only: its processor would leave the app's startup descriptor unregistered.
+        // A --local checkout is compiled in as an included build, so its own processor runs and the pin does not apply.
+        val nativeImage = o.flag("local") != null || supportsNativeImage(version)
         // JitPack by default; --repo github for GitHub Packages, --repo local for a publishToMavenLocal checkout.
         // A --local checkout is a composite build, which substitutes by the checkout's own group (io.kest.framework), so no other source applies.
         // A snapshot is not a JitPack tag, so a snapshot CLI (a source build) takes its artifacts from mavenLocal.
@@ -101,7 +120,7 @@ object Project {
                 kotlin("jvm") version "2.3.21"
                 id("com.google.devtools.ksp") version "2.3.13"
                 application
-            }
+${if (nativeImage) "                id(\"org.graalvm.buildtools.native\") version \"1.1.21\"\n" else ""}            }
 
             repositories {
                 mavenCentral()${if (local == null) "\n$kestRepos" else ""}
@@ -123,7 +142,40 @@ ${deps.joinToString("\n") { "                implementation(\"${source.group}:$i
             }
 
             application { mainClass.set("$pkg.MainKt") }
-            tasks.test { useJUnitPlatform() }
+${if (nativeImage) """
+            // ./gradlew nativeCompile needs a GraalVM JDK with native-image (GRAALVM_HOME, or a GraalVM toolchain); the binary is written to build/native/nativeCompile/.
+            graalvmNative {
+                binaries {
+                    named("main") {
+                        imageName.set("${n.kebab}")
+                        mainClass.set("$pkg.MainKt")
+                        // -Os (GraalVM 23 or newer): about a third smaller than the default binary. Remove it for GraalVM 21, which rejects it, or for the fastest code.
+                        buildArgs.add("-Os")
+                    }
+                }
+            }
+
+""" else "\n"}            tasks.test { useJUnitPlatform() }
+
+            // ./gradlew jlinkRuntime: a slim Java runtime (jlink) with only the modules this app uses, plus the app's jars, in build/jlink.
+            // Build it on the OS the container runs (an Alpine JDK image for an Alpine container). Add a module with -PjlinkAddModules=jdk.crypto.ec
+            // java.naming is here because the SQL pool (HikariCP) loads javax.naming at startup, even for a plain JDBC URL.
+            val jlinkModules = listOf("java.base", "java.logging", "java.management", "java.naming", "java.net.http", "java.sql", "jdk.unsupported")
+            tasks.register("jlinkRuntime") {
+                group = "kest"; description = "Builds a slim Java runtime (jlink) and the app's jars into build/jlink"
+                dependsOn("installDist")
+                doLast {
+                    val jdk = javaToolchains.launcherFor { languageVersion.set(org.gradle.jvm.toolchain.JavaLanguageVersion.of(21)) }.get().metadata.installationPath.asFile
+                    val out = layout.buildDirectory.dir("jlink").get().asFile
+                    delete(out)
+                    val modules = (jlinkModules + (providers.gradleProperty("jlinkAddModules").orNull?.split(",") ?: emptyList())).map { it.trim() }.filter { it.isNotEmpty() }.distinct().joinToString(",")
+                    val runtime = File(out, "runtime")
+                    val jlink = ProcessBuilder(File(jdk, "bin/jlink").path, "--add-modules", modules, "--strip-java-debug-attributes", "--no-header-files", "--no-man-pages", "--compress=zip-9", "--output", runtime.path).inheritIO().start()
+                    check(jlink.waitFor() == 0) { "jlink failed; the JDK at ${'$'}jdk must be a full JDK 21" }
+                    copy { from(tasks.named<Sync>("installDist").get().destinationDir); into(File(out, "app")) }
+                    println("jlink runtime: ${'$'}{runtime.path} (modules: ${'$'}modules); app jars: ${'$'}{File(out, "app").path}")
+                }
+            }
 
             // ./gradlew kest --args="g resource orders"      the command line tool, inside this project
             tasks.register<JavaExec>("kest") {
@@ -141,7 +193,7 @@ ${if (orm != null && orm != "mongo") """
 """ else ""}""".trimIndent() + "\n"
         files["gradle.properties"] = "ksp.useKSP2=true\nkotlin.code.style=official\n"
         files[".gitignore"] = "build/\n.gradle/\n.idea/\n*.iml\n.env\n"
-        files["README.md"] = "# ${n.pascal}\n\nA Kest application.\n\n```\n./gradlew run                                   # start it\n./gradlew test\n./gradlew kest --args=\"g resource orders\"       # generate code\n```\n" + RUN_NOTES
+        files["README.md"] = "# ${n.pascal}\n\nA Kest application.\n\n```\n./gradlew run                                   # start it\n./gradlew test\n" + (if (nativeImage) "./gradlew nativeCompile                         # native executable (needs GraalVM)\n" else "") + "./gradlew kest --args=\"g resource orders\"       # generate code\n```\n" + RUN_NOTES
         files[".env"] = "PORT=8080\n"
         val main = "src/main/kotlin/$pkgPath"
         files["$main/AppModule.kt"] = "package $pkg\n\nimport io.kest.core.Module\nimport io.kest.json.jackson.JacksonJsonModule\nimport io.kest.validation.ValidationModule\n\n@Module(\n    imports = [JacksonJsonModule::class, ValidationModule::class],\n    controllers = [${if (template == "api") "HealthController::class" else ""}],\n    providers = [${if (template == "microservice") "MessageHandlers::class" else ""}],\n)\nclass AppModule\n"

@@ -43,7 +43,13 @@ The framework logs its own start-up in the same structure (`KestFactory`, `Insta
 | `ERROR` | a failure, with its stack trace | red | stderr |
 | `FATAL` | the application cannot go on | bold red | stderr |
 
-The `[Kest]` prefix and the pid are green, the context yellow, and `+Nms` (yellow) is the time since the previous message **from the same context**. Colours are on when a terminal is attached, or when `TERM` names one. The `TERM` check matters because `gradle run` and IDE run windows pipe the output, so Java sees no console even though the terminal that started them is one. Colours are off when `NO_COLOR` is set, or `TERM=dumb`. Force them with `FORCE_COLOR=1` or `-Dkest.log.colors=true`, and off with `-Dkest.log.colors=false`; the `-D` property wins over everything else.
+The `[Kest]` prefix and the pid are green, the context yellow, and `+Nms` (yellow) is the time since the previous message **from the same context**. Colours are on when a terminal is attached, or when `TERM` names one. The `TERM` check matters because `gradle run` and IDE run windows pipe the output, so Java sees no console even though the terminal that started them is one. Colours are off when `NO_COLOR` is set, or `TERM=dumb`. Force them on with `FORCE_COLOR=1` or `-Dkest.log.colors=true`, and off with `-Dkest.log.colors=false`. The first of these that applies decides, in this order:
+
+1. `-Dkest.log.colors`, when set, wins over everything else.
+2. `NO_COLOR` turns colours off, even when `FORCE_COLOR` is set.
+3. `FORCE_COLOR` turns colours on, even when `TERM=dumb` is set.
+4. `TERM=dumb` turns colours off.
+5. Otherwise colours are on when `TERM` is set or a terminal is attached.
 
 ## Settings
 

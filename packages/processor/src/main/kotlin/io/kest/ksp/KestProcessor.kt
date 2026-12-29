@@ -29,6 +29,7 @@ class KestProcessor(codegen: CodeGenerator, logger: KSPLogger) : SymbolProcessor
         TransactionalContributor(),// io.kest.orm: @Transactional wrapper subclasses
         HandlerContributor(),      // io.kest.microservices: @MessagePattern / @EventPattern / @Ctx only in @Injectable, @Handler or @Controller classes
         // OpenApiContributor(), TransformerContributor() ... as those packages arrive
+        NativeImageContributor(),  // GraalVM reflect-config for the lookups above and the handler DTOs. Must stay last: it reads what the others wrote.
     )
 
     override fun process(resolver: Resolver): List<KSAnnotated> {
@@ -37,7 +38,9 @@ class KestProcessor(codegen: CodeGenerator, logger: KSPLogger) : SymbolProcessor
         if (mapped.run(resolver, env)) { fullRound = true; return emptyList() }
         val view = if (fullRound) FullRoundResolver(resolver) else resolver
         fullRound = false
+        env.deferred.clear()
         contributors.forEach { it.process(view, env) }
-        return emptyList()
+        // what could not be written yet (unresolved types) is presented again next round
+        return env.deferred.toList()
     }
 }

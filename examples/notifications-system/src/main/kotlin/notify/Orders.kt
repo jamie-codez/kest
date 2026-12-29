@@ -11,7 +11,8 @@ import java.util.UUID
 @Injectable
 class EventPublisher(private val clients: Clients) {
     fun publish(topic: String, payload: String, userId: String? = null, eventId: String = UUID.randomUUID().toString()) {
-        clients["NOTIFICATIONS"].emit("notifications.events", DomainEvent(eventId = eventId, topic = topic, payload = payload, userId = userId))
+        val signature = EventSignature.sign(eventId, topic, userId, payload)
+        clients["NOTIFICATIONS"].emit("notifications.events", DomainEvent(eventId, topic, payload, userId, signature))
     }
 }
 

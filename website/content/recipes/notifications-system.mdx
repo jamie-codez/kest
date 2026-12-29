@@ -22,16 +22,20 @@ Two rules decide who gets an event:
 Services publish one shape of message. `eventId` makes a repeat harmless:
 
 ```kotlin
-data class DomainEvent(val eventId: String, val topic: String, val payload: String, val userId: String? = null)
+data class DomainEvent(
+    val eventId: String, val topic: String, val payload: String, val userId: String? = null,
+    val signature: String = "",              // an HMAC of the fields, keyed with the service token
+)
 ```
 
-The orders service publishes it through a NATS client registered with `ClientsModule`:
+The orders service publishes it through a NATS client registered with `ClientsModule`. It signs each event, because the broker itself does not check who sent one:
 
 ```kotlin
 @Injectable
 class EventPublisher(private val clients: Clients) {
     fun publish(topic: String, payload: String, userId: String? = null, eventId: String = UUID.randomUUID().toString()) {
-        clients["NOTIFICATIONS"].emit("notifications.events", DomainEvent(eventId = eventId, topic = topic, payload = payload, userId = userId))
+        val signature = EventSignature.sign(eventId, topic, userId, payload)
+        clients["NOTIFICATIONS"].emit("notifications.events", DomainEvent(eventId, topic, payload, userId, signature))
     }
 }
 ```
@@ -52,23 +56,30 @@ data class Notification(
 )
 ```
 
-Every instance receives every event, so every instance tries to store it. The unique key means only one row is written. The writes run one at a time under a PostgreSQL advisory lock, so ids are handed out in commit order. A stream that has read id 10 can never miss a lower id that commits later:
+Every instance receives every event, so every instance tries to handle it. The first copy to reach the database decides the recipients and records the event as processed, in one transaction. Later copies read those recipients back, so a subscription made in between does not change who gets the event. The writes run one at a time under a PostgreSQL advisory lock, so ids are handed out in commit order. A stream that has read id 10 can never miss a lower id that commits later:
 
 ```kotlin
-private fun store(event: DomainEvent, users: List<String>) {
+private fun store(event: DomainEvent): List<String> {
     val runner = orm.queryRunner("main")
     try {
         runner.startTransaction()
         runner.query("select pg_advisory_xact_lock(?)::text", listOf(NOTIFY_LOCK))
+        var users: List<String> = emptyList()
         runner.onConnection {
-            for (user in users) {
-                val key = "${event.eventId}|$user"
-                if (notifications.findByDedupeKey(key) == null) {
-                    notifications.save(Notification(userId = user, topic = event.topic, payload = event.payload, dedupeKey = key))
+            if (processed.findByEventId(event.eventId) != null) {
+                users = notifications.findByEventId(event.eventId).map { it.userId }   // a later copy: the recipients already chosen
+            } else {
+                val recipients = event.userId?.let { listOf(it) } ?: subscriptions.findByTopic(event.topic).map { it.userId }.distinct()
+                processed.save(ProcessedEvent(eventId = event.eventId))
+                for (user in recipients) {
+                    notifications.save(Notification(userId = user, topic = event.topic, payload = event.payload,
+                        eventId = event.eventId, dedupeKey = "${event.eventId}|$user"))
                 }
+                users = recipients
             }
         }
         runner.commitTransaction()
+        return users
     } finally { runner.release() }
 }
 ```
@@ -81,14 +92,15 @@ Each instance runs the same consumer. It has no queue group, so every instance g
 @Injectable
 class EventConsumer(private val service: NotificationService) {
     @EventPattern("notifications.events")
-    fun on(event: DomainEvent) = service.handle(event)
+    fun on(event: DomainEvent) {
+        if (!EventSignature.verify(event)) return   // not signed with the service token: not from a trusted service
+        service.handle(event)
+    }
 }
 
 fun handle(event: DomainEvent) {
-    val recipients = event.userId?.let { listOf(it) } ?: subscriptions.findByTopic(event.topic).map { it.userId }.distinct()
-    if (recipients.isEmpty()) return
-    store(event, recipients)
-    recipients.forEach { live.wake(it) }        // after the commit: a woken stream reads what is stored
+    val users = store(event)
+    users.forEach { live.wake(it) }             // after the commit: a woken stream reads what is stored
 }
 ```
 
@@ -153,24 +165,30 @@ fun subscribe(@Header("x-user-id") userId: String, @Body body: TopicRequest): Ma
 }
 ```
 
+A topic is one path segment: letters, digits, `.`, `_` and `-`, at most 100 characters. A topic with a slash is refused with `400`, because a slash could not be removed through `/subscriptions/{topic}`.
+
 ## Running it
 
 Run one process per notifications instance and one for the orders service. Each one serves HTTP, and the notifications instances also consume the NATS events. Both listen on loopback unless `HOST` says otherwise, and every route uses the guard:
 
 ```kotlin
 fun main(args: Array<String>) {
-    val natsUrl = env("NATS_URL", "nats://localhost:54240")
+    val natsUrl = env("NATS_URL", DEV_NATS_URL)
+    val natsUser = env("NATS_USER", DEV_NATS_USER)           // the credentials go in the options, not the URL, so logs never show them
+    val natsPassword = env("NATS_PASSWORD", DEV_NATS_PASSWORD)
     val host = env("HOST", "127.0.0.1")
     val port = env("PORT", "8080").toInt()
     if (args.firstOrNull() == "orders") {
-        val app = Kest.run<OrdersModule> { import(ClientsModule.register { client("NOTIFICATIONS", NatsOptions(natsUrl)) }) }
+        val app = Kest.run<OrdersModule> {
+            import(ClientsModule.register { client("NOTIFICATIONS", NatsOptions(natsUrl, username = natsUser, password = natsPassword)) })
+        }
         app.http(NettyHttpAdapter(port = port, host = host)) { useGuards(ServiceTokenGuard::class) }
     } else {
         val app = Kest.run<NotificationsModule> {
             import(ormModule(env("PG_URL", "jdbc:postgresql://localhost:55440/kest"), env("PG_USER", "kest"), env("PG_PASSWORD", "kest")))
         }
         app.http(NettyHttpAdapter(port = port, host = host)) { useGuards(ServiceTokenGuard::class) }
-        app.microservice(NatsServer(natsUrl))              // the events from the other services
+        app.microservice(NatsServer(natsUrl, username = natsUser, password = natsPassword))   // the events from the other services
     }
     Thread.currentThread().join()
 }
@@ -187,7 +205,8 @@ curl -X POST -H "x-service-token: $SERVICE_TOKEN" localhost:8082/orders/users/al
 
 ## What it does not do
 
-- **NATS core does not keep messages.** An event published while no notifications instance is listening is lost. Use JetStream for durable delivery, or Kafka or RabbitMQ with the same handlers.
+- **NATS core does not keep messages.** An event published while no notifications instance is listening is lost. Use JetStream for durable delivery, or Kafka or RabbitMQ with the same handlers. Events published while the broker restarts can also be lost, because core NATS gives the publisher no acknowledgement that a consumer has the message. A shutdown drains what is queued, but it does not close this gap.
+- **The broker needs credentials, and the example's are public.** The example's `NATS_USER` and `NATS_PASSWORD` defaults are a development account from the repository. They stop a connection that gives no credentials, but anyone with the source can use them. Set a real account in production, and use TLS: events are not encrypted on the wire.
 - **The schema is created on start** (`synchronize = true`). Use migrations in production.
 - **Writes are serialized.** The advisory lock gives the ordering guarantee, at the cost of one store transaction at a time across all instances.
 - **Each instance delivers only to its own streams.** A browser is connected to one instance, which is why every instance receives every event.

@@ -25,7 +25,7 @@ app.http(NettyHttpAdapter(8080, maxBodyBytes = 2 shl 20, idleTimeoutSeconds = 60
 
 - `maxBodyBytes` caps uploads in memory (default 1 MB); a bigger body is refused.
 - Terminate TLS at a load balancer or here; behind a proxy, keep it on the same private network.
-- Shutdown is graceful: in-flight requests finish, `OnShutdown` hooks run. Give your orchestrator a termination grace period of at least 10 seconds.
+- Shutdown is graceful: on Netty and the JDK engine, new requests get `503` while requests in flight finish (for up to 5 seconds by default), then the lifecycle hooks run, `OnShutdown` last. The whole shutdown is limited to 8 seconds by default (`KEST_SHUTDOWN_TIMEOUT`). Give your orchestrator a termination grace period longer than that limit (Docker waits 10 seconds by default, Kubernetes 30).
 
 ## Security
 
@@ -59,6 +59,35 @@ app.http(NettyHttpAdapter(8080, maxBodyBytes = 2 shl 20, idleTimeoutSeconds = 60
 ## Scaling
 
 One process uses every core (virtual threads). To scale further run more processes behind a load balancer; state that must be shared (sessions, rate-limit counters, queues, locks, caches) needs a shared store (Redis). See [Running several instances](/docs/guides/instances).
+
+## A slim runtime image
+
+Projects made by `kest new` have a `jlinkRuntime` task. It builds a Java runtime with only the modules the app uses, in `build/jlink/runtime`, and copies the app's jars to `build/jlink/app`. A hello-world app on an Alpine base comes to about 114 MB this way, against 324 MB with a full Alpine JRE.
+
+```bash
+./gradlew jlinkRuntime                                  # build/jlink/runtime + build/jlink/app
+./gradlew jlinkRuntime -PjlinkAddModules=jdk.crypto.ec # add a module the app needs
+```
+
+The default modules include `java.naming`, which the SQL connection pool needs at startup.
+
+The runtime is specific to the operating system and C library it was built on. For an Alpine container, build it in an Alpine JDK image (`eclipse-temurin:21-jdk-alpine`), then copy it into an `alpine:3.20` image:
+
+```dockerfile
+FROM alpine:3.20
+RUN addgroup -S app && adduser -S -G app app
+COPY build/jlink/runtime /opt/java-runtime
+COPY build/jlink/app/lib /app/lib
+ENV PATH=/opt/java-runtime/bin:$PATH
+USER app
+ENTRYPOINT ["java", "-cp", "/app/lib/*", "com.example.MainKt"]
+```
+
+Test the app on the slim runtime before you ship it. Reflection-heavy code can load a module the default list does not include: a missing module shows up as a `NoClassDefFoundError` or as an error from the database driver.
+
+## A native executable
+
+`./gradlew nativeCompile` goes further: it compiles the app into one file with no JVM to install. Start is much faster and idle memory is a fraction of the JVM's, but the build needs a GraalVM JDK and some things must be declared by hand. Reflection outside HTTP routes and resources read by name need extra care, and the native build is not tested on Alpine. The measured numbers and the full list of limits are on the [native executable page](/docs/reference/native-image).
 
 ## Known limits
 

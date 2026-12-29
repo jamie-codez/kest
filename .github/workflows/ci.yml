@@ -66,9 +66,12 @@ jobs:
         if: failure()
         uses: actions/upload-artifact@v6
         with:
-          name: test-reports-and-generated-code
+          # One name per matrix job: two failing Java versions in one run must not upload to the same name.
+          name: test-reports-java-${{ matrix.java }}
+          # The XML results carry each failure's message and stack trace; the HTML report often does not.
           path: |
             **/build/reports/tests/test/
+            **/build/test-results/test/*.xml
             **/build/generated/ksp/**
           retention-days: 7
 
@@ -91,6 +94,17 @@ jobs:
           for app in java-app kotlin-app; do
             (cd "examples/maven/$app" && mvn -B -ntp verify)
           done
+
+  docs-version:
+    # The docs may name only the latest stable release or the one before it. Reads GitHub's release list, so it
+    # runs on every change, not only on website changes.
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - name: Docs name a release at most one behind
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: python3 tools/check-docs-version.py
 
   docs:
     runs-on: ubuntu-latest

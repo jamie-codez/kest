@@ -1,0 +1,193 @@
+---
+title: "Observability"
+description: "Let an AI assistant read your metrics, traces and logs over MCP, read-only and scoped."
+---
+
+An AI assistant is good at investigating. It can compare numbers, follow a trace and read a log. It cannot see your telemetry unless you give it a way in. This page builds an MCP server that exposes your application's **metrics**, **traces** and **logs** as read-only tools, so an assistant can answer *"why was checkout slow after the 14:00 deploy?"* by calling them instead of you pasting dashboards into a prompt.
+
+It is the same kind of server as [MCP server](/docs/ai/mcp-server), pointed at telemetry instead of business data. NestJS Observe ships a hosted MCP endpoint for its platform. With Kest you run the server yourself, against your own metrics, traces and logs.
+
+```mermaid
+sequenceDiagram
+  participant AI as AI assistant
+  participant K as Your app (MCP: observability)
+  participant M as Metrics (in process)
+  participant T as Trace store
+  participant L as Log store
+  AI->>K: list_metrics
+  K->>M: snapshot()
+  K-->>AI: http_request_duration_seconds p95 = 1.9 s
+  AI->>K: search_logs {query: "timeout", minutes: 30}
+  K->>L: search
+  K-->>AI: 3 lines, each with a trace id
+  AI->>K: get_trace {traceId}
+  K->>T: spans
+  K-->>AI: payment.charge 1.6 s of 1.9 s
+```
+
+## What to expose
+
+| Signal | Tool | Reads from | Returns |
+|---|---|---|---|
+| Metrics | `list_metrics` | the `MetricsRegistry` in your process | names, help text and current values |
+| Traces | `get_trace` | your trace store (for example Tempo or Jaeger) | the spans of one trace, slowest first |
+| Logs | `search_logs` | your log store (for example Loki or Elasticsearch) | at most 100 lines, redacted |
+
+The metrics tool needs no backend, because the registry is in your process. Traces and logs live in stores you already run. Kest ships senders for them (the [LGTM stack](/docs/observability/lgtm-stack) package pushes logs to Loki and metrics over OTLP), but no query clients, so you write a small adapter for each store to read from it.
+
+## Step 1: make the signals available
+
+Turn on the metrics registry and the tracing module in the application:
+
+```kotlin
+Kest.run<AppModule> {
+    import(MetricsModule.forRoot { jvm = true })                      // MetricsRegistry, plus JVM metrics
+    import(OpenTelemetryModule.register {                             // spans, sent over OTLP
+        serviceName = "shop"; otlpEndpoint = "http://collector:4317"
+    })
+}
+```
+
+Then count what matters to the business, not only what the framework measures:
+
+```kotlin
+@Injectable
+class Checkout(
+    private val metrics: MetricsRegistry,
+    private val tracing: Tracing,
+) {
+    private val orders = metrics.counter("orders_placed_total", "Orders placed", "outcome")
+    private val latency = metrics.histogram("checkout_seconds", "Time to place an order")
+
+    fun place(cart: Cart): Order {
+        val started = System.nanoTime()
+        return try {
+            tracing.span("charge-payment") { payments.charge(cart) }       // a span in the trace
+            orders.inc("ok")
+            Order.from(cart)
+        } catch (e: Exception) {
+            orders.inc("failed")
+            throw e
+        } finally {
+            latency.observe((System.nanoTime() - started) / 1e9)
+        }
+    }
+}
+```
+
+Put the trace id in your log lines with `tracing.currentTraceId()` (see [OpenTelemetry](/docs/platform/opentelemetry)). That is the link that lets an assistant go from a log line to its trace.
+
+## Step 2: write the telemetry tools
+
+The tools read through two small interfaces. You implement them once for your backends:
+
+```kotlin
+interface TraceStore { fun spans(traceId: String): List<SpanView> }
+interface LogStore { fun search(query: String, minutes: Int, limit: Int): List<LogLine> }
+
+data class SpanView(val name: String, val service: String, val durationMs: Double, val status: String)
+data class LogLine(val time: String, val level: String, val text: String, val traceId: String?)
+
+private val sensitive = Regex("""(?i)(bearer\s+\S+|password=\S+|[\w.+-]+@[\w-]+\.[\w.]+)""")
+fun redact(text: String): String = sensitive.replace(text, "[redacted]")
+```
+
+Then the tools themselves. Each one is a method on an injectable class, as in [MCP server](/docs/ai/mcp-server):
+
+```kotlin
+@Injectable
+class TelemetryTools(
+    private val metrics: MetricsRegistry,
+    private val traces: TraceStore,
+    private val logs: LogStore,
+) {
+    @McpTool("list_metrics", "Lists the metrics this service exports, with current values. Call it first: it gives the metric names the other tools need.", readOnly = true)
+    fun listMetrics(): List<MetricSnapshot> = metrics.snapshot()
+
+    @McpTool("get_trace", "Returns the spans of one trace, slowest first. Use a trace id from a log line or an error.", readOnly = true)
+    fun getTrace(traceId: String): List<SpanView> =
+        traces.spans(traceId.take(64)).sortedByDescending { it.durationMs }.take(200)
+
+    @McpTool("search_logs", "Searches the last `minutes` of logs (1 to 1440) for a text term. Returns at most 100 lines, redacted.", readOnly = true)
+    fun searchLogs(query: String, minutes: Int, limit: Int?): List<LogLine> {
+        require(minutes in 1..1440) { "minutes must be between 1 and 1440" }
+        return logs.search(query, minutes, (limit ?: 50).coerceIn(1, 100))
+            .map { it.copy(text = redact(it.text)) }
+    }
+}
+```
+
+A tool that throws (here, a `minutes` out of range) is reported back to the assistant as an error, so it can correct the call.
+
+## Step 3: serve it with its own token
+
+```kotlin
+Kest.run<AppModule> {
+    import(McpModule.forRoot {
+        name = "shop-observability"; version = "1.0.0"
+        instructions = "Start with list_metrics. Use get_trace only with a trace id from search_logs. Never ask for more than 100 log lines."
+        bearerToken = System.getenv("OBSERVE_TOKEN") ?: error("OBSERVE_TOKEN is not set")   // its own token: not an API token of the shop
+    })
+}
+```
+
+Mount it on its own path, so it is easy to put behind a gateway or a separate network rule:
+
+```kotlin
+val mcp = app.get<McpServer>()
+app.http(NettyHttpAdapter(port = 8080)) { useMiddleware(mcp.middleware("/observe")) }
+```
+
+Connect Claude Code (or any MCP client that supports HTTP):
+
+```bash
+claude mcp add shop-observe --transport http https://your-host/observe --header "Authorization: Bearer $OBSERVE_TOKEN"
+```
+
+## What an investigation looks like
+
+1. The assistant calls `list_metrics` and sees that `http_request_duration_seconds` has a p95 near 2 seconds, up from 200 ms.
+2. It calls `search_logs` with `query: "timeout"` and `minutes: 30`, and gets three lines, each with a trace id.
+3. It calls `get_trace` with one of those ids. The spans show `charge-payment` taking 1.6 of the 1.9 seconds.
+4. It reports the likely cause (the payment provider) and what to check next. It does not change anything: every tool is read-only.
+
+## Rules for telemetry tools
+
+- **Read-only, every time.** Set `readOnly = true` on each tool. Do not offer tools that silence alerts, change sampling, restart a service or run a query you did not cap.
+- **Cap everything.** Limit lines, spans and time windows, and reject values outside the range. An unbounded query can cost more than the incident it was meant to explain.
+- **Redact before returning.** Logs carry emails, tokens and card fragments. Redact in the tool, not in the prompt, and assume every line may contain personal data.
+- **Take a search term, not the store's query language.** A passthrough to LogQL or PromQL lets any caller read anything the store holds.
+- **Use a separate, read-only token.** Rotate it, and do not reuse the shop's API tokens.
+- **Rate-limit at the gateway.** The MCP middleware does not throttle requests, so put the path behind your gateway's limits.
+- **Name the metric.** Explain in `list_metrics` how the metrics relate, so the assistant starts in the right place.
+
+## Testing
+
+Test the tool class directly, without HTTP:
+
+```kotlin
+@Test fun `search_logs never returns an email`() {
+    val logs = object : LogStore {
+        override fun search(query: String, minutes: Int, limit: Int) =
+            listOf(LogLine("12:00", "INFO", "order paid for jo@example.com", null))
+    }
+    val lines = TelemetryTools(MetricsRegistry(), fakeTraces, logs).searchLogs("paid", 30, null)
+    assertFalse(lines.single().text.contains("@"))
+}
+```
+
+To test the protocol surface too, use `McpTestClient`, as in [MCP testing](/docs/mcp/testing):
+
+```kotlin
+val mcp = McpTestClient(module.get<McpServer>())
+assertContains(mcp.call("list_metrics", emptyMap()).text, "checkout_seconds")
+```
+
+## Read more
+
+- [MCP overview](/docs/mcp/overview)
+- [MCP server](/docs/ai/mcp-server)
+- [Metrics](/docs/platform/metrics)
+- [Distributed tracing](/docs/observability/distributed-tracing)
+- [OpenTelemetry](/docs/platform/opentelemetry)
+- [Production rules](/docs/observability/production-rules)
