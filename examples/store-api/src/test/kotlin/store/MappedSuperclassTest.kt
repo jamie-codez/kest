@@ -39,6 +39,11 @@ abstract class MsBase {
     @OneToMany(MsCrewMember::class, "crewId", cascade = arrayOf(Cascade.PERSIST), orphanRemoval = true) val members: List<MsCrewMember>? = null,
 ) : MsBase()
 @Entity("ms_crew_members") data class MsCrewMember(val crewId: String, val label: String) : MsBase()
+/** A base whose delete stamp is a primary-constructor parameter: the annotation sits on the parameter, not the property. */
+@MappedSuperclass abstract class MsCtorBase(@param:DeleteDate var deletedAt: Instant? = null)
+@Entity("ms_archives") data class MsArchive(@Id @Generated val id: String? = null, val title: String) : MsCtorBase()
+@Repository("pg") interface MsPgArchives : CrudRepository<MsArchive, String>
+
 @Repository("pg") interface MsPgCrews : CrudRepository<MsCrew, String>
 @Repository("pg") interface MsPgCrewMembers : CrudRepository<MsCrewMember, String>
 
@@ -122,6 +127,18 @@ class MappedSuperclassTest {
         assertEquals(2, loaded.members?.size, "both children load")
         crews.save(loaded)
         assertEquals(2, children.findAll().count { it.crewId == crew.id }, "saving the parent deletes nothing")
+    }
+
+    @Test fun `a delete stamp declared as a base constructor parameter soft-deletes`() {
+        val orm = open()
+        val repo = MsPgArchives_Impl(orm)
+        assertNotNull(MsArchive_Entity.deleteColumn, "the @param:DeleteDate is found")
+        val id = repo.save(MsArchive(title = "old")).id!!
+        assertTrue(repo.deleteById(id))
+        assertNull(repo.findById(id), "hidden after delete")
+        assertNotNull(repo.findByIdIncludingDeleted(id), "the row is kept, not removed")
+        assertTrue(repo.restore(id), "restore finds the row")
+        assertNotNull(repo.findById(id))
     }
 
     @Test fun `deleted_at soft-deletes and restore clears it`() {
