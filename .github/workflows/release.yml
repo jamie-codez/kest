@@ -1,16 +1,16 @@
 name: release
 
-# On every push to dev: build and test, then let semantic-release read the commit messages
+# On every push to dev or prod: build and test, then let semantic-release read the commit messages
 # (Conventional Commits) and, if anything is releasable, work out the next version and:
 #   1. publish every package and the BOM to GitHub Packages (Maven),
 #   2. build the `kest` command line tool (zip and tar) and install.sh,
 #   3. tag the version and create the GitHub release with the CLI attached.
-# dev publishes prereleases only (for example 1.0.0-dev.12). prod does not release while the project is in alpha/beta,
-# so this workflow does not run on prod. Website-only commits never release. See .releaserc.cjs.
+# dev publishes prereleases (for example 1.0.0-dev.12). prod publishes stable versions (for example 2.9.0).
+# A push whose commits are all website-scoped (docs) never releases. See .releaserc.cjs and tools/release-analyzer.cjs.
 # main is not released: it is the integration branch, and its pushes are built by ci.yml.
 on:
   push:
-    branches: [dev]
+    branches: [dev, prod]
   workflow_dispatch:
     inputs:
       recover_version:
