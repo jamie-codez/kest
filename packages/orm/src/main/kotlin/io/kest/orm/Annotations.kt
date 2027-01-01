@@ -16,6 +16,15 @@ annotation class Entity(val value: String = "", val connection: String = "")
 annotation class Id
 
 /**
+ * A base class whose properties every entity that extends it persists, like JPA's `@MappedSuperclass`. Put the shared fields in it
+ * (id, slug, created_at, updated_at, deleted_at) as `var` properties with defaults, annotated as on an entity. The base is not an entity:
+ * it has no table and needs no constructor arguments. Entities are still data classes, and the inherited properties are set after construction.
+ * Kotlin entities only. A relation cannot be declared on the base.
+ */
+@Target(AnnotationTarget.CLASS) @Retention(AnnotationRetention.RUNTIME)
+annotation class MappedSuperclass
+
+/**
  * Describes the column of a property, like TypeORM's `@Column({ ... })`. Everything is optional.
  *  - [name]: column / field name (default: snake_case of the property name).
  *  - [nullable]: in Java, `false` marks a reference-typed field NOT NULL (Kotlin follows the declared type).
