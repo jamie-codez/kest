@@ -90,6 +90,8 @@ internal data class Col(
     val toDb: ((String) -> String)? = null, val fromDb: ((String) -> String)? = null,
     /** Declarations the generated object needs for the conversion (a transformer instance). */
     val helper: String? = null,
+    /** Declared by a `@MappedSuperclass` base, not the entity's constructor: read and set after construction, and carried across copies. */
+    val inherited: Boolean = false,
 )
 
 /** An `@Index` on the entity class. */
@@ -127,9 +129,21 @@ internal class EntityModel(val decl: KSClassDeclaration, val table: String, val 
 
     /** A copy of [e] with one column replaced, built the way this class allows. */
     private fun replaced(c: Col, value: String): String = when (shape) {
-        Shape.KOTLIN -> "e.copy(${c.property} = $value)"
+        Shape.KOTLIN -> kotlinCopy(c.property, value, c.inherited)
         Shape.JAVA_RECORD -> "${decl.fqn}(" + cols.joinToString(", ") { if (it === c) value else get(it) } + ")"
         Shape.JAVA_POJO -> "e.also { ${set(c, "it", value)} }"
+    }
+
+    /**
+     * A copy of [e] with one Kotlin property replaced. `copy()` only carries constructor properties, so when the entity extends a
+     * `@MappedSuperclass` its inherited properties are carried across explicitly, and [property] is set on the copy.
+     */
+    private fun kotlinCopy(property: String, value: String, inherited: Boolean): String {
+        val base = cols.filter { it.inherited }
+        if (base.isEmpty()) return "e.copy($property = $value)"
+        val ctorArg = if (inherited) "" else "$property = $value"
+        val carried = base.joinToString("") { b -> "__c.${b.property} = " + (if (inherited && b.property == property) value else "e.${b.property}") + "; " }
+        return "e.copy($ctorArg).also { __c -> $carried}"
     }
 
     fun generate(): String {
@@ -164,7 +178,7 @@ internal class EntityModel(val decl: KSClassDeclaration, val table: String, val 
                     fun valueOf(x: String) = when (r.collection) { "one" -> "$x as ${r.targetFqn}?"; "Set" -> "($x as kotlin.collections.List<${r.targetFqn}>).toSet()"; else -> "$x as kotlin.collections.List<${r.targetFqn}>" }
                     fun assignTo(expr: String) = when (shape) {
                         Shape.JAVA_POJO -> "e.also { ${if (r.setter != null) "it.${r.setter}($expr)" else "it.${r.name} = $expr"} }"
-                        else -> "e.copy(${r.name} = $expr)"
+                        else -> kotlinCopy(r.name, expr, false)
                     }
                     val assign = if (r.lazy) assignTo("lazyOf(${valueOf("v")})") else assignTo(valueOf("v"))
                     val ref = if (shape == Shape.JAVA_POJO && r.getter != null) "e.${r.getter}()" else "e.${r.name}"
@@ -191,9 +205,16 @@ internal class EntityModel(val decl: KSClassDeclaration, val table: String, val 
             appendLine()
             when (shape) {
                 Shape.KOTLIN -> {
+                    // Inherited (@MappedSuperclass) properties are not constructor arguments: they are set on the new entity.
+                    val base = cols.filter { it.inherited }
                     appendLine("    override fun read(r: RowReader): $fqn = $fqn(")
-                    for (c in cols) appendLine("        ${c.property} = ${readExpr(c)},")
-                    appendLine("    )")
+                    for (c in cols) if (!c.inherited) appendLine("        ${c.property} = ${readExpr(c)},")
+                    if (base.isEmpty()) appendLine("    )")
+                    else {
+                        appendLine("    ).also { __e ->")
+                        for (c in base) appendLine("        __e.${c.property} = ${readExpr(c)}")
+                        appendLine("    }")
+                    }
                 }
                 Shape.JAVA_RECORD -> {
                     appendLine("    override fun read(r: RowReader): $fqn = $fqn(")
@@ -346,6 +367,8 @@ internal class EntityModel(val decl: KSClassDeclaration, val table: String, val 
             val relMembers = all.filter { m -> relNames.any { m.annotation(it) != null } }
             val members = all - relMembers.toSet()
             if (members.isEmpty()) { fail("@Entity ${decl.fqn} has no persistent properties"); return null }
+            if (shape != Shape.KOTLIN && decl.mappedSuperclasses().isNotEmpty()) { fail("@Entity ${decl.fqn}: a @MappedSuperclass base is supported on Kotlin entities only"); return null }
+            if (relMembers.any { it.inherited }) { fail("@Entity ${decl.fqn}: relations on a @MappedSuperclass base are not supported yet: declare them on the entity"); return null }
             val cols = ArrayList<Col>()
             var ok = true
             val methods = decl.declarations.filterIsInstance<com.google.devtools.ksp.symbol.KSFunctionDeclaration>().map { it.simpleName.asString() }.toSet()
@@ -409,9 +432,10 @@ internal class EntityModel(val decl: KSClassDeclaration, val table: String, val 
                     sqlType = sqlTypeOut, length = column?.int("length", 0) ?: 0, precision = column?.int("precision", 0) ?: 0, scale = column?.int("scale", 0) ?: 0,
                     default = column?.string("default") ?: "", comment = column?.string("comment") ?: "", indexed = column?.bool("index") == true,
                     createDate = m.annotation(ORM_CREATE_DATE) != null, updateDate = m.annotation(ORM_UPDATE_DATE) != null, deleteDate = m.annotation(ORM_DELETE_DATE) != null,
-                    select = selectFlag, insert = insertFlag, update = updateFlag, sqlKind = sqlKind, toDb = toDb, fromDb = fromDb, helper = helper)
+                    select = selectFlag, insert = insertFlag, update = updateFlag, sqlKind = sqlKind, toDb = toDb, fromDb = fromDb, helper = helper, inherited = m.inherited)
                 val dated = m.annotation(ORM_CREATE_DATE) != null || m.annotation(ORM_UPDATE_DATE) != null || m.annotation(ORM_DELETE_DATE) != null
                 if (dated && type != "INSTANT" && type != "LOCAL_DATE_TIME") { fail("@Entity ${decl.fqn}: @CreateDate, @UpdateDate and @DeleteDate need an Instant or LocalDateTime property (${m.name})"); ok = false }
+                if (m.inherited && !m.mutable) { fail("@Entity ${decl.fqn}: '${m.name}' comes from a @MappedSuperclass and must be a var"); ok = false }
                 if (m.annotation(ORM_DELETE_DATE) != null && !nullable) { fail("@Entity ${decl.fqn}: the @DeleteDate property ${m.name} must be nullable"); ok = false }
             }
             val storedNames = members.map { it.name }.toSet()
@@ -461,6 +485,9 @@ internal class EntityModel(val decl: KSClassDeclaration, val table: String, val 
                     fail("@Entity ${decl.fqn}: relation '${m.name}' cascades PERSIST ${if (orphan) "with orphanRemoval" else "into a junction table"}, so the property must be nullable (`List<X>? = null`): null means \"not loaded, leave the stored links alone\" and an empty list means \"remove them all\""); ok = false; continue
                 }
                 if (orphan && !cascade.contains("PERSIST")) { fail("@Entity ${decl.fqn}: relation '${m.name}' has orphanRemoval, which needs cascade = [PERSIST]"); ok = false; continue }
+                // A data class's equals ignores inherited properties, so a Set would merge children whose constructor values match and
+                // then delete the rows it dropped. A List keeps every row.
+                if (isSet && target.mappedSuperclasses().isNotEmpty()) { fail("@Entity ${decl.fqn}: relation '${m.name}' is a Set of ${target.fqn}, whose @MappedSuperclass base is not part of its equals: use a List"); ok = false; continue }
                 if (junction == null && mm != null && cascade.isNotEmpty()) { fail("@Entity ${decl.fqn}: relation '${m.name}': cascade on a many-to-many works with a @JoinTable only (with a join entity, save the join rows yourself)"); ok = false; continue }
                 val lazyFlag = isLazy
                 when {
