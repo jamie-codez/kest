@@ -184,6 +184,9 @@ internal fun shapeOf(meta: EntityMeta<*>, q: Query): String =
 internal fun layoutOf(meta: EntityMeta<*>): String =
     meta.columns.joinToString(";") { "${it.name}:${it.property}:${it.type}" }
 
+/** The identity of a whole-table, by-id or count read that has no query: the entity, its column layout and the read. */
+internal fun builtInShape(meta: EntityMeta<*>, read: String): String = "${meta.type.qualifiedName}|${layoutOf(meta)}|$read"
+
 private fun conditionShape(c: Condition?): String = when (c) {
     null -> "-"
     is Cmp -> "cmp(${c.property},${c.op.name},${c.arg})"

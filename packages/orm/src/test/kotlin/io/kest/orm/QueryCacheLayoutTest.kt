@@ -44,6 +44,17 @@ class QueryCacheLayoutTest {
         assertEquals("b-then-a", after)
     }
 
+    @Test fun `a whole-table, by-id or count read with a reordered layout misses a shared entry of the old layout`() {
+        for (read in listOf("byId", "all", "count")) {
+            val cache = cache()
+            var loads = 0
+            cache.read<String>(null, { builtInShape(abOrder, read) }, arrayOf(), false, { it.toByteArray() }, { String(it) }) { loads++; "old" }
+            val after = cache.read<String>(null, { builtInShape(baOrder, read) }, arrayOf(), false, { it.toByteArray() }, { String(it) }) { loads++; "new" }
+            assertEquals(2, loads, "$read: the reordered layout must not reuse the old entry")
+            assertEquals("new", after)
+        }
+    }
+
     @Test fun `the layout names the column name, property and type in position order`() {
         assertEquals("a:a:STRING;b:b:STRING", layoutOf(abOrder))
         assertEquals("b:b:STRING;a:a:STRING", layoutOf(baOrder))
