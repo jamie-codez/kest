@@ -126,6 +126,34 @@ notes.findByIdIncludingDeleted(id); notes.findAllIncludingDeleted()
 
 Derived methods and `findWhere` with a hand-built `Query` through a **generated or injected repository** are filtered, on PostgreSQL, MySQL and MongoDB. **Raw SQL is not** (`@SqlQuery`, `@NativeQuery`, `Repository.query`): the statement is sent as written, so add the condition yourself. Raw `Datastore` calls are not filtered either.
 
+## Shared fields: @MappedSuperclass
+
+Put the fields every entity needs in a base class annotated `@MappedSuperclass`, and extend it. Each entity gets the base's columns, with the same annotations as on an entity:
+
+```kotlin
+@MappedSuperclass
+abstract class BaseEntity {
+    @Id @Generated var id: String? = null
+    @Column(name = "slug", unique = true) var slug: String? = null
+    @CreateDate @Column(name = "created_at") var createdAt: Instant? = null
+    @UpdateDate @Column(name = "updated_at") var updatedAt: Instant? = null
+    @DeleteDate @Column(name = "deleted_at") var deletedAt: Instant? = null
+}
+
+@Entity("users") data class User(
+    val name: String,
+    @Column(unique = true) val email: String,
+) : BaseEntity()
+```
+
+The base is not an entity: it has no table, no constructor arguments, and no repository. Its properties must be `var`s, because they are set after the entity is constructed. Rules and limits:
+
+- **Kotlin entities only.** A Java entity that extends a `@MappedSuperclass` fails the build.
+- **No relations on the base.** Declare `@OneToMany` and the others on the entity.
+- **`copy()` drops the inherited fields.** A data class copy carries only its constructor properties, so `user.copy(name = "x")` gives a new instance with `id`, `slug` and the stamps reset. Set the property on the entity instead, or set the inherited fields on the copy yourself before saving.
+- **`equals` and `hashCode`** compare the constructor properties only.
+- Generated `with`/`copy` calls used by the repository carry the inherited fields across, so saves, updates, soft deletes and relation loading keep them.
+
 ## Connections
 
 ```kotlin
