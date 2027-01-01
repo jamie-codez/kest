@@ -33,6 +33,15 @@ abstract class MsBase {
 @Repository("pg") interface MsPgTeams : CrudRepository<MsTeam, String>
 @Repository("pg") interface MsPgMembers : CrudRepository<MsMember, String>
 
+/** Cascades and orphan removal: saving a crew must not delete children that differ only by their inherited id. */
+@Entity("ms_crews") data class MsCrew(
+    val name: String,
+    @OneToMany(MsCrewMember::class, "crewId", cascade = arrayOf(Cascade.PERSIST), orphanRemoval = true) val members: List<MsCrewMember>? = null,
+) : MsBase()
+@Entity("ms_crew_members") data class MsCrewMember(val crewId: String, val label: String) : MsBase()
+@Repository("pg") interface MsPgCrews : CrudRepository<MsCrew, String>
+@Repository("pg") interface MsPgCrewMembers : CrudRepository<MsCrewMember, String>
+
 class MappedSuperclassTest {
     private fun open(): Orm {
         try {
@@ -99,6 +108,20 @@ class MappedSuperclassTest {
         assertEquals(team.id, loaded.id, "the id survives the copy that attaches the relation")
         assertEquals(team.slug, loaded.slug, "the slug survives it")
         assertEquals(team.createdAt, loaded.createdAt, "the created stamp survives it")
+    }
+
+    @Test fun `children that differ only by their inherited id all survive saving the parent`() {
+        val orm = open()
+        val crews = MsPgCrews_Impl(orm)
+        val children = MsPgCrewMembers_Impl(orm)
+        val crew = crews.save(MsCrew(name = "night").apply { slug = "night-${System.nanoTime()}" })
+        children.save(MsCrewMember(crewId = crew.id!!, label = "same"))
+        children.save(MsCrewMember(crewId = crew.id!!, label = "same"))
+
+        val loaded = assertNotNull(crews.findWith(crew.id!!, "members"))
+        assertEquals(2, loaded.members?.size, "both children load")
+        crews.save(loaded)
+        assertEquals(2, children.findAll().count { it.crewId == crew.id }, "saving the parent deletes nothing")
     }
 
     @Test fun `deleted_at soft-deletes and restore clears it`() {

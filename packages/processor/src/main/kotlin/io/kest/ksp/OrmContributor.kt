@@ -485,6 +485,9 @@ internal class EntityModel(val decl: KSClassDeclaration, val table: String, val 
                     fail("@Entity ${decl.fqn}: relation '${m.name}' cascades PERSIST ${if (orphan) "with orphanRemoval" else "into a junction table"}, so the property must be nullable (`List<X>? = null`): null means \"not loaded, leave the stored links alone\" and an empty list means \"remove them all\""); ok = false; continue
                 }
                 if (orphan && !cascade.contains("PERSIST")) { fail("@Entity ${decl.fqn}: relation '${m.name}' has orphanRemoval, which needs cascade = [PERSIST]"); ok = false; continue }
+                // A data class's equals ignores inherited properties, so a Set would merge children whose constructor values match and
+                // then delete the rows it dropped. A List keeps every row.
+                if (isSet && target.mappedSuperclasses().isNotEmpty()) { fail("@Entity ${decl.fqn}: relation '${m.name}' is a Set of ${target.fqn}, whose @MappedSuperclass base is not part of its equals: use a List"); ok = false; continue }
                 if (junction == null && mm != null && cascade.isNotEmpty()) { fail("@Entity ${decl.fqn}: relation '${m.name}': cascade on a many-to-many works with a @JoinTable only (with a join entity, save the join rows yourself)"); ok = false; continue }
                 val lazyFlag = isLazy
                 when {

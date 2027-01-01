@@ -150,6 +150,7 @@ The base is not an entity: it has no table, no constructor arguments, and no rep
 
 - **Kotlin entities only.** A Java entity that extends a `@MappedSuperclass` fails the build.
 - **No relations on the base.** Declare `@OneToMany` and the others on the entity.
+- **A relation to such an entity must be a `List`, not a `Set`.** A data class's `equals` ignores the inherited fields, so a `Set` would merge children that differ only by their id, and a save with orphan removal would delete them. The build fails on a `Set`.
 - **`copy()` drops the inherited fields.** A data class copy carries only its constructor properties, so `user.copy(name = "x")` gives a new instance with `id`, `slug` and the stamps reset. Set the property on the entity instead, or set the inherited fields on the copy yourself before saving.
 - **`equals` and `hashCode`** compare the constructor properties only.
 - Generated `with`/`copy` calls used by the repository carry the inherited fields across, so saves, updates, soft deletes and relation loading keep them.
