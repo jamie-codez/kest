@@ -24,8 +24,10 @@ permissions:
   issues: write
   pull-requests: write
 
+# One group per channel. GitHub keeps only one pending run per group, so a shared group would let a newer dev push
+# replace a queued prod release. dev and prod publish different versions and do not touch the same tags.
 concurrency:
-  group: release
+  group: release-${{ github.ref_name }}
   cancel-in-progress: false
 
 jobs:
