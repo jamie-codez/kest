@@ -76,6 +76,8 @@ fun PublishingExtension.kestRepositories() {
 subprojects {
     tasks.withType<Test>().configureEach {
         javaLauncher.set(project.extensions.getByType(JavaToolchainService::class.java).launcherFor { languageVersion.set(JavaLanguageVersion.of(testJava)) })
+        // Tests that skip themselves when a database is down must run on every build: a cached skip would hide a database that is now up.
+        outputs.cacheIf("tests depend on services outside the build") { false }
     }
 }
 
