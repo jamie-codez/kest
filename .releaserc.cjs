@@ -1,7 +1,6 @@
-// Only dev publishes releases, as prereleases (for example 1.0.0-dev.12), marked as pre-releases on GitHub.
-// The project is in its alpha/beta stage, so prod does not release: release.yml runs only on pushes to dev.
-// Stable versions return when the project leaves that stage. main is the integration branch and is not released.
-// Work flows main -> dev -> prod, and website.yml deploys the docs from prod.
+// dev publishes prereleases (for example 1.0.0-dev.12), marked as pre-releases on GitHub.
+// prod publishes stable versions (for example 2.9.0). release.yml runs on pushes to dev and prod.
+// main is the integration branch and is not released. Work flows main -> dev -> prod, and website.yml deploys the docs from prod.
 //
 // The analyzer is tools/release-analyzer.cjs: the Conventional Commits rules, except that a commit scoped
 // to "website" never releases.
