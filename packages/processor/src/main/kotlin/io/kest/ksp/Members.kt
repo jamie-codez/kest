@@ -53,11 +53,16 @@ fun KSClassDeclaration.mappedSuperclasses(): List<KSClassDeclaration> =
 private fun inheritedMembers(decl: KSClassDeclaration, own: Set<String>): List<Member> {
     val seen = HashSet(own)
     val out = ArrayList<Member>()
-    for (sup in decl.mappedSuperclasses()) for (p in sup.getDeclaredProperties()) {
-        val n = p.simpleName.asString()
-        if (!p.hasBackingField || !seen.add(n)) continue
-        val t = p.type.resolve()
-        out += Member(n, t, t.isMarkedNullable, false, p.annotations.map { it.ann() }.toList(), p.type.writtenLazy(), inherited = true, mutable = p.isMutable)
+    for (sup in decl.mappedSuperclasses()) {
+        // A property declared in the base's primary constructor keeps its annotations on the parameter (`@param:DeleteDate`), so read both.
+        val params = sup.primaryConstructor?.parameters?.associateBy { it.name?.asString() } ?: emptyMap()
+        for (p in sup.getDeclaredProperties()) {
+            val n = p.simpleName.asString()
+            if (!p.hasBackingField || !seen.add(n)) continue
+            val t = p.type.resolve()
+            val annotations = (p.annotations + (params[n]?.annotations ?: emptySequence())).map { it.ann() }.toList()
+            out += Member(n, t, t.isMarkedNullable, false, annotations, p.type.writtenLazy(), inherited = true, mutable = p.isMutable)
+        }
     }
     return out
 }
