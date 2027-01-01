@@ -191,12 +191,12 @@ abstract class BaseRepository<T : Any, ID : Any>(
 
     // Reads of the whole table or by id are cached only when the connection's query cache is alwaysEnabled (spec null otherwise).
     // Cache keys use the class name, not the table: the children of a table inheritance share one table.
-    override fun findById(id: ID): T? = cachedRows(null, { "${meta.type.qualifiedName}|byId" }, arrayOf(id)) {
+    override fun findById(id: ID): T? = cachedRows(null, { builtInShape(meta, "byId") }, arrayOf(id)) {
         listOfNotNull(loadById(id, live = true))
     }.firstOrNull()?.let { attach(it) }
-    override fun findAll(): List<T> = attach(cachedRows(null, { "${meta.type.qualifiedName}|all" }, NO_ARGS) { scopedFind(Query.ALL, NO_ARGS) })
+    override fun findAll(): List<T> = attach(cachedRows(null, { builtInShape(meta, "all") }, NO_ARGS) { scopedFind(Query.ALL, NO_ARGS) })
     override fun existsById(id: ID): Boolean = findById(id) != null
-    override fun count(): Long = cachedCount(null, { "${meta.type.qualifiedName}|count" }, NO_ARGS) { Soft.scoped(meta, Query.ALL, NO_ARGS).let { (q, a) -> store.count(meta, q, a) } }
+    override fun count(): Long = cachedCount(null, { builtInShape(meta, "count") }, NO_ARGS) { Soft.scoped(meta, Query.ALL, NO_ARGS).let { (q, a) -> store.count(meta, q, a) } }
 
     // ---- pagination ----
     /** The sort asked for, checked against the stored properties, with the id as the final key so that pages never overlap. */
