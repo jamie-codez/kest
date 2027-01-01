@@ -171,10 +171,18 @@ internal class CachingWrites(private val inner: Datastore, private val cache: Qu
 /** A value the cache cannot hold (an unsupported type). Such a read is simply not cached. */
 internal class UncacheableValue(message: String) : RuntimeException(message)
 
-/** A query's identity that is the same on every instance: the entity, the conditions, the order and the paging. */
+/**
+ * A query's identity that is the same on every instance: the entity, its column layout, the conditions, the order and the paging.
+ * Cached rows are stored by column position, so the layout is part of the identity: a field moved to another place (for example into a
+ * `@MappedSuperclass`) must miss the cache rather than decode the old values into the new fields.
+ */
 internal fun shapeOf(meta: EntityMeta<*>, q: Query): String =
-    "${meta.type.qualifiedName}|${conditionShape(q.where)}|" +
+    "${meta.type.qualifiedName}|${layoutOf(meta)}|${conditionShape(q.where)}|" +
         q.order.joinToString(",") { it.property + if (it.desc) " desc" else "" } + "|${q.limit}|${q.offset}"
+
+/** The columns in position order, with the name, property and type each one holds. */
+internal fun layoutOf(meta: EntityMeta<*>): String =
+    meta.columns.joinToString(";") { "${it.name}:${it.property}:${it.type}" }
 
 private fun conditionShape(c: Condition?): String = when (c) {
     null -> "-"
