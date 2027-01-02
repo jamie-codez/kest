@@ -88,6 +88,46 @@ users.findPage(orderBy = "name", limit = 20, offset = 40)
 val (rows, total) = users.findAndCount(mapOf("active" to true), "name", limit = 20)
 ```
 
+### Where objects, like TypeORM
+
+A value in a `where` map can be an operator, and the same map works for every finder, count, exists, delete and update:
+
+```kotlin
+import io.kest.orm.*
+
+users.findBy(mapOf("age" to MoreThan(18), "status" to In(listOf("active", "trial"))))
+users.findBy(mapOf("email" to Not(Like("%@spam.test")), "deletedNote" to IsNull()))
+users.findBy(mapOf("qty" to Between(5, 20)))
+users.countBy(mapOf("name" to Equal("ann")))
+
+// a list of maps is an OR (TypeORM `where: [{...}, {...}]`)
+users.findBy(listOf(mapOf("name" to "ann"), mapOf("age" to LessThan(13))))
+users.deleteBy(listOf(mapOf("active" to false), mapOf("lastLogin" to IsNull())))
+
+// update(criteria, partial): returns the rows changed
+users.updateBy(mapOf("status" to "trial"), mapOf("status" to "expired"))
+
+// find({ where, order, take, skip }): order maps property to "ASC" or "DESC", in the order given
+val page = users.find(where = mapOf("active" to true), order = mapOf("age" to "DESC", "name" to "ASC"), take = 20, skip = 40)
+val ofList = users.find(where = listOf(mapOf("name" to "ann"), mapOf("age" to LessThan(13))), take = 1)
+
+// count({ where })
+val adults = users.count(mapOf("age" to MoreThanOrEqual(18)))
+val either = users.count(listOf(mapOf("name" to "ann"), mapOf("age" to LessThan(13))))
+```
+
+| Operator | Matches |
+|---|---|
+| `Equal(value)` | `= value`, or `IS NULL` for `null` (a plain value in a map means the same) |
+| `Not(value)` / `Not(operator)` | `<> value` / `IS NOT NULL` for `null`; the negation of another operator |
+| `MoreThan`, `MoreThanOrEqual`, `LessThan`, `LessThanOrEqual` | `>`, `>=`, `<`, `<=` |
+| `Like(pattern)` | `LIKE`, case-sensitive, with your own `%` and `_` |
+| `In(values)` | `IN (...)`; an empty list matches nothing |
+| `IsNull()` | `IS NULL` |
+| `Between(low, high)` | `BETWEEN low AND high`, both ends included |
+
+Entries in one map are ANDed. Operators compile to the same conditions as `query { }`, so they behave the same on SQL and MongoDB. An empty list of where clauses throws `OrmException`, so a `deleteBy` cannot remove every row by accident. `updateBy` refuses an operator as a value to set, and it skips soft-deleted rows as the other bulk writes do. The list forms (`OR`) take no column list, so they do not have projected variants.
+
 `Repository<T>` adds `query("select * from users where age > ?", 30)`, `execute("update ...")` and `datastore`. `MongoRepository<T>` adds `aggregate(pipeline)`, `findRaw(filter)` and `collection`. Soft delete, relations, cascades and transactions work as for generated repositories. Declare an interface with derived queries (`@Repository interface ...`) when you want methods like `findByEmailAndActive`; the two styles mix freely.
 
 ## @Column

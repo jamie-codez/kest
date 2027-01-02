@@ -1,6 +1,8 @@
 package store
 
 import io.kest.orm.*
+import io.kest.orm.mongo.MongoRepositories
+import io.kest.orm.sql.SqlRepositories
 import org.junit.jupiter.api.Assumptions.assumeTrue
 import org.junit.jupiter.api.BeforeAll
 import org.junit.jupiter.api.DynamicTest
@@ -138,6 +140,87 @@ class OrmContractTest {
         val batch = listOf(item("ok1"), item("ok2"), item("dup").copy(sku = existing.sku), item("ok3"))
         assertThrows<DuplicateKeyException> { repo.saveAll(batch) }
         assertEquals(1, repo.count(), "nothing from the failed batch may remain")
+    }
+
+    /** The EntityRepository of this store for Item, the way `@InjectRepository` hands it out. */
+    private fun Db.finder(): EntityRepository<Item> =
+        if (conn == "mongo") MongoRepositories.of(orm, Item_Entity, conn) else SqlRepositories.of(orm, Item_Entity, conn)
+
+    private fun Db.seedWhereRows() = repo.saveAll(listOf(
+        item("apple", 5, Kind.SMALL, "x"), item("apricot", 20, Kind.LARGE), item("banana", 7, Kind.LARGE, "y"), item("cherry", 1, Kind.SMALL),
+    ))
+
+    private fun names(rows: List<Item>) = rows.map { it.name }.toSet()
+
+    @TestFactory fun `where operators in a map compare, match, and negate`() = case("operators") {
+        seedWhereRows()
+        val f = finder()
+        assertEquals(setOf("apricot", "banana"), names(f.findBy(mapOf("qty" to MoreThan(5)))))
+        assertEquals(setOf("apricot", "banana"), names(f.findBy(mapOf("qty" to MoreThanOrEqual(7)))))
+        assertEquals(setOf("apple", "cherry"), names(f.findBy(mapOf("qty" to LessThanOrEqual(5)))))
+        assertEquals(setOf("cherry"), names(f.findBy(mapOf("qty" to LessThan(2)))))
+        assertEquals(setOf("apricot", "cherry"), names(f.findBy(mapOf("qty" to In(listOf(1, 20))))))
+        assertEquals(emptySet(), names(f.findBy(mapOf("qty" to In(emptyList<Int>())))))
+        assertEquals(setOf("apple", "apricot", "banana"), names(f.findBy(mapOf("qty" to Between(5, 20)))))
+        assertEquals(setOf("apple", "apricot"), names(f.findBy(mapOf("name" to Like("ap%")))))
+        assertEquals(setOf("banana", "cherry"), names(f.findBy(mapOf("name" to Not(Like("ap%"))))))
+        assertEquals(setOf("apricot", "cherry"), names(f.findBy(mapOf("note" to IsNull()))))
+        assertEquals(setOf("apple", "banana"), names(f.findBy(mapOf("note" to Not(null)))))
+        assertEquals(setOf("apricot", "banana"), names(f.findBy(mapOf("kind" to Not(Kind.SMALL)))))
+        assertEquals(setOf("apricot"), names(f.findBy(mapOf("kind" to Kind.LARGE, "qty" to MoreThan(10)))), "entries in one map are ANDed")
+        assertEquals(1L, f.countBy(mapOf("name" to Equal("apple"))))
+        assertTrue(f.existsBy(mapOf("qty" to MoreThan(19))))
+        assertEquals("apricot", f.findOneBy(mapOf("qty" to MoreThan(19)))?.name)
+        assertEquals(setOf("apricot", "banana"), names(f.findPage(mapOf("qty" to MoreThan(5)), orderBy = "name")))
+    }
+
+    @TestFactory fun `where a list of maps is an OR`() = case("or") {
+        seedWhereRows()
+        val f = finder()
+        assertEquals(setOf("apple", "apricot"), names(f.findBy(listOf(mapOf("name" to "apple"), mapOf("qty" to MoreThan(15))))))
+        assertEquals(2L, f.countBy(listOf(mapOf("name" to "apple"), mapOf("qty" to MoreThan(15)))))
+        assertTrue(f.existsBy(listOf(mapOf("name" to "nope"), mapOf("name" to "cherry"))))
+        assertEquals("apricot", f.findOneBy(listOf(mapOf("name" to "zzz"), mapOf("qty" to MoreThan(15))))?.name)
+        assertThrows<OrmException> { f.findBy(emptyList<Map<String, Any?>>()) }
+    }
+
+    @TestFactory fun `where updateBy and deleteBy take the same criteria`() = case("updateBy") {
+        seedWhereRows()
+        val f = finder()
+        assertEquals(2L, f.updateBy(mapOf("kind" to Kind.LARGE), mapOf("note" to "bulk")))
+        assertEquals(setOf("apricot", "banana"), names(f.findBy(mapOf("note" to "bulk"))))
+        assertEquals(2L, f.updateBy(listOf(mapOf("name" to "apple"), mapOf("name" to "cherry")), mapOf("qty" to 0)))
+        assertEquals(setOf("apple", "cherry"), names(f.findBy(mapOf("qty" to 0))))
+        assertEquals(0L, f.updateBy(mapOf("name" to "nobody"), mapOf("qty" to 9)))
+        assertThrows<OrmException> { f.updateBy(mapOf("name" to "apple"), emptyMap()) }
+        assertThrows<OrmException> { f.updateBy(mapOf("name" to "apple"), mapOf("qty" to MoreThan(1))) }
+
+        // apple and cherry both have qty 0 now, so the OR removes exactly those two
+        assertEquals(2L, f.deleteBy(listOf(mapOf("name" to "apple"), mapOf("qty" to LessThanOrEqual(0)))))
+        assertEquals(setOf("apricot", "banana"), names(f.findBy(emptyMap())))
+        assertThrows<OrmException> { f.deleteBy(emptyList<Map<String, Any?>>()) }
+        assertEquals(2L, f.countBy(emptyMap()), "the refused delete removed nothing")
+    }
+
+    @TestFactory fun `find takes where, order, take and skip`() = case("find") {
+        seedWhereRows()
+        val f = finder()
+        assertEquals(listOf("apricot", "banana", "apple", "cherry"), f.find(order = mapOf("qty" to "DESC")).map { it.name })
+        assertEquals(listOf("banana", "apple"), f.find(order = mapOf("qty" to "desc"), take = 2, skip = 1).map { it.name }, "the direction is case-insensitive")
+        assertEquals(listOf("apple", "apricot", "banana"), f.find(where = mapOf("qty" to MoreThan(1)), order = mapOf("name" to "ASC")).map { it.name })
+        assertEquals(setOf("apple", "cherry"), names(f.find(where = listOf(mapOf("name" to "apple"), mapOf("qty" to LessThan(2))))))
+        assertEquals(1, f.find(where = listOf(mapOf("kind" to Kind.LARGE), mapOf("kind" to Kind.SMALL)), take = 1).size)
+        assertThrows<OrmException> { f.find(order = mapOf("qty" to "SIDEWAYS")) }
+        assertThrows<OrmException> { f.find(take = -1) }
+    }
+
+    @TestFactory fun `count takes the same where`() = case("count") {
+        seedWhereRows()
+        val f = finder()
+        assertEquals(4L, f.count(emptyMap()))
+        assertEquals(2L, f.count(mapOf("kind" to Kind.SMALL)))
+        assertEquals(3L, f.count(mapOf("qty" to MoreThanOrEqual(5))))
+        assertEquals(3L, f.count(listOf(mapOf("name" to "apple"), mapOf("qty" to MoreThan(6)))))
     }
 
     @TestFactory fun `transaction commits together and rolls back together`() = case("transaction") {
