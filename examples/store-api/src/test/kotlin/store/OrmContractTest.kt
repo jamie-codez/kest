@@ -10,6 +10,8 @@ import org.junit.jupiter.api.TestFactory
 import org.junit.jupiter.api.assertThrows
 import java.math.BigDecimal
 import java.time.Instant
+import java.time.LocalDate
+import java.time.LocalDateTime
 import java.time.temporal.ChronoUnit
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
@@ -31,6 +33,8 @@ data class Item(
     val kind: Kind = Kind.SMALL,
     val addedAt: Instant = Instant.now().truncatedTo(ChronoUnit.MILLIS),
     val note: String? = null,
+    val due: LocalDate? = null,
+    val checkedAt: LocalDateTime? = null,
     @Version val version: Long = 0,
 )
 
@@ -238,6 +242,20 @@ class OrmContractTest {
         assertEquals(a.sku, repo.findById(a.id!!)!!.sku, "the first row must not keep the change the second one failed")
         assertEquals(b.sku, repo.findById(b.id!!)!!.sku)
         assertEquals(0L, finder().countBy(mapOf("sku" to taken)), "no row may keep the value that was refused")
+    }
+
+    @TestFactory fun `updateBy sets dates that read back and match a filter`() = case("bulk dates") {
+        val a = repo.save(item("a1"))
+        repo.save(item("b1"))
+        val due = LocalDate.of(2030, 2, 3)
+        val checked = LocalDateTime.of(2030, 2, 3, 10, 30)
+        assertEquals(2L, finder().updateBy(mapOf("name" to In(listOf("a1", "b1"))), mapOf("due" to due, "checkedAt" to checked)))
+        val read = assertNotNull(repo.findById(a.id!!))
+        assertEquals(due, read.due, "the entity read gets the date back, as an entity write stores it")
+        assertEquals(checked, read.checkedAt)
+        assertEquals(setOf("a1", "b1"), names(finder().findBy(mapOf("due" to due))))
+        assertEquals(setOf("a1", "b1"), names(finder().findBy(mapOf("checkedAt" to checked))))
+        assertEquals(0L, finder().countBy(mapOf("due" to LocalDate.of(2030, 2, 4))))
     }
 
     @TestFactory fun `find takes where, order, take and skip`() = case("find") {

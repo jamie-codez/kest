@@ -399,7 +399,8 @@ class MongoDatastore(
             guard {
                 val s = current.get()
                 val f = filter(meta, query.where, args)
-                val u = Updates.combine(set.map { Updates.set(fieldOf(meta.column(it.property)), it.value) })
+                // each value is stored as an entity write stores it (a LocalDate as a string, say), so the entity reads give it back
+                val u = Updates.combine(set.map { a -> val col = meta.column(a.property); Updates.set(fieldOf(col), toBsonValue(col, meta, a.value)) })
                 (if (s != null) col(meta).updateMany(s, f, u) else col(meta).updateMany(f, u)).modifiedCount
             }
         }
@@ -417,8 +418,6 @@ class MongoDatastore(
         is And -> Filters.and(c.parts.map { cond(m, it, args) })
         is Or -> Filters.or(c.parts.map { cond(m, it, args) })
         is Not -> Filters.nor(cond(m, c.inner, args))
-        // the orm resolves these into IN conditions before a document store sees them (see RelationFilters)
-        is Match -> throw OrmException("internal: a condition on related rows (${c.relation}) reached MongoDB unresolved")
         is Cmp -> {
             if ('.' in c.property) throw OrmException("Filtering on a related entity ('${c.property}') needs a SQL datastore; MongoDB documents hold no joins. Load the relation with fetch() or query the other collection first")
             val col = m.column(c.property)
