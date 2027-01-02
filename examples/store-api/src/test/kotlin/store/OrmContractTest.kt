@@ -249,6 +249,17 @@ class OrmContractTest {
         assertThrows<OrmException> { f.findAndCount(take = -1) }
     }
 
+    @TestFactory fun `insertMany stores every new row with its key, and is all or nothing`() = case("insertMany") {
+        val rows = repo.insertMany(listOf(item("a1"), item("a2"), item("a3")))
+        assertEquals(3, rows.size)
+        assertTrue(rows.all { it.id != null }, "each inserted row gets its key")
+        assertEquals(3, repo.count())
+        assertEquals(emptyList(), repo.insertMany(emptyList()))
+        val existing = rows.first()
+        assertThrows<DuplicateKeyException> { repo.insertMany(listOf(item("ok1"), item("dup").copy(sku = existing.sku), item("ok2"))) }
+        assertEquals(3, repo.count(), "nothing from the failed batch may remain")
+    }
+
     @TestFactory fun `transaction commits together and rolls back together`() = case("transaction") {
         orm.transaction(conn) { repo.save(item("t1")); repo.save(item("t2")) }
         assertEquals(2, repo.count())
