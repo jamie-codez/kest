@@ -269,6 +269,25 @@ class OrmContractTest {
         assertEquals(setOf("held", "open"), names(f.findBy(emptyMap())), "the row with a null note is kept")
     }
 
+    @TestFactory fun `double negation and negated null checks match as SQL does`() = case("double negation") {
+        repo.saveAll(listOf(item("held", note = "hold"), item("ready", note = "ready"), item("open")))
+        val f = finder()
+        assertEquals(setOf("held"), names(f.findBy(mapOf("note" to Not(Not(Equal("hold")))))), "NOT NOT p is p, so a null row stays out")
+        assertEquals(setOf("open"), names(f.findBy(mapOf("note" to Not(Not(null))))), "NOT NOT null is IS NULL")
+        assertEquals(setOf("held", "ready"), names(f.findBy(mapOf("note" to Not(null)))), "NOT IS NOT NULL is IS NOT NULL")
+        assertEquals(setOf("held", "ready"), names(f.findBy(mapOf("note" to Not(IsNull())))), "NOT IS NULL is IS NOT NULL")
+        assertEquals(1L, f.deleteBy(mapOf("note" to Not(Not(Equal("hold"))))), "the bulk delete removes only the matching row")
+        assertEquals(setOf("ready", "open"), names(f.findBy(emptyMap())), "the rows that did not match are kept, the null one included")
+    }
+
+    @TestFactory fun `NOT IN an empty list matches every row, nulls included`() = case("empty not-in") {
+        repo.saveAll(listOf(item("held", note = "hold"), item("open")))
+        val f = finder()
+        assertEquals(setOf("held", "open"), names(f.findBy(mapOf("note" to Not(In(emptyList<String>()))))), "NOT (x IN ()) holds for every row")
+        assertEquals(setOf("held", "open"), names(f.query { where(Item::note notWithin emptyList<String>()) }), "x NOT IN () holds for every row")
+        assertEquals(2L, f.countBy(mapOf("note" to Not(In(emptyList<String>())))))
+    }
+
     @TestFactory fun `find takes where, order, take and skip`() = case("find") {
         seedWhereRows()
         val f = finder()
