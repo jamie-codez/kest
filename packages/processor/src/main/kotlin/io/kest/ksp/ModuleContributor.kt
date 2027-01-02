@@ -5,7 +5,6 @@ import com.google.devtools.ksp.isPublic
 import com.google.devtools.ksp.processing.Dependencies
 import com.google.devtools.ksp.processing.Resolver
 import com.google.devtools.ksp.symbol.KSClassDeclaration
-import com.google.devtools.ksp.symbol.KSType
 
 /** @Module graph validation + `<Module>_Kest` descriptors (providers, controllers, routes). */
 class ModuleContributor : Contributor {
@@ -35,7 +34,7 @@ class ModuleContributor : Contributor {
                 env.logger.error("@Module ${decl.fqn} is missing from the module graph, so no descriptor was written", decl)
                 continue
             }
-            // a handler type that is still unresolved would be written as an error type (or as no return type): wait for the next round
+            // a handler parameter type that is still unresolved would be written as an error type: wait for the next round
             val unresolved = info.allProviders.flatMap { unresolvedHandlerTypes(it.decl) }
             if (unresolved.isNotEmpty()) {
                 val why = "a handler has a type KSP cannot resolve yet: ${unresolved.joinToString()}"
@@ -55,22 +54,17 @@ class ModuleContributor : Contributor {
     }
 
     /**
-     * The types of the `@Discoverable` handlers of [decl] that cannot be written yet: a parameter that is not denotable (an error type,
-     * e.g. a class not generated so far), or a return type that contains an error type. A return type of `Publisher<Order>` that KSP
-     * cannot resolve became `null` in the descriptor, so the schema later reported "has no return type".
+     * The parameters of the `@Discoverable` handlers of [decl] whose types cannot be written yet: a parameter that is not denotable (an
+     * error type, e.g. a class not generated so far). Return types are not checked. An error return type is written as `null`, which is
+     * harmless where the return type is unused (an advice, a plain HTTP route), so deferring on it would fail builds that pass today.
      */
     private fun unresolvedHandlerTypes(decl: KSClassDeclaration): List<String> =
         decl.getDeclaredFunctions().filter { fn ->
             fn.isPublic() && fn.annotations.any { a -> (a.annotationType.resolve().declaration as? KSClassDeclaration)?.annotation(DISCOVERABLE) != null }
         }.flatMap { fn ->
             val where = "${decl.simpleName.asString()}.${fn.simpleName.asString()}"
-            val params = fn.parameters.filter { p -> !p.type.resolve().isDenotable() }.map { p -> "$where parameter '${p.name?.asString() ?: "?"}'" }
-            val result = if (fn.returnType?.resolve()?.hasErrorType() == true) listOf("$where return type") else emptyList()
-            params + result
+            fn.parameters.filter { p -> !p.type.resolve().isDenotable() }.map { p -> "$where parameter '${p.name?.asString() ?: "?"}'" }
         }.toList()
 }
-
-/** True when the type, or a type argument of it, is one KSP could not resolve. A type parameter is not an error, so it stays as it was. */
-private fun KSType.hasErrorType(): Boolean = isError || arguments.any { it.type?.resolve()?.hasErrorType() == true }
 
 private const val DISCOVERABLE = "io.kest.core.Discoverable"
