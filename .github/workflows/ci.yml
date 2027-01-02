@@ -1,12 +1,14 @@
 name: ci
 
-# Builds and tests every pull request and every push. Tests that need Docker services
+# Builds and tests every pull request and every push to main. Tests that need Docker services
 # (databases, brokers) skip themselves when the service is not running, so this job proves
 # the build, the processor, the unit tests and the example applications.
+# A pull request's branch is built by its pull_request run. A push to that branch would build the
+# same commit again, so only main is built on push. dev and prod are built by the release workflow.
 on:
   pull_request:
   push:
-    branches-ignore: [prod, dev]   # prod and dev are built by the release workflow, which runs the same build and tests first
+    branches: [main]
 
 permissions:
   contents: read

@@ -41,15 +41,18 @@ class InjectRepositoryTest {
                 val a = repo.save(Gadget(name = "a", price = 10, colour = "red")); val b = repo.save(Gadget(name = "b", price = 20, colour = "red")); repo.save(Gadget(name = "c", price = 30))
                 assertEquals("b", repo.findById(b.id!!, listOf("name"))?.get(Gadget::name), "[$c] findById with columns")
                 assertEquals(listOf("a", "b"), repo.findBy("colour", "red", listOf("name")).map { it[Gadget::name] }.sorted(), "[$c] findBy with columns")
-                assertEquals(listOf("c"), repo.findBy(mapOf("colour" to null), listOf("name")).map { it[Gadget::name] }, "[$c] null matches missing")
+                assertEquals(listOf("c"), repo.findBy(mapOf("colour" to IsNull()), listOf("name")).map { it[Gadget::name] }, "[$c] IsNull matches missing")
+                assertFailsWith<OrmException>("[$c] a plain null is refused") { repo.findBy(mapOf("colour" to null), listOf("name")) }
                 assertEquals("b", repo.findOneBy(mapOf("colour" to "red", "price" to 20), listOf("name"))?.get(Gadget::name), "[$c] findOneBy with columns")
                 assertNull(repo.findOneBy("name", "zzz", listOf("name")))
                 assertEquals(2, repo.findByIds(listOf(a.id!!, b.id!!), listOf("name")).size, "[$c] findByIds with columns")
                 assertEquals(emptyList(), repo.findByIds(emptyList(), listOf("name")))
                 assertEquals(listOf("c", "b"), repo.findPage(orderBy = "price", descending = true, limit = 2, columns = listOf("name")).map { it[Gadget::name] }, "[$c] findPage with columns")
                 assertEquals(listOf("b"), repo.findPage(orderBy = "price", limit = 1, offset = 1, columns = listOf("name")).map { it[Gadget::name] })
-                val (rows, total) = repo.findAndCount(mapOf("colour" to "red"), "name", limit = 1, columns = listOf("name"))
+                val (rows, total) = repo.findAndCount(mapOf("colour" to "red"), mapOf("name" to "ASC"), take = 1, columns = listOf("name"))
                 assertEquals(listOf("a"), rows.map { it[Gadget::name] }, "[$c] findAndCount with columns"); assertEquals(2L, total)
+                val (skipped, skippedTotal) = repo.findAndCount(mapOf("colour" to "red"), mapOf("price" to "DESC"), take = 1, skip = 1, columns = listOf("name"))
+                assertEquals(listOf("a"), skipped.map { it[Gadget::name] }, "[$c] findAndCount skips after the order"); assertEquals(2L, skippedTotal, "[$c] the total ignores take and skip")
                 assertFailsWith<OrmException> { repo.findBy("nope", 1, listOf("name")) }
             }
         } finally { app.close() }
@@ -66,8 +69,8 @@ class InjectRepositoryTest {
             assertEquals(listOf("a", "b"), svc.bound.findBy("colour", "red", listOf("name")).map { it[Gadget::name] }.sorted(), "[main] findBy(property, value, columns)")
             assertEquals("b", svc.bound.findOneBy(mapOf("colour" to "red", "price" to 20), listOf("name"))?.get(Gadget::name), "[main] findOneBy(map, columns)")
             assertEquals(listOf("a", "b"), svc.bound.findPage(where = mapOf("colour" to "red"), orderBy = "name", columns = listOf("name")).map { it[Gadget::name] }, "[main] findPage(where, orderBy, columns)")
-            val (rows, total) = svc.bound.findAndCount(mapOf("colour" to "red"), "name", limit = 1, columns = listOf("name"))
-            assertEquals(listOf("a"), rows.map { it[Gadget::name] }, "[main] findAndCount(where, orderBy, limit, columns)"); assertEquals(2L, total)
+            val (rows, total) = svc.bound.findAndCount(mapOf("colour" to "red"), mapOf("name" to "ASC"), take = 1, columns = listOf("name"))
+            assertEquals(listOf("a"), rows.map { it[Gadget::name] }, "[main] findAndCount(where, order, take, columns)"); assertEquals(2L, total)
             assertEquals(2L, svc.bound.countBy(mapOf("colour" to "red")), "[main] countBy, unchanged")
 
             svc.events.deleteAll()
@@ -87,14 +90,18 @@ class InjectRepositoryTest {
                 val a = repo.save(Gadget(name = "a", price = 10, colour = "red")); val b = repo.save(Gadget(name = "b", price = 20, colour = "red")); repo.save(Gadget(name = "c", price = 30))
                 assertNotNull(a.id, "[$c] save"); assertEquals("b", repo.findById(b.id!!)!!.name)
                 assertEquals(listOf("a", "b"), repo.findBy("colour", "red").map { it.name }.sorted(), "[$c] findBy")
-                assertEquals(listOf("c"), repo.findBy(mapOf("colour" to null)).map { it.name }, "[$c] null matches missing")
+                assertEquals(listOf("c"), repo.findBy(mapOf("colour" to IsNull())).map { it.name }, "[$c] IsNull matches missing")
+                assertFailsWith<OrmException>("[$c] a plain null is refused") { repo.findBy(mapOf("colour" to null)) }
                 assertEquals("b", repo.findOneBy(mapOf("colour" to "red", "price" to 20))!!.name, "[$c] several properties")
                 assertNull(repo.findOneBy("name", "zzz"))
                 assertEquals(2, repo.findByIds(listOf(a.id!!, b.id!!)).size, "[$c] findByIds"); assertEquals(emptyList(), repo.findByIds(emptyList()))
                 assertEquals(2L, repo.countBy(mapOf("colour" to "red"))); assertTrue(repo.existsBy(mapOf("name" to "c"))); assertFalse(repo.existsBy(mapOf("name" to "d")))
                 assertEquals(listOf("c", "b"), repo.findPage(orderBy = "price", descending = true, limit = 2).map { it.name }, "[$c] page")
                 assertEquals(listOf("b"), repo.findPage(orderBy = "price", limit = 1, offset = 1).map { it.name })
-                val (rows, total) = repo.findAndCount(mapOf("colour" to "red"), "name", limit = 1); assertEquals(listOf("a"), rows.map { it.name }); assertEquals(2L, total, "[$c] findAndCount")
+                val (rows, total) = repo.findAndCount(mapOf("colour" to "red"), mapOf("name" to "ASC"), take = 1); assertEquals(listOf("a"), rows.map { it.name }); assertEquals(2L, total, "[$c] findAndCount")
+                val (pageOr, totalOr) = repo.findAndCount(listOf(mapOf("name" to "a"), mapOf("name" to "c")), mapOf("name" to "DESC"), take = 1)
+                assertEquals(listOf("c"), pageOr.map { it.name }, "[$c] findAndCount over an OR of where maps"); assertEquals(2L, totalOr, "[$c] the OR's total")
+                assertEquals(3L, repo.findAndCount().second, "[$c] findAndCount() with no arguments counts every row")
                 assertFailsWith<OrmException> { repo.findBy("nope", 1) }
                 assertEquals(1L, repo.deleteBy(mapOf("name" to "c")), "[$c] deleteBy"); assertEquals(2L, repo.count())
             }

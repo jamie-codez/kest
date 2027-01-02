@@ -77,6 +77,17 @@ interface Datastore : AutoCloseable {
     fun supportsRelationFilter(meta: EntityMeta<*>, relation: Relation<*>): Boolean = false
 
     /**
+     * Reads the columns named by [query]'s `select` from the rows matching [query], each joined to the related rows of [joins]. A column is a property of
+     * the entity, or `relation.property` for a joined one. Each row is a map from those names to values. Only SQL datastores implement it.
+     */
+    fun projectJoined(meta: EntityMeta<*>, query: Query, args: Array<Any?>, joins: List<ResolvedJoin>): List<Map<String, Any?>> =
+        throw OrmException("Datastore '$name' does not support joins: use a SQL connection")
+
+    /** The number of joined rows [query] returns, ignoring its paging. Only SQL datastores implement it. */
+    fun countJoined(meta: EntityMeta<*>, query: Query, args: Array<Any?>, joins: List<ResolvedJoin>): Long =
+        throw OrmException("Datastore '$name' does not support joins: use a SQL connection")
+
+    /**
      * Runs a grouped query (see [AggregateSpec]) and returns its rows as maps from output name to value. Only SQL datastores implement it.
      */
     fun aggregate(meta: EntityMeta<*>, spec: AggregateSpec, args: Array<Any?>): List<Map<String, Any?>> =

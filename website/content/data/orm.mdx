@@ -80,15 +80,92 @@ Both extend `EntityRepository<T>`, which adds the TypeORM-style finders to the C
 
 ```kotlin
 users.findBy("colour", "red")                           // rows where a property equals a value
-users.findBy(mapOf("colour" to "red", "price" to 20))   // several properties; null matches a missing value
+users.findBy(mapOf("colour" to "red", "price" to 20))   // several properties; a plain null is refused, use IsNull() for a missing value
 users.findOneBy("email", "a@b.c")
 users.findByIds(listOf(1, 2, 3))
 users.countBy(mapOf("active" to true)); users.existsBy(mapOf("email" to e)); users.deleteBy(mapOf("active" to false))
 users.findPage(orderBy = "name", limit = 20, offset = 40)
-val (rows, total) = users.findAndCount(mapOf("active" to true), "name", limit = 20)
+val (rows, total) = users.findAndCount(where = mapOf("active" to true), order = mapOf("name" to "ASC"), take = 20)
 ```
 
+### Where objects, like TypeORM
+
+A value in a `where` map can be an operator, and the same map works for every finder, count, exists, delete and update:
+
+```kotlin
+import io.kest.orm.*
+
+users.findBy(mapOf("age" to MoreThan(18), "status" to In(listOf("active", "trial"))))
+users.findBy(mapOf("email" to Not(Like("%@spam.test")), "deletedNote" to IsNull()))
+users.findBy(mapOf("qty" to Between(5, 20)))
+users.countBy(mapOf("name" to Equal("ann")))
+
+// a list of maps is an OR (TypeORM `where: [{...}, {...}]`)
+users.findBy(listOf(mapOf("name" to "ann"), mapOf("age" to LessThan(13))))
+users.deleteBy(listOf(mapOf("active" to false), mapOf("lastLogin" to IsNull())))
+
+// update(criteria, partial): returns the rows changed
+users.updateBy(mapOf("status" to "trial"), mapOf("status" to "expired"))
+
+// find({ where, order, take, skip }): order maps property to "ASC" or "DESC", in the order given
+val page = users.find(where = mapOf("active" to true), order = mapOf("age" to "DESC", "name" to "ASC"), take = 20, skip = 40)
+val ofList = users.find(where = listOf(mapOf("name" to "ann"), mapOf("age" to LessThan(13))), take = 1)
+
+// count({ where })
+val adults = users.count(mapOf("age" to MoreThanOrEqual(18)))
+val either = users.count(listOf(mapOf("name" to "ann"), mapOf("age" to LessThan(13))))
+
+// findAndCount({ where, order, take, skip }) returns Pair<List<T>, Long>: the rows of that page, and the count of every matching row, ignoring take and skip.
+// Its where can also be a list of maps (an OR), as in find.
+val (page, total) = users.findAndCount(where = mapOf("active" to true), order = mapOf("age" to "DESC"), take = 20, skip = 40)   // total counts every active user
+```
+
+| Operator | Matches |
+|---|---|
+| `Equal(value)` | `= value` |
+| `Not(value)` / `Not(operator)` | `<> value` / `IS NOT NULL` for `null`; the negation of another operator |
+| `MoreThan`, `MoreThanOrEqual`, `LessThan`, `LessThanOrEqual` | `>`, `>=`, `<`, `<=` |
+| `Like(pattern)` | `LIKE`, case-sensitive, with your own `%` and `_` |
+| `In(values)` | `IN (...)`; an empty list matches nothing |
+| `IsNull()` | `IS NULL` |
+| `Between(low, high)` | `BETWEEN low AND high`, both ends included |
+
+Entries in one map are ANDed. A plain `null` value is refused with `OrmException`, as TypeORM does by default; write `IsNull()` to match a missing value. `Equal(null)` and `Not(null)` keep the `IS NULL` and `IS NOT NULL` meaning. Operators compile to the same conditions as `query { }`, so they behave the same on SQL and MongoDB. An empty list of where clauses throws `OrmException`, so a `deleteBy` cannot remove every row by accident. `updateBy` refuses an operator as a value to set, and it skips soft-deleted rows as the other bulk writes do. The list forms (`OR`) take no column list, so they do not have projected variants.
+
 `Repository<T>` adds `query("select * from users where age > ?", 30)`, `execute("update ...")` and `datastore`. `MongoRepository<T>` adds `aggregate(pipeline)`, `findRaw(filter)` and `collection`. Soft delete, relations, cascades and transactions work as for generated repositories. Declare an interface with derived queries (`@Repository interface ...`) when you want methods like `findByEmailAndActive`; the two styles mix freely.
+
+### Joins and column selection
+
+`find`, `findAll`, `findAndCount` and `findAllAndCount` take the where objects, plus `order`, `take` and `skip`. Add `columns` and `joins` and the rows come back as projections, where a column is a property of the entity or `relation.property` for a joined one:
+
+```kotlin
+val rows: List<Projection<Shelf>> = shelves.find(
+    where = mapOf("name" to Like("M%")),
+    order = mapOf("name" to "ASC"),
+    columns = listOf("name", "boxes.label"),
+    joins = listOf(Join("boxes", JoinType.LEFT, mapOf("label" to Not("beta")))),
+)
+rows.map { it.toMap()["boxes.label"] }
+
+// a page and its total, counted over the joined rows
+val (page, total) = shelves.findAndCount(
+    take = 20, order = mapOf("name" to "ASC"),
+    columns = listOf("name", "boxes.label"), joins = listOf(Join("boxes")),
+)
+```
+
+| Join type | Keeps | The join's `where` |
+|---|---|---|
+| `INNER` | parents with a match | in the ON clause |
+| `LEFT` (default) | every parent | in the ON clause |
+| `RIGHT` | every related row, with or without a parent | in WHERE, so related rows that fail it are dropped |
+| `FULL` | both sides | refused with a `where`, and on a soft-deleted table; MySQL has no `FULL OUTER JOIN` and refuses it |
+
+- A join follows a foreign key: `@OneToMany`, `@ManyToOne` and `@OneToOne`. Many-to-many relations, `@JoinTable` link tables, self joins and joins to another connection are refused.
+- A soft-deleted related row never matches. A `FULL` join of a soft-deleted table is refused, because a deleted row would drop its parent.
+- A to-many join gives one row per related row, so `take` and `skip` count joined rows and can split a parent across pages. Sorting on a joined column is not supported.
+- Name a joined column only with its join: `columns = listOf("boxes.label")` without `Join("boxes")` throws.
+- `FULL OUTER JOIN` needs a database that has it: MySQL refuses it. MongoDB has no joined reads and throws `OrmException`.
 
 ## @Column
 
@@ -332,7 +409,7 @@ val rows = orm.queryRunner("main").use { it.query("select holder, balance from d
 - A runner belongs to one thread at a time. MongoDB does not offer one: use `transaction { }` there.
 
 <Callout type="note" title="Not in the query builder yet">
-Subqueries, ordering by a joined property, and grouped queries on MongoDB are still to come. Use `@SqlQuery`, `@NativeQuery` or a query runner for them in the meantime. There is no separate insert builder: `insert`, `insertAll` and `upsert` cover it.
+Subqueries, ordering by a joined property, and grouped queries on MongoDB are still to come. Use `@SqlQuery`, `@NativeQuery` or a query runner for them in the meantime. There is no separate insert builder: `insert`, `insertMany` and `upsert` cover it.
 </Callout>
 
 ## Selecting columns
@@ -392,7 +469,7 @@ val first: Projection<Order>? = openOrders.findOneBy(mapOf("status" to "open", "
 val rows: List<Projection<Order>> = openOrders.findPage(orderBy = "createdAt", limit = 20, columns = listOf("id"))
 ```
 
-`findById`, `findAll` (plain, sorted and paged) are on every `CrudRepository`. `findBy`, `findOneBy`, `findByIds`, `findPage` and `findAndCount` are on the repositories injected with [`@InjectRepository`](#injecting-a-repository-injectrepository), which are `EntityRepository`s.
+`findById`, `findAll` (plain, sorted and paged) are on every `CrudRepository`. `findBy`, `findOneBy`, `findByIds`, `findPage` and `findAndCount` (TypeORM's form, with where, order, take and skip) are on the repositories injected with [`@InjectRepository`](#injecting-a-repository-injectrepository), which are `EntityRepository`s.
 
 A `Projection` is the same for each: `contains(Order::total)` says whether a column was selected, and `toMap()` gives the selected columns by property name, for Java callers.
 
@@ -480,6 +557,7 @@ Against a real PostgreSQL, and Redis where it is running: a marked query is read
 - `@Unique` is enforced by the database: a violating write throws `DuplicateKeyException`.
 - `@Version` gives optimistic locking: an update with a stale version throws `OptimisticLockException`.
 - `saveAll` is one transaction, batched where the driver allows.
+- `insertMany` inserts new rows only, in one batch. A duplicate key throws `DuplicateKeyException` and stores none of the rows.
 - Every repository method is atomic; see [Transactions](/docs/data/transactions) for groups of them.
 
 <Callout type="note" title="Performance">
