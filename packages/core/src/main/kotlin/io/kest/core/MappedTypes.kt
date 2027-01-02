@@ -23,9 +23,11 @@ enum class MappedKind {
  * interface UpdateUserDtoSpec
  * ```
  *
- * The processor generates `data class UpdateUserDto` in the marker's package, with the constructor properties of the sources. Only
- * constructor properties are copied; their types are kept, and so are their `io.kest.validation` annotations. Default values are not
- * copied (except `null` for [MappedKind.PARTIAL]), so a picked property that had a default is required in the new class.
+ * The processor generates `UpdateUserDto` in the marker's package. A data-class source gives a `data class`, and a regular class gives a
+ * regular `class` (with several sources, the first one decides). The properties are the constructor properties and the body properties
+ * with a backing field of the sources; their types are kept, and so are their `io.kest.validation` annotations. Computed and private
+ * body properties are not copied. Default values are not copied (except `null` for [MappedKind.PARTIAL]), so a picked property that had a
+ * default is required in the new class.
  *
  * @property of the source classes (one for PARTIAL, PICK and OMIT; one or more for INTERSECTION).
  * @property name the name of the generated class.
