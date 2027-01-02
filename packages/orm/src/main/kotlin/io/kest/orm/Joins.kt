@@ -4,14 +4,14 @@ package io.kest.orm
 enum class JoinType { INNER, LEFT, RIGHT, FULL }
 
 /**
- * Joins a relation of the entity into a find, count or page (`find`, `findAll`, `findAllAndCount`, `findAndCount` with `columns`).
+ * Joins a relation of the entity into a read with `columns` (`find`, `findAll`, `findPage`, `findAndCount`, `findAllAndCount`). It goes in
+ * [FindOptions.relations]: the join type, and the filter on the related rows.
  * [where] filters the related rows and sits in the join's ON clause, so a LEFT join still keeps every parent that has no match.
  * A to-many relation gives one row per related row: the rows, the paging and the count are all over those joined rows.
  * ```
  * shelves.findAll(
- *     where = mapOf("name" to "Main"),
+ *     FindOptions(where = mapOf("name" to "Main"), relations = listOf(Join("boxes", JoinType.LEFT, mapOf("label" to Like("B%"))))),
  *     columns = listOf("name", "boxes.label"),
- *     joins = listOf(Join("boxes", JoinType.LEFT, mapOf("label" to Like("B%")))),
  * )
  * ```
  * Joined columns are read with `relation.property` names. Sorting on a joined column and joining a many-to-many or junction-table relation are not supported.

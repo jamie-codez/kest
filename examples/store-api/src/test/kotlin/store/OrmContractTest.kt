@@ -1,5 +1,6 @@
 package store
 
+import io.kest.core.SortDirection
 import io.kest.orm.*
 import io.kest.orm.mongo.MongoRepositories
 import io.kest.orm.sql.SqlRepositories
@@ -17,6 +18,7 @@ import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicInteger
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
@@ -183,7 +185,7 @@ class OrmContractTest {
         assertEquals(1L, f.countBy(mapOf("name" to Equal("apple"))))
         assertTrue(f.existsBy(mapOf("qty" to MoreThan(19))))
         assertEquals("apricot", f.findOneBy(mapOf("qty" to MoreThan(19)))?.name)
-        assertEquals(setOf("apricot", "banana"), names(f.findPage(mapOf("qty" to MoreThan(5)), orderBy = "name")))
+        assertEquals(setOf("apricot", "banana"), names(f.findPage(FindOptions(where = mapOf("qty" to MoreThan(5)), order = mapOf("name" to SortDirection.ASC)))))
     }
 
     @TestFactory fun `where a list of maps is an OR`() = case("or") {
@@ -230,7 +232,7 @@ class OrmContractTest {
         assertEquals(4L, f.countBy(emptyMap()))
         assertTrue(f.existsBy(emptyMap()))
         assertEquals(4, f.findBy(emptyMap()).size)
-        assertEquals(4, f.find(where = listOf(mapOf("sku" to "x"), emptyMap())).size)
+        assertEquals(4, f.find(FindOptions(where = listOf(mapOf("sku" to "x"), emptyMap()))).size)
         assertEquals(4, f.count(listOf<Map<String, Any?>>(emptyMap())).toInt())
     }
 
@@ -291,13 +293,35 @@ class OrmContractTest {
     @TestFactory fun `find takes where, order, take and skip`() = case("find") {
         seedWhereRows()
         val f = finder()
-        assertEquals(listOf("apricot", "banana", "apple", "cherry"), f.find(order = mapOf("qty" to "DESC")).map { it.name })
-        assertEquals(listOf("banana", "apple"), f.find(order = mapOf("qty" to "desc"), take = 2, skip = 1).map { it.name }, "the direction is case-insensitive")
-        assertEquals(listOf("apple", "apricot", "banana"), f.find(where = mapOf("qty" to MoreThan(1)), order = mapOf("name" to "ASC")).map { it.name })
-        assertEquals(setOf("apple", "cherry"), names(f.find(where = listOf(mapOf("name" to "apple"), mapOf("qty" to LessThan(2))))))
-        assertEquals(1, f.find(where = listOf(mapOf("kind" to Kind.LARGE), mapOf("kind" to Kind.SMALL)), take = 1).size)
-        assertThrows<OrmException> { f.find(order = mapOf("qty" to "SIDEWAYS")) }
-        assertThrows<OrmException> { f.find(take = -1) }
+        assertEquals(listOf("apricot", "banana", "apple", "cherry"), f.find(FindOptions(order = mapOf("qty" to SortDirection.DESC))).map { it.name })
+        assertEquals(listOf("banana", "apple"), f.find(FindOptions(order = mapOf("qty" to SortDirection.DESC), take = 2, skip = 1)).map { it.name }, "skip 1 and take 2")
+        assertEquals(listOf("apple", "apricot", "banana"), f.find(FindOptions(where = mapOf("qty" to MoreThan(1)), order = mapOf("name" to SortDirection.ASC))).map { it.name })
+        assertEquals(setOf("apple", "cherry"), names(f.find(FindOptions(where = listOf(mapOf("name" to "apple"), mapOf("qty" to LessThan(2)))))))
+        assertEquals(1, f.find(FindOptions(where = listOf(mapOf("kind" to Kind.LARGE), mapOf("kind" to Kind.SMALL)), take = 1)).size)
+        assertThrows<OrmException> { f.find(FindOptions(take = -1)) }
+    }
+
+    @TestFactory fun `queryExists and the sort direction enum, in the typed DSL`() = case("queryExists") {
+        seedWhereRows()
+        val f = finder()
+        assertTrue(f.queryExists { where(Item::name eq "apricot") })
+        assertFalse(f.queryExists { where(Item::name eq "nope") })
+        assertFalse(f.queryExists { where((Item::name eq "apricot") and (Item::name eq "apple")) }, "no row has both names")
+        assertTrue(f.queryExists(), "no block: any row")
+        assertEquals(listOf("apricot", "banana", "apple", "cherry"), f.query { orderBy(Item::qty.sort(SortDirection.DESC)) }.map { it.name })
+        assertEquals(f.query { orderBy(Item::qty.asc()) }.map { it.name }, f.query { orderBy(Item::qty.sort(SortDirection.ASC)) }.map { it.name }, "sort(ASC) is asc()")
+        assertEquals(listOf("apricot"), f.findPage(FindOptions(order = mapOf("qty" to SortDirection.DESC), take = 1)).map { it.name })
+    }
+
+    @TestFactory fun `FindOptions carries the where, order, paging and relations`() = case("findOptions") {
+        seedWhereRows()
+        val f = finder()
+        assertEquals(4, f.find().size, "no options: every row")
+        assertEquals(4, f.find(FindOptions()).size)
+        assertEquals(listOf("apple"), f.find(FindOptions(where = mapOf("name" to "apple"))).map { it.name }, "a map is one where")
+        assertEquals(listOf("apple", "cherry"), f.find(FindOptions(where = listOf(mapOf("name" to "apple"), mapOf("qty" to LessThan(2))), order = mapOf("name" to SortDirection.ASC))).map { it.name }, "a list is an OR")
+        assertThrows<OrmException> { f.find(FindOptions(relations = listOf(Join("boxes")))) }
+        assertThrows<OrmException> { f.findAndCount(FindOptions(relations = listOf(Join("boxes")))) }
     }
 
     @TestFactory fun `count takes the same where`() = case("count") {
@@ -313,18 +337,17 @@ class OrmContractTest {
         seedWhereRows()
         val f = finder()
         assertEquals(4L, f.findAndCount().second, "no arguments: every row is counted")
-        val (page, total) = f.findAndCount(mapOf("qty" to MoreThan(1)), mapOf("name" to "ASC"), take = 2, skip = 1)
+        val (page, total) = f.findAndCount(FindOptions(where = mapOf("qty" to MoreThan(1)), order = mapOf("name" to SortDirection.ASC), take = 2, skip = 1))
         assertEquals(listOf("apricot", "banana"), page.map { it.name }, "skip 1 of the matches, ordered by name")
         assertEquals(3L, total, "the total counts every match, ignoring take and skip")
-        assertEquals(listOf("apricot"), f.findAndCount(order = mapOf("qty" to "DESC"), take = 1).first.map { it.name })
-        assertEquals(4L, f.findAndCount(order = mapOf("qty" to "DESC"), take = 1).second)
-        val (orPage, orTotal) = f.findAndCount(listOf(mapOf("name" to "apple"), mapOf("qty" to LessThan(2))), mapOf("name" to "ASC"), take = 1)
+        assertEquals(listOf("apricot"), f.findAndCount(FindOptions(order = mapOf("qty" to SortDirection.DESC), take = 1)).first.map { it.name })
+        assertEquals(4L, f.findAndCount(FindOptions(order = mapOf("qty" to SortDirection.DESC), take = 1)).second)
+        val (orPage, orTotal) = f.findAndCount(FindOptions(where = listOf(mapOf("name" to "apple"), mapOf("qty" to LessThan(2))), order = mapOf("name" to SortDirection.ASC), take = 1))
         assertEquals(listOf("apple"), orPage.map { it.name }, "an OR of where maps")
         assertEquals(2L, orTotal)
-        assertEquals(f.findAllAndCount(mapOf("kind" to Kind.LARGE), mapOf("name" to "ASC"), take = 1).second,
-            f.findAndCount(mapOf("kind" to Kind.LARGE), mapOf("name" to "ASC"), take = 1).second, "findAllAndCount is the same pair")
-        assertThrows<OrmException> { f.findAndCount(order = mapOf("qty" to "SIDEWAYS")) }
-        assertThrows<OrmException> { f.findAndCount(take = -1) }
+        assertEquals(f.findAllAndCount(FindOptions(where = mapOf("kind" to Kind.LARGE), order = mapOf("name" to SortDirection.ASC), take = 1)).second,
+            f.findAndCount(FindOptions(where = mapOf("kind" to Kind.LARGE), order = mapOf("name" to SortDirection.ASC), take = 1)).second, "findAllAndCount is the same pair")
+        assertThrows<OrmException> { f.findAndCount(FindOptions(take = -1)) }
     }
 
     // ---- an OR of where maps, for the list overloads: each is checked against the Map overloads on the same seeded rows ----
@@ -366,48 +389,48 @@ class OrmContractTest {
         seedWhereRows()
         val f = finder()
         val union = (names(f.findBy(orA)) + names(f.findBy(orB))).sorted()
-        assertEquals(union, f.findPage(listOf(orA, orB), orderBy = "name").map { it.name })
-        assertEquals(union.reversed().drop(1).take(2), f.findPage(listOf(orA, orB), orderBy = "name", descending = true, limit = 2, offset = 1).map { it.name })
-        assertEquals(union, f.findPage(listOf(orA, orB), "name", columns = listOf("name")).map { it[Item::name] })
-        assertEquals(union.drop(1).take(2), f.findPage(listOf(orA, orB), "name", limit = 2, offset = 1, columns = listOf("name")).map { it[Item::name] })
+        assertEquals(union, f.findPage(FindOptions(where = listOf(orA, orB), order = mapOf("name" to SortDirection.ASC))).map { it.name })
+        assertEquals(union.reversed().drop(1).take(2), f.findPage(FindOptions(where = listOf(orA, orB), order = mapOf("name" to SortDirection.DESC), take = 2, skip = 1)).map { it.name })
+        assertEquals(union, f.findPage(FindOptions(where = listOf(orA, orB), order = mapOf("name" to SortDirection.ASC)), columns = listOf("name")).map { it[Item::name] })
+        assertEquals(union.drop(1).take(2), f.findPage(FindOptions(where = listOf(orA, orB), order = mapOf("name" to SortDirection.ASC), take = 2, skip = 1), columns = listOf("name")).map { it[Item::name] })
     }
 
     @TestFactory fun `findAll and findAllAndCount take an OR of where maps`() = case("findAll or") {
         seedWhereRows()
         val f = finder()
         val union = (names(f.findBy(orA)) + names(f.findBy(orB))).sorted()
-        val order = mapOf("name" to "ASC")
-        assertEquals(union, f.findAll(listOf(orA, orB), order).map { it.name })
-        assertEquals(union.drop(1).take(1), f.findAll(listOf(orA, orB), order, take = 1, skip = 1).map { it.name })
-        val (page, total) = f.findAllAndCount(listOf(orA, orB), order, take = 1, skip = 1)
+        val order = mapOf("name" to SortDirection.ASC)
+        assertEquals(union, f.findAll(FindOptions(where = listOf(orA, orB), order = order)).map { it.name })
+        assertEquals(union.drop(1).take(1), f.findAll(FindOptions(where = listOf(orA, orB), order = order, take = 1, skip = 1)).map { it.name })
+        val (page, total) = f.findAllAndCount(FindOptions(where = listOf(orA, orB), order = order, take = 1, skip = 1))
         assertEquals(union.drop(1).take(1), page.map { it.name })
         assertEquals(union.size.toLong(), total, "the total ignores take and skip")
         assertEquals(f.countBy(listOf(orA, orB)), total, "and matches countBy over the same OR")
-        // overload resolution: a Map by name, a list by position, and the no-argument call all pick their own overload
-        assertEquals(2, f.find(where = orB).size)
-        assertEquals(2, f.find(listOf(orB)).size)
-        assertEquals(2, f.findAll(listOf(orB)).size)
+        // FindOptions.where takes a Map or a List of Maps; the no-argument call uses the defaults
+        assertEquals(2, f.find(FindOptions(where = orB)).size)
+        assertEquals(2, f.find(FindOptions(where = listOf(orB))).size)
+        assertEquals(2, f.findAll(FindOptions(where = listOf(orB))).size)
         assertEquals(4L, f.findAndCount().second)
-        assertThrows<OrmException> { f.findAll(emptyList<Map<String, Any?>>()) }
+        assertThrows<OrmException> { f.findAll(FindOptions(where = emptyList<Map<String, Any?>>())) }
     }
 
     @TestFactory fun `find, findAll, findAndCount and findAllAndCount take an OR of where maps, with columns`() = case("projected or") {
         seedWhereRows()
         val f = finder()
         val cols = listOf("name")
-        val order = mapOf("name" to "ASC")
+        val order = mapOf("name" to SortDirection.ASC)
         val union = (names(f.findBy(orA)) + names(f.findBy(orB))).sorted()
-        assertEquals(union, f.find(listOf(orA, orB), order, columns = cols).map { it[Item::name] })
-        assertEquals(union, f.findAll(listOf(orA, orB), order, columns = cols).map { it[Item::name] })
-        val (page, total) = f.findAndCount(listOf(orA, orB), order, take = 1, skip = 1, columns = cols)
+        assertEquals(union, f.find(FindOptions(where = listOf(orA, orB), order = order), columns = cols).map { it[Item::name] })
+        assertEquals(union, f.findAll(FindOptions(where = listOf(orA, orB), order = order), columns = cols).map { it[Item::name] })
+        val (page, total) = f.findAndCount(FindOptions(where = listOf(orA, orB), order = order, take = 1, skip = 1), columns = cols)
         assertEquals(union.drop(1).take(1), page.map { it[Item::name] })
         assertEquals(union.size.toLong(), total)
-        val (all, allTotal) = f.findAllAndCount(listOf(orA, orB), order, take = 1, skip = 1, columns = cols)
+        val (all, allTotal) = f.findAllAndCount(FindOptions(where = listOf(orA, orB), order = order, take = 1, skip = 1), columns = cols)
         assertEquals(union.drop(1).take(1), all.map { it[Item::name] })
         assertEquals(union.size.toLong(), allTotal)
-        val or = f.find(listOf(orA, orB), order, columns = cols)
-        assertUnion(projectedNames(f.find(orA, order, columns = cols)), projectedNames(f.find(orB, order, columns = cols)), projectedNames(or), or.size)
-        assertThrows<OrmException> { f.find(emptyList<Map<String, Any?>>(), columns = cols) }
+        val or = f.find(FindOptions(where = listOf(orA, orB), order = order), columns = cols)
+        assertUnion(projectedNames(f.find(FindOptions(where = orA, order = order), columns = cols)), projectedNames(f.find(FindOptions(where = orB, order = order), columns = cols)), projectedNames(or), or.size)
+        assertThrows<OrmException> { f.find(FindOptions(where = emptyList<Map<String, Any?>>()), columns = cols) }
     }
 
     @TestFactory fun `insertMany stores every new row with its key, and is all or nothing`() = case("insertMany") {
