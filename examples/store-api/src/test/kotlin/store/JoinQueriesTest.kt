@@ -205,6 +205,23 @@ class JoinQueriesTest {
         })
     }
 
+    @TestFactory fun `an OR of where maps with columns and joins reads the union of its clauses`() = case("joined or") {
+        val (s, _) = seed(conn)
+        val main = mapOf("name" to "Main")
+        val mainOrLoft = mapOf("name" to In(listOf("Main", "Loft")))      // overlaps main: a joined row that matches both is returned once
+        val cols = listOf("name", "boxes.label")
+        val joins = listOf(Join("boxes"))
+        val union = pairs(s.find(where = main, columns = cols, joins = joins) + s.find(where = mainOrLoft, columns = cols, joins = joins), "name", "boxes.label")
+        val or = s.find(listOf(main, mainOrLoft), columns = cols, joins = joins)
+        assertEquals(union, pairs(or, "name", "boxes.label"))
+        assertEquals(4, or.size, "Main's three boxes and Loft's one, each once")
+        val (page, total) = s.findAndCount(listOf(main, mainOrLoft), mapOf("name" to "ASC"), take = 2, skip = 1, columns = cols, joins = joins)
+        assertEquals(listOf("Main", "Main"), page.map { it.cell("name") as String }, "skip 1 of the joined rows ordered by name")
+        assertEquals(4L, total, "the total counts the joined rows, ignoring take and skip")
+        assertEquals(4L, s.findAllAndCount(listOf(main, mainOrLoft), columns = cols, joins = joins).second)
+        assertThrows<OrmException> { s.find(emptyList<Map<String, Any?>>(), columns = cols, joins = joins) }
+    }
+
     @TestFactory fun `a joined find needs at least one column`() = case("no columns") {
         val (s, _) = seed(conn)
         assertThrows<OrmException> { s.find(columns = emptyList(), joins = listOf(Join("boxes"))) }
