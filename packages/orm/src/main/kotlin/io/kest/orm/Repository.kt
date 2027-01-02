@@ -10,6 +10,12 @@ interface CrudRepository<T : Any, ID : Any> {
     /** All or nothing: if one entity fails, none are stored. */
     fun saveAll(entities: List<T>): List<T>
 
+    /**
+     * Inserts every entity as a new row, in one batch. All or nothing: a duplicate key stores none of them. Unlike [saveAll], an entity
+     * whose row already exists is an error, not an update.
+     */
+    fun insertMany(entities: List<T>): List<T>
+
     fun findById(id: ID): T?
 
     /** Java-friendly [findById]. */
@@ -176,6 +182,9 @@ abstract class BaseRepository<T : Any, ID : Any>(
         !persists && entities.all { meta.isNew(it) } -> store.insertAll(meta, entities.map { Soft.stamp(meta, it, true) })
         else -> store.transaction { entities.map { save(it) } }
     }
+
+    override fun insertMany(entities: List<T>): List<T> =
+        if (entities.isEmpty()) emptyList() else store.insertAll(meta, entities.map { Soft.stamp(meta, it, true) })
 
     private val soft = meta.deleteColumn != null
 

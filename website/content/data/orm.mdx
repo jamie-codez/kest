@@ -409,7 +409,7 @@ val rows = orm.queryRunner("main").use { it.query("select holder, balance from d
 - A runner belongs to one thread at a time. MongoDB does not offer one: use `transaction { }` there.
 
 <Callout type="note" title="Not in the query builder yet">
-Subqueries, ordering by a joined property, and grouped queries on MongoDB are still to come. Use `@SqlQuery`, `@NativeQuery` or a query runner for them in the meantime. There is no separate insert builder: `insert`, `insertAll` and `upsert` cover it.
+Subqueries, ordering by a joined property, and grouped queries on MongoDB are still to come. Use `@SqlQuery`, `@NativeQuery` or a query runner for them in the meantime. There is no separate insert builder: `insert`, `insertMany` and `upsert` cover it.
 </Callout>
 
 ## Selecting columns
@@ -557,6 +557,7 @@ Against a real PostgreSQL, and Redis where it is running: a marked query is read
 - `@Unique` is enforced by the database: a violating write throws `DuplicateKeyException`.
 - `@Version` gives optimistic locking: an update with a stale version throws `OptimisticLockException`.
 - `saveAll` is one transaction, batched where the driver allows.
+- `insertMany` inserts new rows only, in one batch. A duplicate key throws `DuplicateKeyException` and stores none of the rows.
 - Every repository method is atomic; see [Transactions](/docs/data/transactions) for groups of them.
 
 <Callout type="note" title="Performance">
