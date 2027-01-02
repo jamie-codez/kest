@@ -202,6 +202,27 @@ class OrmContractTest {
         assertEquals(2L, f.countBy(emptyMap()), "the refused delete removed nothing")
     }
 
+    @TestFactory fun `find takes where, order, take and skip`() = case("find") {
+        seedWhereRows()
+        val f = finder()
+        assertEquals(listOf("apricot", "banana", "apple", "cherry"), f.find(order = mapOf("qty" to "DESC")).map { it.name })
+        assertEquals(listOf("banana", "apple"), f.find(order = mapOf("qty" to "desc"), take = 2, skip = 1).map { it.name }, "the direction is case-insensitive")
+        assertEquals(listOf("apple", "apricot", "banana"), f.find(where = mapOf("qty" to MoreThan(1)), order = mapOf("name" to "ASC")).map { it.name })
+        assertEquals(setOf("apple", "cherry"), names(f.find(where = listOf(mapOf("name" to "apple"), mapOf("qty" to LessThan(2))))))
+        assertEquals(1, f.find(where = listOf(mapOf("kind" to Kind.LARGE), mapOf("kind" to Kind.SMALL)), take = 1).size)
+        assertThrows<OrmException> { f.find(order = mapOf("qty" to "SIDEWAYS")) }
+        assertThrows<OrmException> { f.find(take = -1) }
+    }
+
+    @TestFactory fun `count takes the same where`() = case("count") {
+        seedWhereRows()
+        val f = finder()
+        assertEquals(4L, f.count(emptyMap()))
+        assertEquals(2L, f.count(mapOf("kind" to Kind.SMALL)))
+        assertEquals(3L, f.count(mapOf("qty" to MoreThanOrEqual(5))))
+        assertEquals(3L, f.count(listOf(mapOf("name" to "apple"), mapOf("qty" to MoreThan(6)))))
+    }
+
     @TestFactory fun `transaction commits together and rolls back together`() = case("transaction") {
         orm.transaction(conn) { repo.save(item("t1")); repo.save(item("t2")) }
         assertEquals(2, repo.count())

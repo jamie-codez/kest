@@ -56,6 +56,21 @@ interface EntityRepository<T : Any> : CrudRepository<T, Any> {
      */
     fun updateBy(where: Map<String, Any?>, values: Map<String, Any?>): Long
     fun updateBy(where: List<Map<String, Any?>>, values: Map<String, Any?>): Long
+
+    /**
+     * TypeORM `find({ where, order, take, skip })`: the rows matching [where], ordered by [order] (property name to `"ASC"` or `"DESC"`, in
+     * the order given), skipping [skip] rows and returning at most [take]. Soft-deleted rows are skipped.
+     * ```
+     * users.find(where = mapOf("status" to In(listOf("active", "trial"))), order = mapOf("age" to "DESC", "name" to "ASC"), take = 20, skip = 40)
+     * ```
+     */
+    fun find(where: Map<String, Any?> = emptyMap(), order: Map<String, String> = emptyMap(), take: Int? = null, skip: Int? = null): List<T>
+    /** [find] over an OR of where maps (TypeORM `where: [...]`). */
+    fun find(where: List<Map<String, Any?>>, order: Map<String, String> = emptyMap(), take: Int? = null, skip: Int? = null): List<T>
+    /** TypeORM `count({ where })`: how many rows match [where]. */
+    fun count(where: Map<String, Any?>): Long
+    /** [count] over an OR of where maps. */
+    fun count(where: List<Map<String, Any?>>): Long
     /** A page of rows: ordered by [orderBy] (`"name"`, descending when [descending]), skipping [offset] and returning at most [limit]. */
     fun findPage(where: Map<String, Any?> = emptyMap(), orderBy: String? = null, descending: Boolean = false, limit: Int? = null, offset: Int? = null): List<T>
     /** The rows of a page and the total count of matching rows, like TypeORM `findAndCount`. */
@@ -107,6 +122,25 @@ abstract class GenericRepository<T : Any>(store: Datastore, meta: EntityMeta<T>,
     override fun deleteBy(where: List<Map<String, Any?>>): Long = condition(where).let { (q, a) -> queryDelete(q, a) }
     override fun updateBy(where: Map<String, Any?>, values: Map<String, Any?>): Long = updateWith(condition(where), values)
     override fun updateBy(where: List<Map<String, Any?>>, values: Map<String, Any?>): Long = updateWith(condition(where), values)
+
+    override fun find(where: Map<String, Any?>, order: Map<String, String>, take: Int?, skip: Int?): List<T> = findMatching(condition(where), order, take, skip)
+    override fun find(where: List<Map<String, Any?>>, order: Map<String, String>, take: Int?, skip: Int?): List<T> = findMatching(condition(where), order, take, skip)
+    override fun count(where: Map<String, Any?>): Long = countBy(where)
+    override fun count(where: List<Map<String, Any?>>): Long = countBy(where)
+
+    private fun findMatching(matched: Pair<Query, Array<Any?>>, order: Map<String, String>, take: Int?, skip: Int?): List<T> {
+        if ((take ?: 0) < 0 || (skip ?: 0) < 0) throw OrmException("take and skip cannot be negative")
+        val (q, a) = matched
+        val orders = order.map { (property, direction) ->
+            meta.column(property)                                    // a clear error for an unknown property
+            when (direction.uppercase()) {
+                "ASC" -> Order(property, false)
+                "DESC" -> Order(property, true)
+                else -> throw OrmException("the order of '$property' must be \"ASC\" or \"DESC\", not \"$direction\"")
+            }
+        }
+        return findWhere(Query(q.where, orders, take, skip), *a)
+    }
 
     private fun updateWith(matched: Pair<Query, Array<Any?>>, values: Map<String, Any?>): Long {
         if (values.isEmpty()) throw OrmException("updateBy needs at least one value to set")

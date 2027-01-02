@@ -106,6 +106,14 @@ users.deleteBy(listOf(mapOf("active" to false), mapOf("lastLogin" to IsNull())))
 
 // update(criteria, partial): returns the rows changed
 users.updateBy(mapOf("status" to "trial"), mapOf("status" to "expired"))
+
+// find({ where, order, take, skip }): order maps property to "ASC" or "DESC", in the order given
+val page = users.find(where = mapOf("active" to true), order = mapOf("age" to "DESC", "name" to "ASC"), take = 20, skip = 40)
+val ofList = users.find(where = listOf(mapOf("name" to "ann"), mapOf("age" to LessThan(13))), take = 1)
+
+// count({ where })
+val adults = users.count(mapOf("age" to MoreThanOrEqual(18)))
+val either = users.count(listOf(mapOf("name" to "ann"), mapOf("age" to LessThan(13))))
 ```
 
 | Operator | Matches |
