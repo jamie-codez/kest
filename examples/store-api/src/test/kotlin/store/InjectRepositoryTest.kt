@@ -41,7 +41,8 @@ class InjectRepositoryTest {
                 val a = repo.save(Gadget(name = "a", price = 10, colour = "red")); val b = repo.save(Gadget(name = "b", price = 20, colour = "red")); repo.save(Gadget(name = "c", price = 30))
                 assertEquals("b", repo.findById(b.id!!, listOf("name"))?.get(Gadget::name), "[$c] findById with columns")
                 assertEquals(listOf("a", "b"), repo.findBy("colour", "red", listOf("name")).map { it[Gadget::name] }.sorted(), "[$c] findBy with columns")
-                assertEquals(listOf("c"), repo.findBy(mapOf("colour" to null), listOf("name")).map { it[Gadget::name] }, "[$c] null matches missing")
+                assertEquals(listOf("c"), repo.findBy(mapOf("colour" to IsNull()), listOf("name")).map { it[Gadget::name] }, "[$c] IsNull matches missing")
+                assertFailsWith<OrmException>("[$c] a plain null is refused") { repo.findBy(mapOf("colour" to null), listOf("name")) }
                 assertEquals("b", repo.findOneBy(mapOf("colour" to "red", "price" to 20), listOf("name"))?.get(Gadget::name), "[$c] findOneBy with columns")
                 assertNull(repo.findOneBy("name", "zzz", listOf("name")))
                 assertEquals(2, repo.findByIds(listOf(a.id!!, b.id!!), listOf("name")).size, "[$c] findByIds with columns")
@@ -87,7 +88,8 @@ class InjectRepositoryTest {
                 val a = repo.save(Gadget(name = "a", price = 10, colour = "red")); val b = repo.save(Gadget(name = "b", price = 20, colour = "red")); repo.save(Gadget(name = "c", price = 30))
                 assertNotNull(a.id, "[$c] save"); assertEquals("b", repo.findById(b.id!!)!!.name)
                 assertEquals(listOf("a", "b"), repo.findBy("colour", "red").map { it.name }.sorted(), "[$c] findBy")
-                assertEquals(listOf("c"), repo.findBy(mapOf("colour" to null)).map { it.name }, "[$c] null matches missing")
+                assertEquals(listOf("c"), repo.findBy(mapOf("colour" to IsNull())).map { it.name }, "[$c] IsNull matches missing")
+                assertFailsWith<OrmException>("[$c] a plain null is refused") { repo.findBy(mapOf("colour" to null)) }
                 assertEquals("b", repo.findOneBy(mapOf("colour" to "red", "price" to 20))!!.name, "[$c] several properties")
                 assertNull(repo.findOneBy("name", "zzz"))
                 assertEquals(2, repo.findByIds(listOf(a.id!!, b.id!!)).size, "[$c] findByIds"); assertEquals(emptyList(), repo.findByIds(emptyList()))

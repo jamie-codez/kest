@@ -152,6 +152,14 @@ class OrmContractTest {
 
     private fun names(rows: List<Item>) = rows.map { it.name }.toSet()
 
+    @TestFactory fun `a plain null in a where map is refused, and IsNull matches it`() = case("null check") {
+        seedWhereRows()
+        val f = finder()
+        assertEquals(setOf("apricot", "cherry"), names(f.findBy(mapOf("note" to IsNull()))))
+        assertThrows<OrmException> { f.findBy(mapOf("note" to null)) }
+        assertThrows<OrmException> { f.countBy(mapOf("note" to null)) }
+    }
+
     @TestFactory fun `where operators in a map compare, match, and negate`() = case("operators") {
         seedWhereRows()
         val f = finder()

@@ -464,6 +464,44 @@ class SqlDatastore(
         }
     }
 
+    /** The joined rows, with the named columns of the entity and of its joined relations (see [ResolvedJoin]). Paging counts joined rows. */
+    override fun projectJoined(meta: EntityMeta<*>, query: Query, args: Array<Any?>, joins: List<ResolvedJoin>): List<Map<String, Any?>> = withConnection { c ->
+        checkJoins(meta, joins)
+        if (query.lock != null) throw OrmException("A row lock cannot be taken on a joined read")
+        val picks = joinedPicks(meta, joins, query.select.orEmpty())
+        if (picks.isEmpty()) throw OrmException("No column is selected for ${meta.type.simpleName}")
+        val q = dialect::quote
+        val list = picks.joinToString(", ") { p ->
+            val col = "${q(p.owner.name)}.${q(p.pick.column.name)}"
+            if (p.pick.column.sqlKind == "wkt") "ST_AsText($col)" else col
+        }
+        val built = build(meta, query, args, selectFrom = "SELECT $list FROM ${q(meta.name)}", qualify = true, joins = joins)
+        c.prepareStatement(built.sql).use { ps ->
+            bindAll(ps, meta, built, args)
+            ps.executeQuery().use { rs ->
+                val reader = JdbcReader(rs, dialect)
+                val out = ArrayList<Map<String, Any?>>()
+                while (rs.next()) {
+                    val row = LinkedHashMap<String, Any?>()
+                    // an unmatched side of an outer join is NULL: that is null, not read through a non-null property
+                    picks.forEachIndexed { i, p -> row[p.key] = if (reader.isNull(i)) null else p.pick.read(p.owner, reader, i) }
+                    out += row
+                }
+                out
+            }
+        }
+    }
+
+    /** The number of joined rows the query matches, ignoring its paging. */
+    override fun countJoined(meta: EntityMeta<*>, query: Query, args: Array<Any?>, joins: List<ResolvedJoin>): Long = withConnection { c ->
+        checkJoins(meta, joins)
+        val built = build(meta, Query(query.where), args, selectFrom = "SELECT COUNT(*) FROM ${dialect.quote(meta.name)}", qualify = true, joins = joins)
+        c.prepareStatement(built.sql).use { ps ->
+            bindAll(ps, meta, built, args)
+            ps.executeQuery().use { rs -> rs.next(); rs.getLong(1) }
+        }
+    }
+
     override fun count(meta: EntityMeta<*>, query: Query, args: Array<Any?>): Long = withConnection { c ->
         val built = build(meta, Query(query.where, emptyList(), query.limit, query.offset), args, selectFrom = "SELECT COUNT(*) FROM ${dialect.quote(meta.name)}")
         c.prepareStatement(built.sql).use { ps ->
@@ -642,11 +680,23 @@ class SqlDatastore(
     private enum class Mode { PLAIN, STARTS, ENDS, CONTAINS }
     private class Built(val sql: String, val slots: List<Slot>)
 
-    private fun build(meta: EntityMeta<*>, query: Query, args: Array<Any?>, selectFrom: String, qualify: Boolean = false): Built {
+    private fun build(meta: EntityMeta<*>, query: Query, args: Array<Any?>, selectFrom: String, qualify: Boolean = false, joins: List<ResolvedJoin> = emptyList()): Built {
         fun make(a: Array<Any?>?): Built {
             val slots = ArrayList<Slot>()
             val sb = StringBuilder(selectFrom)
-            query.where?.let { sb.append(" WHERE "); where(it, meta, a, sb, slots, qualify) }
+            if (joins.isEmpty()) {
+                query.where?.let { sb.append(" WHERE "); where(it, meta, a, sb, slots, qualify) }
+            } else {
+                joins.forEach { appendJoin(it, meta, a, sb, slots) }
+                // the WHERE of a joined read: the entity's clauses, then the conditions of RIGHT joins (each on its own table)
+                val filters = ArrayList<Pair<Condition, EntityMeta<*>>>()
+                query.where?.let { filters += it to meta }
+                joins.forEach { j -> if (j.type == JoinType.RIGHT) joinCondition(j)?.let { filters += it to j.relation.target } }
+                if (filters.isNotEmpty()) {
+                    sb.append(" WHERE ")
+                    filters.forEachIndexed { i, (c, m) -> if (i > 0) sb.append(" AND "); sb.append('('); where(c, m, a, sb, slots, qualify = true); sb.append(')') }
+                }
+            }
             if (query.order.isNotEmpty()) {
                 sb.append(" ORDER BY ").append(query.order.joinToString(", ") { "${if (qualify) dialect.quote(meta.name) + "." else ""}${dialect.quote(meta.column(it.property).name)} ${if (it.desc) "DESC" else "ASC"}" })
             }
@@ -655,8 +705,57 @@ class SqlDatastore(
             query.lock?.let { sb.append(' ').append(dialect.lockClause(it)) }
             return Built(sb.toString(), slots)
         }
-        // Shapes without IN lists never change, so translate them once and keep the result on the query.
-        return if (hasIn(query.where)) make(args) else query.cached(Pair(this, selectFrom)) { make(null) }
+        // Shapes without IN lists never change, so translate them once and keep the result on the query. A join's condition can hold an IN list
+        // too, so a joined read is translated for each call.
+        return if (joins.isEmpty() && !hasIn(query.where)) query.cached(Pair(this, selectFrom)) { make(null) } else make(args)
+    }
+
+    /**
+     * What a join adds on the related rows: its own condition and the soft-delete scope of its table (a deleted child never matches), or null.
+     * INNER and LEFT joins put it in the ON clause; a RIGHT join keeps unmatched related rows, so it goes in WHERE instead (see [build]).
+     */
+    private fun joinCondition(j: ResolvedJoin): Condition? {
+        val alive = j.relation.target.deleteColumn?.let { Cmp(it.property, Op.IS_NULL) }
+        return listOfNotNull(j.on, alive).let { parts -> when (parts.size) { 0 -> null; 1 -> parts[0]; else -> And(parts) } }
+    }
+
+    /** Appends one join of a joined read: the related table matched on its foreign key, then (for INNER and LEFT) its condition in the ON clause. */
+    private fun appendJoin(j: ResolvedJoin, parent: EntityMeta<*>, args: Array<Any?>?, sb: StringBuilder, slots: MutableList<Slot>) {
+        val q = dialect::quote
+        val target = j.relation.target
+        val pt = q(parent.name); val ct = q(target.name)
+        val key = if (j.relation.inverse) "$ct.${q(target.column(j.relation.key).name)} = $pt.${q(parent.idColumn.name)}"
+                  else "$ct.${q(target.idColumn.name)} = $pt.${q(parent.column(j.relation.key).name)}"
+        val keyword = when (j.type) { JoinType.INNER -> "INNER JOIN"; JoinType.LEFT -> "LEFT JOIN"; JoinType.RIGHT -> "RIGHT JOIN"; JoinType.FULL -> "FULL OUTER JOIN" }
+        sb.append(' ').append(keyword).append(' ').append(ct).append(" ON ").append(key)
+        val cond = joinCondition(j)
+        if (j.type != JoinType.RIGHT && cond != null) { sb.append(" AND ("); where(cond, target, args, sb, slots, qualify = true); sb.append(')') }
+    }
+
+    /** Refuses, before any SQL is built, the joins this datastore cannot run, and says why. */
+    private fun checkJoins(meta: EntityMeta<*>, joins: List<ResolvedJoin>) {
+        if (meta.kindColumn != null) throw OrmException("${meta.type.simpleName} is a table-inheritance base: joins are not supported on it")
+        joins.forEach { j ->
+            val rel = j.relation
+            if (rel.connection.isNotEmpty() && rel.connection != name) throw OrmException("'${rel.name}' lives on connection '${rel.connection}': it cannot be joined on '$name'")
+            if (rel.junction != null || rel.kind == RelationKind.MANY_TO_MANY) throw OrmException("'${rel.name}' is kept in a link table: joins follow foreign keys only")
+            if (rel.target.name == meta.name) throw OrmException("'${rel.name}' joins ${meta.type.simpleName} to itself: a self join is not supported")
+            if (rel.target.kindColumn != null) throw OrmException("'${rel.name}' targets a table-inheritance base: joins are not supported on it")
+            if (j.type == JoinType.FULL && !dialect.supportsFullJoin()) throw OrmException("${dialect.name} has no FULL OUTER JOIN: use a LEFT join and a RIGHT join instead")
+            if (j.type == JoinType.FULL && joinCondition(j) != null) throw OrmException("a FULL join of '${rel.name}' cannot take a where or read a soft-deleted table: filter the result, or use LEFT and RIGHT joins")
+        }
+    }
+
+    /** A column of a joined read: a property of the entity, or `relation.property` of a joined relation, read from the table it belongs to. */
+    private class JoinedPick(val key: String, val owner: EntityMeta<*>, val pick: SelectPick)
+
+    private fun joinedPicks(meta: EntityMeta<*>, joins: List<ResolvedJoin>, names: List<String>): List<JoinedPick> = names.map { name ->
+        val dot = name.indexOf('.')
+        if (dot < 0) return@map JoinedPick(name, meta, SelectPick.of(meta, name))
+        val relName = name.substring(0, dot)
+        val j = joins.firstOrNull { it.relation.name == relName }
+            ?: throw OrmException("'$name' is a column of '$relName', which is not joined: add Join(\"$relName\") to the query")
+        JoinedPick(name, j.relation.target, SelectPick.of(j.relation.target, name.substring(dot + 1)))
     }
 
     private fun hasIn(c: Condition?): Boolean = when (c) {

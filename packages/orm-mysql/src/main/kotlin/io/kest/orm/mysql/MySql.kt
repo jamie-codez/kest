@@ -19,6 +19,7 @@ import java.util.UUID
 
 object MySqlDialect : SqlDialect {
     override val name = "mysql"
+    override fun supportsFullJoin(): Boolean = false
     override fun quote(identifier: String) = "`" + identifier.replace("`", "``") + "`"
 
     // A key or indexed text column cannot be unbounded TEXT in MySQL, so strings are VARCHAR(255) unless a length is given.
