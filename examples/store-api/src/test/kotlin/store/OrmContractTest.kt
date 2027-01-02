@@ -327,6 +327,89 @@ class OrmContractTest {
         assertThrows<OrmException> { f.findAndCount(take = -1) }
     }
 
+    // ---- an OR of where maps, for the list overloads: each is checked against the Map overloads on the same seeded rows ----
+    // orA matches apple, apricot and banana; orB matches apricot and banana. Their union is three rows, and each is returned once.
+    private val orA: Map<String, Any?> = mapOf("qty" to MoreThan(4))
+    private val orB: Map<String, Any?> = mapOf("kind" to Kind.LARGE)
+    private fun projectedNames(rows: List<Projection<Item>>) = rows.map { it[Item::name] }.toSet()
+
+    /** An OR of two clauses reads the union of their single-clause results, and a row that matches both clauses is returned once. */
+    private fun assertUnion(a: Set<String>, b: Set<String>, or: Set<String>, rowCount: Int) {
+        assertEquals(a + b, or, "an OR of two clauses is the union of the two single-clause reads")
+        assertEquals((a + b).size, rowCount, "a row that matches both clauses is returned once")
+    }
+
+    @TestFactory fun `findBy takes an OR of where maps, with and without columns`() = case("findBy or") {
+        seedWhereRows()
+        val f = finder()
+        val all = f.findBy(listOf(orA, orB))
+        assertUnion(names(f.findBy(orA)), names(f.findBy(orB)), names(all), all.size)
+        val cols = listOf("name")
+        val projected = f.findBy(listOf(orA, orB), cols)
+        assertUnion(projectedNames(f.findBy(orA, cols)), projectedNames(f.findBy(orB, cols)), projectedNames(projected), projected.size)
+        assertEquals(4, f.findBy(listOf(emptyMap<String, Any?>(), orA)).size, "an empty map in an OR matches every row, as in TypeORM")
+        assertThrows<OrmException> { f.findBy(emptyList<Map<String, Any?>>(), cols) }
+    }
+
+    @TestFactory fun `findOneBy takes an OR of where maps, with and without columns`() = case("findOneBy or") {
+        seedWhereRows()
+        val f = finder()
+        val apricot = mapOf("name" to "apricot"); val cherry = mapOf("name" to "cherry")
+        assertTrue(f.findOneBy(listOf(apricot, cherry))?.name in setOf("apricot", "cherry"), "the first row of the union")
+        assertEquals("cherry", f.findOneBy(listOf(mapOf("name" to "nope"), cherry))?.name)
+        assertEquals("cherry", assertNotNull(f.findOneBy(listOf(mapOf("name" to "nope"), cherry), listOf("name")))[Item::name])
+        assertNull(f.findOneBy(listOf(mapOf("name" to "nope")), listOf("name")))
+        assertEquals(2L, f.countBy(listOf(apricot, cherry)))
+    }
+
+    @TestFactory fun `findPage takes an OR of where maps, with and without columns`() = case("findPage or") {
+        seedWhereRows()
+        val f = finder()
+        val union = (names(f.findBy(orA)) + names(f.findBy(orB))).sorted()
+        assertEquals(union, f.findPage(listOf(orA, orB), orderBy = "name").map { it.name })
+        assertEquals(union.reversed().drop(1).take(2), f.findPage(listOf(orA, orB), orderBy = "name", descending = true, limit = 2, offset = 1).map { it.name })
+        assertEquals(union, f.findPage(listOf(orA, orB), "name", columns = listOf("name")).map { it[Item::name] })
+        assertEquals(union.drop(1).take(2), f.findPage(listOf(orA, orB), "name", limit = 2, offset = 1, columns = listOf("name")).map { it[Item::name] })
+    }
+
+    @TestFactory fun `findAll and findAllAndCount take an OR of where maps`() = case("findAll or") {
+        seedWhereRows()
+        val f = finder()
+        val union = (names(f.findBy(orA)) + names(f.findBy(orB))).sorted()
+        val order = mapOf("name" to "ASC")
+        assertEquals(union, f.findAll(listOf(orA, orB), order).map { it.name })
+        assertEquals(union.drop(1).take(1), f.findAll(listOf(orA, orB), order, take = 1, skip = 1).map { it.name })
+        val (page, total) = f.findAllAndCount(listOf(orA, orB), order, take = 1, skip = 1)
+        assertEquals(union.drop(1).take(1), page.map { it.name })
+        assertEquals(union.size.toLong(), total, "the total ignores take and skip")
+        assertEquals(f.countBy(listOf(orA, orB)), total, "and matches countBy over the same OR")
+        // overload resolution: a Map by name, a list by position, and the no-argument call all pick their own overload
+        assertEquals(2, f.find(where = orB).size)
+        assertEquals(2, f.find(listOf(orB)).size)
+        assertEquals(2, f.findAll(listOf(orB)).size)
+        assertEquals(4L, f.findAndCount().second)
+        assertThrows<OrmException> { f.findAll(emptyList<Map<String, Any?>>()) }
+    }
+
+    @TestFactory fun `find, findAll, findAndCount and findAllAndCount take an OR of where maps, with columns`() = case("projected or") {
+        seedWhereRows()
+        val f = finder()
+        val cols = listOf("name")
+        val order = mapOf("name" to "ASC")
+        val union = (names(f.findBy(orA)) + names(f.findBy(orB))).sorted()
+        assertEquals(union, f.find(listOf(orA, orB), order, columns = cols).map { it[Item::name] })
+        assertEquals(union, f.findAll(listOf(orA, orB), order, columns = cols).map { it[Item::name] })
+        val (page, total) = f.findAndCount(listOf(orA, orB), order, take = 1, skip = 1, columns = cols)
+        assertEquals(union.drop(1).take(1), page.map { it[Item::name] })
+        assertEquals(union.size.toLong(), total)
+        val (all, allTotal) = f.findAllAndCount(listOf(orA, orB), order, take = 1, skip = 1, columns = cols)
+        assertEquals(union.drop(1).take(1), all.map { it[Item::name] })
+        assertEquals(union.size.toLong(), allTotal)
+        val or = f.find(listOf(orA, orB), order, columns = cols)
+        assertUnion(projectedNames(f.find(orA, order, columns = cols)), projectedNames(f.find(orB, order, columns = cols)), projectedNames(or), or.size)
+        assertThrows<OrmException> { f.find(emptyList<Map<String, Any?>>(), columns = cols) }
+    }
+
     @TestFactory fun `insertMany stores every new row with its key, and is all or nothing`() = case("insertMany") {
         val rows = repo.insertMany(listOf(item("a1"), item("a2"), item("a3")))
         assertEquals(3, rows.size)
