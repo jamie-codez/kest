@@ -46,6 +46,8 @@ fun <E, V> KProperty1<E, V>.matching(child: Where): Where = Where { a -> Match(n
 
 fun KProperty1<*, *>.asc() = SortOrder(name, false)
 fun KProperty1<*, *>.desc() = SortOrder(name, true)
+/** The same ordering with the [direction] named: `Order::createdAt.sort(SortDirection.DESC)`. */
+fun KProperty1<*, *>.sort(direction: SortDirection) = SortOrder(name, direction)
 
 /**
  * The filters, ordering and paging of one query. Named as in TypeORM's select query builder: `where` replaces the condition, `andWhere` and
@@ -118,6 +120,8 @@ private fun <T : Any> CrudRepository<T, *>.rows(c: Compiled): List<T> = when (c.
 fun <T : Any> CrudRepository<T, *>.query(block: QueryBuilder<T>.() -> Unit): List<T> = QueryBuilder<T>().apply(block).compile().let { rows(it) }
 fun <T : Any> CrudRepository<T, *>.queryOne(block: QueryBuilder<T>.() -> Unit): T? = QueryBuilder<T>().apply { block(); limit(1) }.compile().let { rows(it).firstOrNull() }
 fun <T : Any> CrudRepository<T, *>.queryCount(block: QueryBuilder<T>.() -> Unit = {}): Long = QueryBuilder<T>().apply(block).compile().let { countWhere(it.query, *it.args) }
+/** Whether any row matches the block's filters (TypeORM `exists`). Reads one row at most. */
+fun <T : Any> CrudRepository<T, *>.queryExists(block: QueryBuilder<T>.() -> Unit = {}): Boolean = queryOne(block) != null
 fun <T : Any> CrudRepository<T, *>.queryPage(page: Pageable, block: QueryBuilder<T>.() -> Unit = {}): Page<T> = QueryBuilder<T>().apply(block).compile().let { c ->
     findPage(c.query, page, *c.args).let { p -> if (c.loads.isEmpty()) p else Page(fetch(p.items, *c.loads.toTypedArray()), p.page, p.size, p.total, p.sort) }
 }

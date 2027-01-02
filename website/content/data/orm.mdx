@@ -84,8 +84,9 @@ users.findBy(mapOf("colour" to "red", "price" to 20))   // several properties; a
 users.findOneBy("email", "a@b.c")
 users.findByIds(listOf(1, 2, 3))
 users.countBy(mapOf("active" to true)); users.existsBy(mapOf("email" to e)); users.deleteBy(mapOf("active" to false))
-users.findPage(orderBy = "name", limit = 20, offset = 40)
-val (rows, total) = users.findAndCount(where = mapOf("active" to true), order = mapOf("name" to "ASC"), take = 20)
+users.findPage(FindOptions(order = mapOf("name" to SortDirection.ASC), take = 20, skip = 40))
+users.findPage(FindOptions(order = mapOf("name" to SortDirection.DESC), take = 20))   // the direction is an enum: SortDirection.ASC or DESC
+val (rows, total) = users.findAndCount(FindOptions(where = mapOf("active" to true), order = mapOf("name" to SortDirection.ASC), take = 20))
 ```
 
 ### Where objects, like TypeORM
@@ -107,9 +108,9 @@ users.deleteBy(listOf(mapOf("active" to false), mapOf("lastLogin" to IsNull())))
 // update(criteria, partial): returns the rows changed
 users.updateBy(mapOf("status" to "trial"), mapOf("status" to "expired"))
 
-// find({ where, order, take, skip }): order maps property to "ASC" or "DESC", in the order given
-val page = users.find(where = mapOf("active" to true), order = mapOf("age" to "DESC", "name" to "ASC"), take = 20, skip = 40)
-val ofList = users.find(where = listOf(mapOf("name" to "ann"), mapOf("age" to LessThan(13))), take = 1)
+// find({ where, order, take, skip }): order maps property to SortDirection.ASC or DESC, in the order given
+val page = users.find(FindOptions(where = mapOf("active" to true), order = mapOf("age" to SortDirection.DESC, "name" to SortDirection.ASC), take = 20, skip = 40))
+val ofList = users.find(FindOptions(where = listOf(mapOf("name" to "ann"), mapOf("age" to LessThan(13))), take = 1))
 
 // count({ where })
 val adults = users.count(mapOf("age" to MoreThanOrEqual(18)))
@@ -117,41 +118,37 @@ val either = users.count(listOf(mapOf("name" to "ann"), mapOf("age" to LessThan(
 
 // findAndCount({ where, order, take, skip }) returns Pair<List<T>, Long>: the rows of that page, and the count of every matching row, ignoring take and skip.
 // Its where can also be a list of maps (an OR), as in find.
-val (page, total) = users.findAndCount(where = mapOf("active" to true), order = mapOf("age" to "DESC"), take = 20, skip = 40)   // total counts every active user
+val (page, total) = users.findAndCount(FindOptions(where = mapOf("active" to true), order = mapOf("age" to SortDirection.DESC), take = 20, skip = 40))   // total counts every active user
 ```
 
 | Operator | Matches |
 |---|---|
 | `Equal(value)` | `= value` |
-| `Not(value)` / `Not(operator)` | `<> value` / `IS NOT NULL` for `null`; the negation of another operator |
+| `Not(value)` / `Not(operator)` | `<> value` / `IS NOT NULL` for `null`; the negation of another operator. A row whose column is null is not matched (see below) |
 | `MoreThan`, `MoreThanOrEqual`, `LessThan`, `LessThanOrEqual` | `>`, `>=`, `<`, `<=` |
 | `Like(pattern)` | `LIKE`, case-sensitive, with your own `%` and `_` |
 | `In(values)` | `IN (...)`; an empty list matches nothing |
 | `IsNull()` | `IS NULL` |
 | `Between(low, high)` | `BETWEEN low AND high`, both ends included |
 
-Entries in one map are ANDed. A plain `null` value is refused with `OrmException`, as TypeORM does by default; write `IsNull()` to match a missing value. `Equal(null)` and `Not(null)` keep the `IS NULL` and `IS NOT NULL` meaning. Operators compile to the same conditions as `query { }`, so they behave the same on SQL and MongoDB. An empty list of where clauses throws `OrmException`, so a `deleteBy` cannot remove every row by accident. `updateBy` refuses an operator as a value to set, and it skips soft-deleted rows as the other bulk writes do. The list forms (`OR`) take no column list, so they do not have projected variants.
+Entries in one map are ANDed. A plain `null` value is refused with `OrmException`, as TypeORM does by default; write `IsNull()` to match a missing value. `Equal(null)` and `Not(null)` keep the `IS NULL` and `IS NOT NULL` meaning. Operators compile to the same conditions as `query { }`, so they behave the same on SQL and MongoDB. An empty list of where clauses throws `OrmException`. Bulk writes, `deleteBy` and `updateBy` with a map or a list, also refuse a where with no criteria: an empty map, or a list that holds one, would match every row, so the call throws before any row changes. To remove every row, use `deleteAll()`. Reads keep TypeORM's meaning: an empty where is every row for `find`, `findAll`, `count`, `countBy`, `existsBy` and `findAndCount`. `updateBy` refuses an operator as a value to set, and it skips soft-deleted rows as the other bulk writes do. The list forms (`OR`) take no column list, so they do not have projected variants.
+
+**Negation and null.** SQL compares with three-valued logic: `x <> 'hold'` is unknown when `x` is null, so the row is left out, and `Not(IsNull())` keeps the rows that have a value. MongoDB's `$ne`, `$nin` and `$nor` would match a null or missing field, so on MongoDB each negation of one column (`Not("hold")`, `Not(In(...))`, `Not(Like(...))`, `Not(IsNull())`) also requires the field to be set. The two databases then agree. This covers a negation of one column only. A negation over several columns, such as a `Not` of an `And` or an `Or`, keeps MongoDB's `$nor`, so on a null column it can match where SQL does not: write the negation per column when the column can be null.
+
+**Bulk writes on MongoDB** (`updateBy`, `deleteBy`) run in one transaction when none is open, so a failure part-way, such as a duplicate unique value on the second document, changes no document. As with `saveAll`, that needs a replica set.
 
 `Repository<T>` adds `query("select * from users where age > ?", 30)`, `execute("update ...")` and `datastore`. `MongoRepository<T>` adds `aggregate(pipeline)`, `findRaw(filter)` and `collection`. Soft delete, relations, cascades and transactions work as for generated repositories. Declare an interface with derived queries (`@Repository interface ...`) when you want methods like `findByEmailAndActive`; the two styles mix freely.
 
 ### Joins and column selection
 
-`find`, `findAll`, `findAndCount` and `findAllAndCount` take the where objects, plus `order`, `take` and `skip`. Add `columns` and `joins` and the rows come back as projections, where a column is a property of the entity or `relation.property` for a joined one:
+`find`, `findAll`, `findPage`, `findAndCount` and `findAllAndCount` take one `FindOptions`: its `where`, `order`, `take`, `skip` and `relations`. A relation is a `Join`, which names the join type (`INNER`, `LEFT`, `RIGHT`, `FULL`) and an optional filter on the related rows. Add `columns` and the rows come back as projections, where a column is a property of the entity or `relation.property` for a joined one:
 
 ```kotlin
-val rows: List<Projection<Shelf>> = shelves.find(
-    where = mapOf("name" to Like("M%")),
-    order = mapOf("name" to "ASC"),
-    columns = listOf("name", "boxes.label"),
-    joins = listOf(Join("boxes", JoinType.LEFT, mapOf("label" to Not("beta")))),
-)
+val rows: List<Projection<Shelf>> = shelves.find(FindOptions(where = mapOf("name" to Like("M%")), order = mapOf("name" to SortDirection.ASC), relations = listOf(Join("boxes", JoinType.LEFT, mapOf("label" to Not("beta"))))), columns = listOf("name", "boxes.label"))
 rows.map { it.toMap()["boxes.label"] }
 
 // a page and its total, counted over the joined rows
-val (page, total) = shelves.findAndCount(
-    take = 20, order = mapOf("name" to "ASC"),
-    columns = listOf("name", "boxes.label"), joins = listOf(Join("boxes")),
-)
+val (page, total) = shelves.findAndCount(FindOptions(order = mapOf("name" to SortDirection.ASC), take = 20, relations = listOf(Join("boxes"))), columns = listOf("name", "boxes.label"))
 ```
 
 | Join type | Keeps | The join's `where` |
@@ -164,7 +161,8 @@ val (page, total) = shelves.findAndCount(
 - A join follows a foreign key: `@OneToMany`, `@ManyToOne` and `@OneToOne`. Many-to-many relations, `@JoinTable` link tables, self joins and joins to another connection are refused.
 - A soft-deleted related row never matches. A `FULL` join of a soft-deleted table is refused, because a deleted row would drop its parent.
 - A to-many join gives one row per related row, so `take` and `skip` count joined rows and can split a parent across pages. Sorting on a joined column is not supported.
-- Name a joined column only with its join: `columns = listOf("boxes.label")` without `Join("boxes")` throws.
+- Name a joined column only with its join: `columns = listOf("boxes.label")` without a `Join("boxes")` in `relations` throws.
+- An entity read (`find(options)` without `columns`) refuses `relations`: a join only produces projections.
 - `FULL OUTER JOIN` needs a database that has it: MySQL refuses it. MongoDB has no joined reads and throws `OrmException`.
 
 ## @Column
@@ -319,10 +317,12 @@ val open = orders.query {
     where(Order::status eq "open")
     andWhere(Order::total gt 100L)                // or orWhere(...)
     addOrderBy(Order::createdAt.desc())
+    addOrderBy(Order::createdAt.sort(SortDirection.DESC))   // the same, with the direction named
     take(20); skip(40)
 }
 val one = orders.queryOneOrFail { where(Order::id eq id) }                     // throws EntityNotFoundException
 val (rows, total) = orders.queryManyAndCount { where(Order::status eq "open"); take(20) }   // total ignores the paging
+val open = orders.queryExists { where(Order::status eq "open") }             // TypeORM exists: true when any row matches, reads one row at most
 val withAccounts = owners.queryWith("accounts") { orderBy(Owner::name.asc()) }   // the relation, loaded in one batch per level
 ```
 
@@ -466,7 +466,7 @@ val page: Page<Projection<Order>> = orders.findAll(PageRequest.of(1, 20, Sort.by
 
 val open: List<Projection<Order>> = openOrders.findBy("status", "open", listOf("id", "total"))
 val first: Projection<Order>? = openOrders.findOneBy(mapOf("status" to "open", "customerId" to 7), listOf("id"))
-val rows: List<Projection<Order>> = openOrders.findPage(orderBy = "createdAt", limit = 20, columns = listOf("id"))
+val rows: List<Projection<Order>> = openOrders.findPage(FindOptions(order = mapOf("createdAt" to SortDirection.ASC), take = 20), columns = listOf("id"))
 ```
 
 `findById`, `findAll` (plain, sorted and paged) are on every `CrudRepository`. `findBy`, `findOneBy`, `findByIds`, `findPage` and `findAndCount` (TypeORM's form, with where, order, take and skip) are on the repositories injected with [`@InjectRepository`](#injecting-a-repository-injectrepository), which are `EntityRepository`s.
