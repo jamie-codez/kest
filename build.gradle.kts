@@ -8,7 +8,7 @@ import org.gradle.jvm.toolchain.JavaToolchainService
 plugins {
     kotlin("jvm") version "2.3.21" apply false
     kotlin("plugin.serialization") version "2.3.21" apply false
-    id("com.google.devtools.ksp") version "2.3.16" apply false
+    id("com.google.devtools.ksp") version "2.3.15" apply false
     id("org.jetbrains.dokka-javadoc") version "2.0.0" apply false     // javadoc for Kotlin sources: the javadoc jar is empty without it
 }
 
