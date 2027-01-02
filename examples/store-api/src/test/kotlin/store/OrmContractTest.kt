@@ -210,6 +210,26 @@ class OrmContractTest {
         assertEquals(2L, f.countBy(emptyMap()), "the refused delete removed nothing")
     }
 
+    @TestFactory fun `bulk writes refuse a where with no criteria and change no row`() = case("bulk refuse") {
+        seedWhereRows()
+        val f = finder()
+        val refused = assertThrows<OrmException> { f.deleteBy(emptyMap()) }
+        assertTrue(refused.message!!.contains("deleteAll()"), "the message says what to use instead: ${refused.message}")
+        assertThrows<OrmException> { f.deleteBy(listOf(mapOf("sku" to "x"), emptyMap())) }
+        assertThrows<OrmException> { f.deleteBy(listOf<Map<String, Any?>>(emptyMap())) }
+        assertThrows<OrmException> { f.updateBy(emptyMap(), mapOf("qty" to 9)) }
+        assertThrows<OrmException> { f.updateBy(listOf(mapOf("sku" to "x"), emptyMap()), mapOf("qty" to 9)) }
+        assertThrows<OrmException> { f.updateBy(listOf<Map<String, Any?>>(emptyMap()), mapOf("qty" to 9)) }
+        assertEquals(4L, f.countBy(emptyMap()), "a refused delete removes no row")
+        assertEquals(0L, f.countBy(mapOf("qty" to 9)), "a refused update changes no value")
+        // reads keep TypeORM's meaning: an empty where is every row
+        assertEquals(4L, f.countBy(emptyMap()))
+        assertTrue(f.existsBy(emptyMap()))
+        assertEquals(4, f.findBy(emptyMap()).size)
+        assertEquals(4, f.find(where = listOf(mapOf("sku" to "x"), emptyMap())).size)
+        assertEquals(4, f.count(listOf<Map<String, Any?>>(emptyMap())).toInt())
+    }
+
     @TestFactory fun `find takes where, order, take and skip`() = case("find") {
         seedWhereRows()
         val f = finder()

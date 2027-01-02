@@ -38,7 +38,7 @@ interface EntityRepository<T : Any> : CrudRepository<T, Any> {
     fun findPage(where: Map<String, Any?> = emptyMap(), orderBy: String? = null, descending: Boolean = false, limit: Int? = null, offset: Int? = null, columns: List<String>): List<Projection<T>>
     fun countBy(where: Map<String, Any?>): Long
     fun existsBy(where: Map<String, Any?>): Boolean
-    /** Deletes the rows that match (soft-deletes with a `@DeleteDate`); returns how many. */
+    /** Deletes the rows that match (soft-deletes with a `@DeleteDate`); returns how many. A where with no criteria is refused: use [deleteAll] to remove every row. */
     fun deleteBy(where: Map<String, Any?>): Long
 
     // ---- TypeORM-style where objects: a value may be an operator (MoreThan, Like, In, Not, ...), and a list of maps is an OR ----
@@ -50,7 +50,7 @@ interface EntityRepository<T : Any> : CrudRepository<T, Any> {
     fun deleteBy(where: List<Map<String, Any?>>): Long
     /**
      * Sets [values] (property name to value) on the rows matching [where], in one statement (TypeORM `update(criteria, partial)`). Returns how
-     * many rows changed. Soft-deleted rows are skipped, as for the other bulk writes.
+     * many rows changed. Soft-deleted rows are skipped, as for the other bulk writes. A where with no criteria is refused, before any row changes.
      */
     fun updateBy(where: Map<String, Any?>, values: Map<String, Any?>): Long
     fun updateBy(where: List<Map<String, Any?>>, values: Map<String, Any?>): Long
@@ -124,18 +124,32 @@ abstract class GenericRepository<T : Any>(store: Datastore, meta: EntityMeta<T>,
         }
         return when (parts.size) { 0 -> null; 1 -> parts[0]; else -> And(parts) }
     }
-    private fun condition(where: Map<String, Any?>): Pair<Query, Array<Any?>> {
+    /** The condition of a read or a bulk write. A bulk write ([bulkWrite] names it) is refused when the where has no criteria. */
+    private fun condition(where: Map<String, Any?>, bulkWrite: String? = null): Pair<Query, Array<Any?>> {
         val args = ArrayList<Any?>()
-        return Query(conditionOf(where, args)) to args.toTypedArray()
+        val cond = conditionOf(where, args)
+        if (bulkWrite != null && cond == null) throw OrmException(noCriteria(bulkWrite))
+        return Query(cond) to args.toTypedArray()
     }
-    /** The rows matching any of [wheres]. An empty list is refused: it would otherwise read as "every row", and a delete would remove them all. */
-    private fun condition(wheres: List<Map<String, Any?>>): Pair<Query, Array<Any?>> {
+    /**
+     * The rows matching any of [wheres]. An empty list is refused: it would otherwise read as "every row", and a delete would remove them all.
+     * A bulk write ([bulkWrite] names it) is also refused when one clause has no criteria, since that clause, or an OR that holds it, matches every row.
+     */
+    private fun condition(wheres: List<Map<String, Any?>>, bulkWrite: String? = null): Pair<Query, Array<Any?>> {
         if (wheres.isEmpty()) throw OrmException("a list of where clauses needs at least one clause: an empty list would match every row")
         val args = ArrayList<Any?>()
         val parts = wheres.map { conditionOf(it, args) }
+        if (bulkWrite != null && parts.any { it == null }) throw OrmException(noCriteria(bulkWrite))
         // a clause with no conditions matches every row, and so does an OR that contains one
         val cond: Condition? = if (parts.any { it == null }) null else if (parts.size == 1) parts[0] else Or(parts.map { it!! })
         return Query(cond) to args.toTypedArray()
+    }
+
+    /** Why a bulk write with no criteria is refused, and what to use instead. */
+    private fun noCriteria(op: String): String = when (op) {
+        "deleteBy" -> "deleteBy needs a where clause: an empty one would match every row. Use deleteAll() to remove every row"
+        else -> "$op needs a where clause: an empty one would match every row, so it would change every row. Name the rows with a property, " +
+            "or match all of them on purpose with a criterion every row meets, such as mapOf(\"id\" to Not(null))"
     }
     override fun findBy(property: String, value: Any?) = findBy(mapOf(property to value))
     override fun findBy(where: Map<String, Any?>): List<T> = condition(where).let { (q, a) -> findWhere(q, *a) }
@@ -144,14 +158,14 @@ abstract class GenericRepository<T : Any>(store: Datastore, meta: EntityMeta<T>,
     override fun findByIds(ids: Collection<Any>): List<T> = if (ids.isEmpty()) emptyList() else findWhere(Query(Cmp(meta.idColumn.property, Op.IN, 0)), ids.toList())
     override fun countBy(where: Map<String, Any?>): Long = condition(where).let { (q, a) -> queryCount(q, a) }
     override fun existsBy(where: Map<String, Any?>): Boolean = condition(where).let { (q, a) -> queryExists(q, a) }
-    override fun deleteBy(where: Map<String, Any?>): Long = condition(where).let { (q, a) -> queryDelete(q, a) }
+    override fun deleteBy(where: Map<String, Any?>): Long = condition(where, "deleteBy").let { (q, a) -> queryDelete(q, a) }
     override fun findBy(where: List<Map<String, Any?>>): List<T> = condition(where).let { (q, a) -> findWhere(q, *a) }
     override fun findOneBy(where: List<Map<String, Any?>>): T? = findBy(where).firstOrNull()
     override fun countBy(where: List<Map<String, Any?>>): Long = condition(where).let { (q, a) -> queryCount(q, a) }
     override fun existsBy(where: List<Map<String, Any?>>): Boolean = condition(where).let { (q, a) -> queryExists(q, a) }
-    override fun deleteBy(where: List<Map<String, Any?>>): Long = condition(where).let { (q, a) -> queryDelete(q, a) }
-    override fun updateBy(where: Map<String, Any?>, values: Map<String, Any?>): Long = updateWith(condition(where), values)
-    override fun updateBy(where: List<Map<String, Any?>>, values: Map<String, Any?>): Long = updateWith(condition(where), values)
+    override fun deleteBy(where: List<Map<String, Any?>>): Long = condition(where, "deleteBy").let { (q, a) -> queryDelete(q, a) }
+    override fun updateBy(where: Map<String, Any?>, values: Map<String, Any?>): Long = updateWith(condition(where, "updateBy"), values)
+    override fun updateBy(where: List<Map<String, Any?>>, values: Map<String, Any?>): Long = updateWith(condition(where, "updateBy"), values)
 
     override fun find(where: Map<String, Any?>, order: Map<String, String>, take: Int?, skip: Int?): List<T> = findMatching(condition(where), order, take, skip)
     override fun find(where: List<Map<String, Any?>>, order: Map<String, String>, take: Int?, skip: Int?): List<T> = findMatching(condition(where), order, take, skip)
