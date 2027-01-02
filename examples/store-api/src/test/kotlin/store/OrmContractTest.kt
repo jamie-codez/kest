@@ -231,6 +231,24 @@ class OrmContractTest {
         assertEquals(3L, f.count(listOf(mapOf("name" to "apple"), mapOf("qty" to MoreThan(6)))))
     }
 
+    @TestFactory fun `findAndCount returns the page and the total of every match`() = case("findAndCount") {
+        seedWhereRows()
+        val f = finder()
+        assertEquals(4L, f.findAndCount().second, "no arguments: every row is counted")
+        val (page, total) = f.findAndCount(mapOf("qty" to MoreThan(1)), mapOf("name" to "ASC"), take = 2, skip = 1)
+        assertEquals(listOf("apricot", "banana"), page.map { it.name }, "skip 1 of the matches, ordered by name")
+        assertEquals(3L, total, "the total counts every match, ignoring take and skip")
+        assertEquals(listOf("apricot"), f.findAndCount(order = mapOf("qty" to "DESC"), take = 1).first.map { it.name })
+        assertEquals(4L, f.findAndCount(order = mapOf("qty" to "DESC"), take = 1).second)
+        val (orPage, orTotal) = f.findAndCount(listOf(mapOf("name" to "apple"), mapOf("qty" to LessThan(2))), mapOf("name" to "ASC"), take = 1)
+        assertEquals(listOf("apple"), orPage.map { it.name }, "an OR of where maps")
+        assertEquals(2L, orTotal)
+        assertEquals(f.findAllAndCount(mapOf("kind" to Kind.LARGE), mapOf("name" to "ASC"), take = 1).second,
+            f.findAndCount(mapOf("kind" to Kind.LARGE), mapOf("name" to "ASC"), take = 1).second, "findAllAndCount is the same pair")
+        assertThrows<OrmException> { f.findAndCount(order = mapOf("qty" to "SIDEWAYS")) }
+        assertThrows<OrmException> { f.findAndCount(take = -1) }
+    }
+
     @TestFactory fun `transaction commits together and rolls back together`() = case("transaction") {
         orm.transaction(conn) { repo.save(item("t1")); repo.save(item("t2")) }
         assertEquals(2, repo.count())

@@ -85,7 +85,7 @@ users.findOneBy("email", "a@b.c")
 users.findByIds(listOf(1, 2, 3))
 users.countBy(mapOf("active" to true)); users.existsBy(mapOf("email" to e)); users.deleteBy(mapOf("active" to false))
 users.findPage(orderBy = "name", limit = 20, offset = 40)
-val (rows, total) = users.findAndCount(mapOf("active" to true), "name", limit = 20)
+val (rows, total) = users.findAndCount(where = mapOf("active" to true), order = mapOf("name" to "ASC"), take = 20)
 ```
 
 ### Where objects, like TypeORM
@@ -114,6 +114,10 @@ val ofList = users.find(where = listOf(mapOf("name" to "ann"), mapOf("age" to Le
 // count({ where })
 val adults = users.count(mapOf("age" to MoreThanOrEqual(18)))
 val either = users.count(listOf(mapOf("name" to "ann"), mapOf("age" to LessThan(13))))
+
+// findAndCount({ where, order, take, skip }) returns Pair<List<T>, Long>: the rows of that page, and the count of every matching row, ignoring take and skip.
+// Its where can also be a list of maps (an OR), as in find.
+val (page, total) = users.findAndCount(where = mapOf("active" to true), order = mapOf("age" to "DESC"), take = 20, skip = 40)   // total counts every active user
 ```
 
 | Operator | Matches |
@@ -132,7 +136,7 @@ Entries in one map are ANDed. A plain `null` value is refused with `OrmException
 
 ### Joins and column selection
 
-`find`, `findAll` and `findAllAndCount` take the where objects, plus `order`, `take` and `skip`; `findAndCount` takes `orderBy`, `descending`, `limit` and `offset` as `findPage` does. Add `columns` and `joins` and the rows come back as projections, where a column is a property of the entity or `relation.property` for a joined one:
+`find`, `findAll`, `findAndCount` and `findAllAndCount` take the where objects, plus `order`, `take` and `skip`. Add `columns` and `joins` and the rows come back as projections, where a column is a property of the entity or `relation.property` for a joined one:
 
 ```kotlin
 val rows: List<Projection<Shelf>> = shelves.find(
@@ -144,7 +148,7 @@ val rows: List<Projection<Shelf>> = shelves.find(
 rows.map { it.toMap()["boxes.label"] }
 
 // a page and its total, counted over the joined rows
-val (page, total) = shelves.findAllAndCount(
+val (page, total) = shelves.findAndCount(
     take = 20, order = mapOf("name" to "ASC"),
     columns = listOf("name", "boxes.label"), joins = listOf(Join("boxes")),
 )
@@ -465,7 +469,7 @@ val first: Projection<Order>? = openOrders.findOneBy(mapOf("status" to "open", "
 val rows: List<Projection<Order>> = openOrders.findPage(orderBy = "createdAt", limit = 20, columns = listOf("id"))
 ```
 
-`findById`, `findAll` (plain, sorted and paged) are on every `CrudRepository`. `findBy`, `findOneBy`, `findByIds`, `findPage` and `findAndCount` are on the repositories injected with [`@InjectRepository`](#injecting-a-repository-injectrepository), which are `EntityRepository`s.
+`findById`, `findAll` (plain, sorted and paged) are on every `CrudRepository`. `findBy`, `findOneBy`, `findByIds`, `findPage` and `findAndCount` (TypeORM's form, with where, order, take and skip) are on the repositories injected with [`@InjectRepository`](#injecting-a-repository-injectrepository), which are `EntityRepository`s.
 
 A `Projection` is the same for each: `contains(Order::total)` says whether a column was selected, and `toMap()` gives the selected columns by property name, for Java callers.
 

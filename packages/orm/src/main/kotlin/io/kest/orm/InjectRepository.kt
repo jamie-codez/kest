@@ -36,8 +36,6 @@ interface EntityRepository<T : Any> : CrudRepository<T, Any> {
     fun findByIds(ids: Collection<Any>, columns: List<String>): List<Projection<T>>
     /** A page of rows as Projections of [columns] (see [findPage]). */
     fun findPage(where: Map<String, Any?> = emptyMap(), orderBy: String? = null, descending: Boolean = false, limit: Int? = null, offset: Int? = null, columns: List<String>): List<Projection<T>>
-    /** The rows of a page as Projections of [columns], and the total count of matching rows (see [findAndCount]). */
-    fun findAndCount(where: Map<String, Any?> = emptyMap(), orderBy: String? = null, descending: Boolean = false, limit: Int? = null, offset: Int? = null, columns: List<String>, joins: List<Join> = emptyList()): Pair<List<Projection<T>>, Long>
     fun countBy(where: Map<String, Any?>): Long
     fun existsBy(where: Map<String, Any?>): Boolean
     /** Deletes the rows that match (soft-deletes with a `@DeleteDate`); returns how many. */
@@ -73,13 +71,21 @@ interface EntityRepository<T : Any> : CrudRepository<T, Any> {
     fun count(where: List<Map<String, Any?>>): Long
     /** A page of rows: ordered by [orderBy] (`"name"`, descending when [descending]), skipping [offset] and returning at most [limit]. */
     fun findPage(where: Map<String, Any?> = emptyMap(), orderBy: String? = null, descending: Boolean = false, limit: Int? = null, offset: Int? = null): List<T>
-    /** The rows of a page and the total count of matching rows, like TypeORM `findAndCount`. */
-    fun findAndCount(where: Map<String, Any?> = emptyMap(), orderBy: String? = null, descending: Boolean = false, limit: Int? = null, offset: Int? = null): Pair<List<T>, Long>
+    /**
+     * TypeORM `findAndCount({ where, order, take, skip })`: the rows of [find] and the count of every row that matches [where], ignoring
+     * [take] and [skip], so the total can size a pager. It returns the same pair as [findAllAndCount].
+     * ```
+     * val (page, total) = users.findAndCount(where = mapOf("active" to true), order = mapOf("name" to "ASC"), take = 20, skip = 40)
+     * ```
+     */
+    fun findAndCount(where: Map<String, Any?> = emptyMap(), order: Map<String, String> = emptyMap(), take: Int? = null, skip: Int? = null): Pair<List<T>, Long>
+    /** [findAndCount] over an OR of where maps (TypeORM `where: [...]`). */
+    fun findAndCount(where: List<Map<String, Any?>>, order: Map<String, String> = emptyMap(), take: Int? = null, skip: Int? = null): Pair<List<T>, Long>
 
     // ---- TypeORM-style find, findAll and findAllAndCount: where, order, paging, column selection and joins ----
     /** Every row matching [where], in TypeORM `find` form (see [find]). Soft-deleted rows are skipped. */
     fun findAll(where: Map<String, Any?>, order: Map<String, String> = emptyMap(), take: Int? = null, skip: Int? = null): List<T>
-    /** The rows matching [where] and their total; the total ignores [take] and [skip] (TypeORM `findAndCount`). */
+    /** The rows matching [where] and their total; the total ignores [take] and [skip] (see [findAndCount]). */
     fun findAllAndCount(where: Map<String, Any?>, order: Map<String, String> = emptyMap(), take: Int? = null, skip: Int? = null): Pair<List<T>, Long>
     /**
      * The rows matching [where] as Projections of [columns], each joined to the related rows of [joins]. A column is a property of the entity,
@@ -91,7 +97,12 @@ interface EntityRepository<T : Any> : CrudRepository<T, Any> {
     fun find(where: Map<String, Any?> = emptyMap(), order: Map<String, String> = emptyMap(), take: Int? = null, skip: Int? = null, columns: List<String>, joins: List<Join> = emptyList()): List<Projection<T>>
     /** Like [find], as `findAll`: every row matching [where]. */
     fun findAll(where: Map<String, Any?>, order: Map<String, String> = emptyMap(), take: Int? = null, skip: Int? = null, columns: List<String>, joins: List<Join> = emptyList()): List<Projection<T>>
-    /** Like [findAllAndCount] with [columns] and [joins]: the rows as Projections and the total of joined rows. */
+    /**
+     * [findAndCount] with [columns] and [joins]: the rows as Projections, and the total of matching rows. With joins the total counts the
+     * joined rows, as [find] returns them.
+     */
+    fun findAndCount(where: Map<String, Any?> = emptyMap(), order: Map<String, String> = emptyMap(), take: Int? = null, skip: Int? = null, columns: List<String>, joins: List<Join> = emptyList()): Pair<List<Projection<T>>, Long>
+    /** Like [findAndCount] with [columns] and [joins]: the rows as Projections and the total of joined rows. */
     fun findAllAndCount(where: Map<String, Any?>, order: Map<String, String> = emptyMap(), take: Int? = null, skip: Int? = null, columns: List<String>, joins: List<Join> = emptyList()): Pair<List<Projection<T>>, Long>
 }
 
@@ -167,9 +178,6 @@ abstract class GenericRepository<T : Any>(store: Datastore, meta: EntityMeta<T>,
         orderBy?.let { meta.column(it) }
         return findWhere(Query(q.where, if (orderBy == null) emptyList() else listOf(Order(orderBy, descending)), limit, offset), *a)
     }
-    override fun findAndCount(where: Map<String, Any?>, orderBy: String?, descending: Boolean, limit: Int?, offset: Int?): Pair<List<T>, Long> =
-        findPage(where, orderBy, descending, limit, offset) to countBy(where)
-
     // ---- with columns: the same reads as Projections of the named columns ----
     private fun projectedWhere(where: Map<String, Any?>, columns: List<String>, limit: Int? = null, orderBy: String? = null, descending: Boolean = false, offset: Int? = null): List<Projection<T>> {
         val (q, a) = condition(where)
@@ -184,22 +192,24 @@ abstract class GenericRepository<T : Any>(store: Datastore, meta: EntityMeta<T>,
         if (ids.isEmpty()) emptyList() else findProjected(Query(Cmp(meta.idColumn.property, Op.IN, 0), select = columns), ids.toList())
     override fun findPage(where: Map<String, Any?>, orderBy: String?, descending: Boolean, limit: Int?, offset: Int?, columns: List<String>): List<Projection<T>> =
         projectedWhere(where, columns, limit, orderBy, descending, offset)
-    override fun findAndCount(where: Map<String, Any?>, orderBy: String?, descending: Boolean, limit: Int?, offset: Int?, columns: List<String>, joins: List<Join>): Pair<List<Projection<T>>, Long> {
-        if (joins.isEmpty()) return findPage(where, orderBy, descending, limit, offset, columns = columns) to countBy(where)
-        val order = orderBy?.let { mapOf(it to if (descending) "DESC" else "ASC") } ?: emptyMap()
-        return projectedMatching(where, order, limit, offset, columns, joins) to joinedCount(where, joins)
-    }
-
     // ---- TypeORM-style find, findAll and findAllAndCount: the where objects, with column selection and joins ----
     override fun findAll(where: Map<String, Any?>, order: Map<String, String>, take: Int?, skip: Int?): List<T> = find(where, order, take, skip)
-    override fun findAllAndCount(where: Map<String, Any?>, order: Map<String, String>, take: Int?, skip: Int?): Pair<List<T>, Long> =
-        find(where, order, take, skip) to countBy(where)
     override fun find(where: Map<String, Any?>, order: Map<String, String>, take: Int?, skip: Int?, columns: List<String>, joins: List<Join>): List<Projection<T>> =
         projectedMatching(where, order, take, skip, columns, joins)
     override fun findAll(where: Map<String, Any?>, order: Map<String, String>, take: Int?, skip: Int?, columns: List<String>, joins: List<Join>): List<Projection<T>> =
-        projectedMatching(where, order, take, skip, columns, joins)
-    override fun findAllAndCount(where: Map<String, Any?>, order: Map<String, String>, take: Int?, skip: Int?, columns: List<String>, joins: List<Join>): Pair<List<Projection<T>>, Long> =
+        find(where, order, take, skip, columns, joins)
+
+    // findAndCount is the one definition of "a page and its total"; findAllAndCount delegates here so the two cannot drift
+    override fun findAndCount(where: Map<String, Any?>, order: Map<String, String>, take: Int?, skip: Int?): Pair<List<T>, Long> =
+        find(where, order, take, skip) to countBy(where)
+    override fun findAndCount(where: List<Map<String, Any?>>, order: Map<String, String>, take: Int?, skip: Int?): Pair<List<T>, Long> =
+        find(where, order, take, skip) to countBy(where)
+    override fun findAndCount(where: Map<String, Any?>, order: Map<String, String>, take: Int?, skip: Int?, columns: List<String>, joins: List<Join>): Pair<List<Projection<T>>, Long> =
         projectedMatching(where, order, take, skip, columns, joins) to joinedCount(where, joins)
+    override fun findAllAndCount(where: Map<String, Any?>, order: Map<String, String>, take: Int?, skip: Int?): Pair<List<T>, Long> =
+        findAndCount(where, order, take, skip)
+    override fun findAllAndCount(where: Map<String, Any?>, order: Map<String, String>, take: Int?, skip: Int?, columns: List<String>, joins: List<Join>): Pair<List<Projection<T>>, Long> =
+        findAndCount(where, order, take, skip, columns, joins)
 
     /** Validates the paging of a find: take and skip cannot be negative. */
     private fun checkPaging(take: Int?, skip: Int?) {

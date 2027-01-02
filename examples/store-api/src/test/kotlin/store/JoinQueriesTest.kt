@@ -169,6 +169,21 @@ class JoinQueriesTest {
         assertEquals(5L, total)
     }
 
+    @TestFactory fun `findAndCount pages the joined rows, and its total ignores take and skip`() = case("findAndCount paged join") {
+        val (s, _) = seed(conn)
+        val (page, total) = s.findAndCount(emptyMap(), mapOf("name" to "ASC"), take = 2, skip = 1, columns = listOf("name", "boxes.label"), joins = listOf(Join("boxes")))
+        assertEquals(listOf("Loft", "Main"), page.map { it.cell("name") as String }, "skip 1 of the joined rows ordered by name")
+        assertEquals(5L, total, "every joined row counts, whatever the paging")
+    }
+
+    @TestFactory fun `findAndCount with where and joins counts the matching joined rows`() = case("findAndCount where join") {
+        val (s, _) = seed(conn)
+        val (rows, total) = s.findAndCount(where = mapOf("name" to "Main"), take = 2, columns = listOf("name", "boxes.label"), joins = listOf(Join("boxes", JoinType.INNER)))
+        assertEquals(2, rows.size)
+        assertEquals(3L, total, "Main has three live boxes; the soft-deleted one is not counted")
+        assertEquals(total, s.findAllAndCount(where = mapOf("name" to "Main"), columns = listOf("name", "boxes.label"), joins = listOf(Join("boxes", JoinType.INNER))).second)
+    }
+
     @TestFactory fun `the TypeORM-style findAll and findAllAndCount take where and order`() = case("find all") {
         val (s, _) = seed(conn)
         assertEquals(listOf("Main"), s.findAll(mapOf("name" to "Main")).map { it.name })
