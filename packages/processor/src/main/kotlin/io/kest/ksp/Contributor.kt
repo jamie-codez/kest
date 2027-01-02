@@ -18,6 +18,14 @@ class Env(val codegen: CodeGenerator, val logger: KSPLogger) {
      * names an error type. Cleared at the start of every round.
      */
     val deferred = ArrayList<KSAnnotated>()
+
+    /**
+     * Deferred modules that are still not written, keyed by qualified name, with the reason. KSP presents a deferred symbol again only
+     * in a later round. In a failing CI build of `platform-tests` two rounds ran, both deferred the module, and no third
+     * round followed, so the descriptor was never written. [KestProcessor.finish] reports what is still waiting, instead of leaving a
+     * descriptor out without a word.
+     */
+    val waiting = LinkedHashMap<String, Pair<KSAnnotated, String>>()
 }
 
 /**

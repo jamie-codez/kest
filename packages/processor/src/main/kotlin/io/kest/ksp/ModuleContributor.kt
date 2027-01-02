@@ -34,13 +34,16 @@ class ModuleContributor : Contributor {
                 env.logger.error("@Module ${decl.fqn} is missing from the module graph, so no descriptor was written", decl)
                 continue
             }
-            // a handler parameter whose type is still unresolved would be written as an error type: wait for the next round
-            val unresolved = info.allProviders.filter { unresolvedHandlerParam(it.decl) }
+            // a handler parameter type that is still unresolved would be written as an error type: wait for the next round
+            val unresolved = info.allProviders.flatMap { unresolvedHandlerTypes(it.decl) }
             if (unresolved.isNotEmpty()) {
-                env.logger.warn("@Module ${decl.fqn} waits for the next round: a handler in ${unresolved.joinToString { it.decl.simpleName.asString() }} has a parameter type KSP cannot resolve yet", decl)
+                val why = "a handler has a type KSP cannot resolve yet: ${unresolved.joinToString()}"
+                env.logger.warn("@Module ${decl.fqn} waits for the next round: $why", decl)
+                env.waiting[decl.fqn] = decl to why
                 env.deferred += decl
                 continue
             }
+            env.waiting.remove(decl.fqn)
             val name = decl.simpleName.asString() + "_Kest"
             env.generatedLookups += decl.fqn + "_Kest"
             env.codegen.createNewFile(deps, decl.packageName.asString(), name).bufferedWriter().use {
@@ -50,13 +53,18 @@ class ModuleContributor : Contributor {
         }
     }
 
-    /** True when a `@Discoverable` handler of [decl] takes a parameter whose type cannot be written yet (an error type, e.g. a class not generated so far). */
-    private fun unresolvedHandlerParam(decl: KSClassDeclaration): Boolean =
-        decl.getDeclaredFunctions().any { fn ->
-            fn.isPublic() &&
-                fn.annotations.any { a -> (a.annotationType.resolve().declaration as? KSClassDeclaration)?.annotation(DISCOVERABLE) != null } &&
-                fn.parameters.any { p -> !p.type.resolve().isDenotable() }
-        }
+    /**
+     * The parameters of the `@Discoverable` handlers of [decl] whose types cannot be written yet: a parameter that is not denotable (an
+     * error type, e.g. a class not generated so far). Return types are not checked. An error return type is written as `null`, which is
+     * harmless where the return type is unused (an advice, a plain HTTP route), so deferring on it would fail builds that pass today.
+     */
+    private fun unresolvedHandlerTypes(decl: KSClassDeclaration): List<String> =
+        decl.getDeclaredFunctions().filter { fn ->
+            fn.isPublic() && fn.annotations.any { a -> (a.annotationType.resolve().declaration as? KSClassDeclaration)?.annotation(DISCOVERABLE) != null }
+        }.flatMap { fn ->
+            val where = "${decl.simpleName.asString()}.${fn.simpleName.asString()}"
+            fn.parameters.filter { p -> !p.type.resolve().isDenotable() }.map { p -> "$where parameter '${p.name?.asString() ?: "?"}'" }
+        }.toList()
 }
 
 private const val DISCOVERABLE = "io.kest.core.Discoverable"
