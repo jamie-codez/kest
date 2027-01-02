@@ -14,6 +14,9 @@ interface SqlDialect {
     val name: String
     fun quote(identifier: String): String
 
+    /** False when the database has no `FULL OUTER JOIN` (MySQL): a joined read then refuses a FULL join. */
+    fun supportsFullJoin(): Boolean = true
+
     /** The SQL type of a column: from `@Column(type = ...)` when given, otherwise from its Kotlin type, [ColumnMeta.length], [ColumnMeta.precision] and [ColumnMeta.scale]. */
     fun columnType(c: ColumnMeta): String
 

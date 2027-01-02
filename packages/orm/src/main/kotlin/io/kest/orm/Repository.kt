@@ -284,7 +284,7 @@ abstract class BaseRepository<T : Any, ID : Any>(
         if (soft) findAll().onEach { store.update(meta, Soft.stamp(meta, Soft.deleted(meta, it, restore = false), false)) }.size.toLong()
         else Soft.scoped(meta, Query.ALL, NO_ARGS).let { (q, a) -> store.delete(meta, q, a) }
     /** Resolves conditions on related entities the datastore cannot join itself, see [RelationFilters]. */
-    private fun prepared(q: Query, args: Array<Any?>): Pair<Query, Array<Any?>> =
+    protected fun prepared(q: Query, args: Array<Any?>): Pair<Query, Array<Any?>> =
         Soft.scoped(meta, q, args).let { (sq, sa) -> RelationFilters.resolve(meta, store, sq, sa, ::storeFor) }
     private fun scopedFind(q: Query, args: Array<Any?>): List<T> = Soft.scoped(meta, q, args).let { (sq, sa) -> store.find(meta, sq, sa) }
 

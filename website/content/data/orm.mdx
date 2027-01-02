@@ -80,12 +80,12 @@ Both extend `EntityRepository<T>`, which adds the TypeORM-style finders to the C
 
 ```kotlin
 users.findBy("colour", "red")                           // rows where a property equals a value
-users.findBy(mapOf("colour" to "red", "price" to 20))   // several properties; null matches a missing value
+users.findBy(mapOf("colour" to "red", "price" to 20))   // several properties; a plain null is refused, use IsNull() for a missing value
 users.findOneBy("email", "a@b.c")
 users.findByIds(listOf(1, 2, 3))
 users.countBy(mapOf("active" to true)); users.existsBy(mapOf("email" to e)); users.deleteBy(mapOf("active" to false))
 users.findPage(orderBy = "name", limit = 20, offset = 40)
-val (rows, total) = users.findAndCount(mapOf("active" to true), "name", limit = 20)
+val (rows, total) = users.findAndCount(where = mapOf("active" to true), order = mapOf("name" to "ASC"), take = 20)
 ```
 
 ### Where objects, like TypeORM
@@ -114,11 +114,15 @@ val ofList = users.find(where = listOf(mapOf("name" to "ann"), mapOf("age" to Le
 // count({ where })
 val adults = users.count(mapOf("age" to MoreThanOrEqual(18)))
 val either = users.count(listOf(mapOf("name" to "ann"), mapOf("age" to LessThan(13))))
+
+// findAndCount({ where, order, take, skip }) returns Pair<List<T>, Long>: the rows of that page, and the count of every matching row, ignoring take and skip.
+// Its where can also be a list of maps (an OR), as in find.
+val (page, total) = users.findAndCount(where = mapOf("active" to true), order = mapOf("age" to "DESC"), take = 20, skip = 40)   // total counts every active user
 ```
 
 | Operator | Matches |
 |---|---|
-| `Equal(value)` | `= value`, or `IS NULL` for `null` (a plain value in a map means the same) |
+| `Equal(value)` | `= value` |
 | `Not(value)` / `Not(operator)` | `<> value` / `IS NOT NULL` for `null`; the negation of another operator |
 | `MoreThan`, `MoreThanOrEqual`, `LessThan`, `LessThanOrEqual` | `>`, `>=`, `<`, `<=` |
 | `Like(pattern)` | `LIKE`, case-sensitive, with your own `%` and `_` |
@@ -126,9 +130,42 @@ val either = users.count(listOf(mapOf("name" to "ann"), mapOf("age" to LessThan(
 | `IsNull()` | `IS NULL` |
 | `Between(low, high)` | `BETWEEN low AND high`, both ends included |
 
-Entries in one map are ANDed. Operators compile to the same conditions as `query { }`, so they behave the same on SQL and MongoDB. An empty list of where clauses throws `OrmException`, so a `deleteBy` cannot remove every row by accident. `updateBy` refuses an operator as a value to set, and it skips soft-deleted rows as the other bulk writes do. The list forms (`OR`) take no column list, so they do not have projected variants.
+Entries in one map are ANDed. A plain `null` value is refused with `OrmException`, as TypeORM does by default; write `IsNull()` to match a missing value. `Equal(null)` and `Not(null)` keep the `IS NULL` and `IS NOT NULL` meaning. Operators compile to the same conditions as `query { }`, so they behave the same on SQL and MongoDB. An empty list of where clauses throws `OrmException`, so a `deleteBy` cannot remove every row by accident. `updateBy` refuses an operator as a value to set, and it skips soft-deleted rows as the other bulk writes do. The list forms (`OR`) take no column list, so they do not have projected variants.
 
 `Repository<T>` adds `query("select * from users where age > ?", 30)`, `execute("update ...")` and `datastore`. `MongoRepository<T>` adds `aggregate(pipeline)`, `findRaw(filter)` and `collection`. Soft delete, relations, cascades and transactions work as for generated repositories. Declare an interface with derived queries (`@Repository interface ...`) when you want methods like `findByEmailAndActive`; the two styles mix freely.
+
+### Joins and column selection
+
+`find`, `findAll`, `findAndCount` and `findAllAndCount` take the where objects, plus `order`, `take` and `skip`. Add `columns` and `joins` and the rows come back as projections, where a column is a property of the entity or `relation.property` for a joined one:
+
+```kotlin
+val rows: List<Projection<Shelf>> = shelves.find(
+    where = mapOf("name" to Like("M%")),
+    order = mapOf("name" to "ASC"),
+    columns = listOf("name", "boxes.label"),
+    joins = listOf(Join("boxes", JoinType.LEFT, mapOf("label" to Not("beta")))),
+)
+rows.map { it.toMap()["boxes.label"] }
+
+// a page and its total, counted over the joined rows
+val (page, total) = shelves.findAndCount(
+    take = 20, order = mapOf("name" to "ASC"),
+    columns = listOf("name", "boxes.label"), joins = listOf(Join("boxes")),
+)
+```
+
+| Join type | Keeps | The join's `where` |
+|---|---|---|
+| `INNER` | parents with a match | in the ON clause |
+| `LEFT` (default) | every parent | in the ON clause |
+| `RIGHT` | every related row, with or without a parent | in WHERE, so related rows that fail it are dropped |
+| `FULL` | both sides | refused with a `where`, and on a soft-deleted table; MySQL has no `FULL OUTER JOIN` and refuses it |
+
+- A join follows a foreign key: `@OneToMany`, `@ManyToOne` and `@OneToOne`. Many-to-many relations, `@JoinTable` link tables, self joins and joins to another connection are refused.
+- A soft-deleted related row never matches. A `FULL` join of a soft-deleted table is refused, because a deleted row would drop its parent.
+- A to-many join gives one row per related row, so `take` and `skip` count joined rows and can split a parent across pages. Sorting on a joined column is not supported.
+- Name a joined column only with its join: `columns = listOf("boxes.label")` without `Join("boxes")` throws.
+- `FULL OUTER JOIN` needs a database that has it: MySQL refuses it. MongoDB has no joined reads and throws `OrmException`.
 
 ## @Column
 
@@ -432,7 +469,7 @@ val first: Projection<Order>? = openOrders.findOneBy(mapOf("status" to "open", "
 val rows: List<Projection<Order>> = openOrders.findPage(orderBy = "createdAt", limit = 20, columns = listOf("id"))
 ```
 
-`findById`, `findAll` (plain, sorted and paged) are on every `CrudRepository`. `findBy`, `findOneBy`, `findByIds`, `findPage` and `findAndCount` are on the repositories injected with [`@InjectRepository`](#injecting-a-repository-injectrepository), which are `EntityRepository`s.
+`findById`, `findAll` (plain, sorted and paged) are on every `CrudRepository`. `findBy`, `findOneBy`, `findByIds`, `findPage` and `findAndCount` (TypeORM's form, with where, order, take and skip) are on the repositories injected with [`@InjectRepository`](#injecting-a-repository-injectrepository), which are `EntityRepository`s.
 
 A `Projection` is the same for each: `contains(Order::total)` says whether a column was selected, and `toMap()` gives the selected columns by property name, for Java callers.
 
