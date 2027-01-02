@@ -123,14 +123,18 @@ val (page, total) = users.findAndCount(where = mapOf("active" to true), order = 
 | Operator | Matches |
 |---|---|
 | `Equal(value)` | `= value` |
-| `Not(value)` / `Not(operator)` | `<> value` / `IS NOT NULL` for `null`; the negation of another operator |
+| `Not(value)` / `Not(operator)` | `<> value` / `IS NOT NULL` for `null`; the negation of another operator. A row whose column is null is not matched (see below) |
 | `MoreThan`, `MoreThanOrEqual`, `LessThan`, `LessThanOrEqual` | `>`, `>=`, `<`, `<=` |
 | `Like(pattern)` | `LIKE`, case-sensitive, with your own `%` and `_` |
 | `In(values)` | `IN (...)`; an empty list matches nothing |
 | `IsNull()` | `IS NULL` |
 | `Between(low, high)` | `BETWEEN low AND high`, both ends included |
 
-Entries in one map are ANDed. A plain `null` value is refused with `OrmException`, as TypeORM does by default; write `IsNull()` to match a missing value. `Equal(null)` and `Not(null)` keep the `IS NULL` and `IS NOT NULL` meaning. Operators compile to the same conditions as `query { }`, so they behave the same on SQL and MongoDB. An empty list of where clauses throws `OrmException`, so a `deleteBy` cannot remove every row by accident. `updateBy` refuses an operator as a value to set, and it skips soft-deleted rows as the other bulk writes do. The list forms (`OR`) take no column list, so they do not have projected variants.
+Entries in one map are ANDed. A plain `null` value is refused with `OrmException`, as TypeORM does by default; write `IsNull()` to match a missing value. `Equal(null)` and `Not(null)` keep the `IS NULL` and `IS NOT NULL` meaning. Operators compile to the same conditions as `query { }`, so they behave the same on SQL and MongoDB. An empty list of where clauses throws `OrmException`. Bulk writes, `deleteBy` and `updateBy` with a map or a list, also refuse a where with no criteria: an empty map, or a list that holds one, would match every row, so the call throws before any row changes. To remove every row, use `deleteAll()`. Reads keep TypeORM's meaning: an empty where is every row for `find`, `findAll`, `count`, `countBy`, `existsBy` and `findAndCount`. `updateBy` refuses an operator as a value to set, and it skips soft-deleted rows as the other bulk writes do. The list forms (`OR`) take no column list, so they do not have projected variants.
+
+**Negation and null.** SQL compares with three-valued logic: `x <> 'hold'` is unknown when `x` is null, so the row is left out, and `Not(IsNull())` keeps the rows that have a value. MongoDB's `$ne`, `$nin` and `$nor` would match a null or missing field, so on MongoDB each negation of one column (`Not("hold")`, `Not(In(...))`, `Not(Like(...))`, `Not(IsNull())`) also requires the field to be set. The two databases then agree. This covers a negation of one column only. A negation over several columns, such as a `Not` of an `And` or an `Or`, keeps MongoDB's `$nor`, so on a null column it can match where SQL does not: write the negation per column when the column can be null.
+
+**Bulk writes on MongoDB** (`updateBy`, `deleteBy`) run in one transaction when none is open, so a failure part-way, such as a duplicate unique value on the second document, changes no document. As with `saveAll`, that needs a replica set.
 
 `Repository<T>` adds `query("select * from users where age > ?", 30)`, `execute("update ...")` and `datastore`. `MongoRepository<T>` adds `aggregate(pipeline)`, `findRaw(filter)` and `collection`. Soft delete, relations, cascades and transactions work as for generated repositories. Declare an interface with derived queries (`@Repository interface ...`) when you want methods like `findByEmailAndActive`; the two styles mix freely.
 

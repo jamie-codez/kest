@@ -34,8 +34,8 @@ import java.util.concurrent.ConcurrentHashMap
 import java.util.regex.Pattern
 
 /**
- * MongoDB datastore. Single-document writes are atomic natively; [transaction] and `saveAll` use multi-document
- * transactions, which MongoDB only offers on a replica set or sharded cluster (a single-node replica set is enough).
+ * MongoDB datastore. Single-document writes are atomic natively; [transaction], `saveAll` and the bulk `updateWhere` and `delete` use
+ * multi-document transactions, which MongoDB only offers on a replica set or sharded cluster (a single-node replica set is enough).
  * Pass `transactions = false` for a standalone server: batches then stop being all-or-nothing.
  */
 /** A change to a MongoDB schema, as the data a migration file stores. */
@@ -383,18 +383,30 @@ class MongoDatastore(
         if (s != null) col(meta).countDocuments(s, f, opts) else col(meta).countDocuments(f, opts)
     }
 
-    override fun delete(meta: EntityMeta<*>, query: Query, args: Array<Any?>): Long = guard {
-        val s = current.get()
+    // A bulk write is one transaction when none is open, as saveAll is: updateMany and deleteMany change one document at a time, so a
+    // failure part-way (a duplicate unique value on the second document, say) would otherwise keep the documents already changed.
+    // A write that matches at most one document is atomic on its own, so it runs without a transaction: a standalone server, which
+    // rejects transactions, still deletes one product by id.
+    private fun <R> bulk(meta: EntityMeta<*>, f: Bson, block: () -> R): R =
+        if (current.get() != null || col(meta).countDocuments(f) <= 1) guard(block) else transaction { guard(block) }
+
+    override fun delete(meta: EntityMeta<*>, query: Query, args: Array<Any?>): Long {
         val f = filter(meta, query.where, args)
-        (if (s != null) col(meta).deleteMany(s, f) else col(meta).deleteMany(f)).deletedCount
+        return bulk(meta, f) {
+            val s = current.get()
+            (if (s != null) col(meta).deleteMany(s, f) else col(meta).deleteMany(f)).deletedCount
+        }
     }
 
-    override fun updateWhere(meta: EntityMeta<*>, query: Query, args: Array<Any?>, set: List<Assignment>): Long = guard {
+    override fun updateWhere(meta: EntityMeta<*>, query: Query, args: Array<Any?>, set: List<Assignment>): Long {
         if (set.isEmpty()) throw OrmException("A bulk update needs at least one set(...)")
-        val s = current.get()
         val f = filter(meta, query.where, args)
-        val u = Updates.combine(set.map { Updates.set(fieldOf(meta.column(it.property)), it.value) })
-        (if (s != null) col(meta).updateMany(s, f, u) else col(meta).updateMany(f, u)).modifiedCount
+        // each value is stored as an entity write stores it (a LocalDate as a string, say), so the entity reads give it back
+        val u = Updates.combine(set.map { a -> val col = meta.column(a.property); Updates.set(fieldOf(col), toBsonValue(col, meta, a.value)) })
+        return bulk(meta, f) {
+            val s = current.get()
+            (if (s != null) col(meta).updateMany(s, f, u) else col(meta).updateMany(f, u)).modifiedCount
+        }
     }
 
     override fun ping() { database.runCommand(Document("ping", 1)) }
@@ -405,10 +417,29 @@ class MongoDatastore(
 
     private fun filter(m: EntityMeta<*>, c: Condition?, args: Array<Any?>): Bson = if (c == null) Document() else cond(m, c, args)
 
+    /**
+     * The negation of [inner], with SQL's null rules. SQL's negations are unknown for a null column, so a null row is not matched; MongoDB's
+     * `$ne`, `$nin` and `$nor` match null and missing fields, so a negated comparison of one column also requires the column to be set.
+     * The cases that would otherwise compound are settled first: a double negation is the inner condition itself, `NOT (x IS NULL)` is
+     * `x IS NOT NULL` and the reverse, and `NOT (x IN ())` holds for every row. A negation over several columns (a Not of an And or an Or)
+     * keeps MongoDB's `$nor`, so it can differ from SQL when a column is null.
+     */
+    private fun negate(m: EntityMeta<*>, inner: Condition, args: Array<Any?>): Bson = when {
+        inner is Not -> cond(m, inner.inner, args)
+        inner is Cmp && inner.op == Op.IS_NULL -> Filters.ne(fieldOf(m.column(inner.property)), null)
+        inner is Cmp && inner.op == Op.IS_NOT_NULL -> Filters.eq(fieldOf(m.column(inner.property)), null)
+        inner is Cmp && inner.op == Op.IN && (args[inner.arg] as Collection<*>).isEmpty() -> Document()
+        inner is Cmp -> Filters.and(Filters.nor(cond(m, inner, args)), Filters.ne(fieldOf(m.column(inner.property)), null))
+        else -> Filters.nor(cond(m, inner, args))
+    }
+
     private fun cond(m: EntityMeta<*>, c: Condition, args: Array<Any?>): Bson = when (c) {
         is And -> Filters.and(c.parts.map { cond(m, it, args) })
         is Or -> Filters.or(c.parts.map { cond(m, it, args) })
-        is Not -> Filters.nor(cond(m, c.inner, args))
+        // SQL's negations (<>, NOT IN, NOT (...)) are unknown for a null column, so such a row is not matched. MongoDB's $ne, $nin and $nor match
+        // null and missing fields, so each negation of one column also requires the column to be set. A negation over several columns (a Not of
+        // an And or an Or) keeps MongoDB's $nor: a per-column guard would be wrong there, so it can differ from SQL when a column is null.
+        is Not -> negate(m, c.inner, args)
         // the orm resolves these into IN conditions before a document store sees them (see RelationFilters)
         is Match -> throw OrmException("internal: a condition on related rows (${c.relation}) reached MongoDB unresolved")
         is Cmp -> {
@@ -417,7 +448,9 @@ class MongoDatastore(
             val f = fieldOf(col)
             fun arg(i: Int = c.arg): Any? = if (col.id) idToBson(m, args[i]) else toBson(col.type, args[i])
             when (c.op) {
-                Op.EQ -> Filters.eq(f, arg()); Op.NE -> Filters.ne(f, arg())
+                Op.EQ -> Filters.eq(f, arg())
+                // `<>` is unknown for a null column in SQL, so a null field is not matched here either (see Not above)
+                Op.NE -> Filters.and(Filters.ne(f, arg()), Filters.ne(f, null))
                 Op.LT -> Filters.lt(f, arg()); Op.LE -> Filters.lte(f, arg())
                 Op.GT -> Filters.gt(f, arg()); Op.GE -> Filters.gte(f, arg())
                 Op.LIKE -> Filters.regex(f, "^" + likeToRegex(args[c.arg].toString()) + "$")
@@ -425,7 +458,10 @@ class MongoDatastore(
                 Op.ENDS_WITH -> Filters.regex(f, Pattern.quote(args[c.arg].toString()) + "$")
                 Op.CONTAINS -> Filters.regex(f, Pattern.quote(args[c.arg].toString()))
                 Op.IN -> Filters.`in`(f, (args[c.arg] as Collection<*>).map { toBsonValue(col, m, it) })
-                Op.NOT_IN -> Filters.nin(f, (args[c.arg] as Collection<*>).map { toBsonValue(col, m, it) })
+                // NOT IN an empty list holds for every row, nulls included, as it does in SQL
+                Op.NOT_IN -> (args[c.arg] as Collection<*>).let { values ->
+                    if (values.isEmpty()) Document() else Filters.and(Filters.nin(f, values.map { toBsonValue(col, m, it) }), Filters.ne(f, null))
+                }
                 Op.BETWEEN -> Filters.and(Filters.gte(f, arg()), Filters.lte(f, arg(c.arg + 1)))
                 Op.IS_NULL -> Filters.eq(f, null)
                 Op.IS_NOT_NULL -> Filters.ne(f, null)

@@ -10,6 +10,8 @@ import org.junit.jupiter.api.TestFactory
 import org.junit.jupiter.api.assertThrows
 import java.math.BigDecimal
 import java.time.Instant
+import java.time.LocalDate
+import java.time.LocalDateTime
 import java.time.temporal.ChronoUnit
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
@@ -31,6 +33,8 @@ data class Item(
     val kind: Kind = Kind.SMALL,
     val addedAt: Instant = Instant.now().truncatedTo(ChronoUnit.MILLIS),
     val note: String? = null,
+    val due: LocalDate? = null,
+    val checkedAt: LocalDateTime? = null,
     @Version val version: Long = 0,
 )
 
@@ -208,6 +212,80 @@ class OrmContractTest {
         assertEquals(setOf("apricot", "banana"), names(f.findBy(emptyMap())))
         assertThrows<OrmException> { f.deleteBy(emptyList<Map<String, Any?>>()) }
         assertEquals(2L, f.countBy(emptyMap()), "the refused delete removed nothing")
+    }
+
+    @TestFactory fun `bulk writes refuse a where with no criteria and change no row`() = case("bulk refuse") {
+        seedWhereRows()
+        val f = finder()
+        val refused = assertThrows<OrmException> { f.deleteBy(emptyMap()) }
+        assertTrue(refused.message!!.contains("deleteAll()"), "the message says what to use instead: ${refused.message}")
+        assertThrows<OrmException> { f.deleteBy(listOf(mapOf("sku" to "x"), emptyMap())) }
+        assertThrows<OrmException> { f.deleteBy(listOf<Map<String, Any?>>(emptyMap())) }
+        assertThrows<OrmException> { f.updateBy(emptyMap(), mapOf("qty" to 9)) }
+        assertThrows<OrmException> { f.updateBy(listOf(mapOf("sku" to "x"), emptyMap()), mapOf("qty" to 9)) }
+        assertThrows<OrmException> { f.updateBy(listOf<Map<String, Any?>>(emptyMap()), mapOf("qty" to 9)) }
+        assertEquals(4L, f.countBy(emptyMap()), "a refused delete removes no row")
+        assertEquals(0L, f.countBy(mapOf("qty" to 9)), "a refused update changes no value")
+        // reads keep TypeORM's meaning: an empty where is every row
+        assertEquals(4L, f.countBy(emptyMap()))
+        assertTrue(f.existsBy(emptyMap()))
+        assertEquals(4, f.findBy(emptyMap()).size)
+        assertEquals(4, f.find(where = listOf(mapOf("sku" to "x"), emptyMap())).size)
+        assertEquals(4, f.count(listOf<Map<String, Any?>>(emptyMap())).toInt())
+    }
+
+    @TestFactory fun `a bulk update that hits a unique violation changes no row`() = case("bulk atomic") {
+        val a = repo.save(item("a1"))
+        val b = repo.save(item("b1"))
+        val taken = "taken-${System.nanoTime()}"                // unused, so both rows would get it
+        assertThrows<DuplicateKeyException> { finder().updateBy(mapOf("name" to In(listOf("a1", "b1"))), mapOf("sku" to taken)) }
+        assertEquals(a.sku, repo.findById(a.id!!)!!.sku, "the first row must not keep the change the second one failed")
+        assertEquals(b.sku, repo.findById(b.id!!)!!.sku)
+        assertEquals(0L, finder().countBy(mapOf("sku" to taken)), "no row may keep the value that was refused")
+    }
+
+    @TestFactory fun `updateBy sets dates that read back and match a filter`() = case("bulk dates") {
+        val a = repo.save(item("a1"))
+        repo.save(item("b1"))
+        val due = LocalDate.of(2030, 2, 3)
+        val checked = LocalDateTime.of(2030, 2, 3, 10, 30)
+        assertEquals(2L, finder().updateBy(mapOf("name" to In(listOf("a1", "b1"))), mapOf("due" to due, "checkedAt" to checked)))
+        val read = assertNotNull(repo.findById(a.id!!))
+        assertEquals(due, read.due, "the entity read gets the date back, as an entity write stores it")
+        assertEquals(checked, read.checkedAt)
+        assertEquals(setOf("a1", "b1"), names(finder().findBy(mapOf("due" to due))))
+        assertEquals(setOf("a1", "b1"), names(finder().findBy(mapOf("checkedAt" to checked))))
+        assertEquals(0L, finder().countBy(mapOf("due" to LocalDate.of(2030, 2, 4))))
+    }
+
+    @TestFactory fun `negation and inequality leave out a row whose column is null, as SQL does`() = case("negation") {
+        repo.saveAll(listOf(item("held", note = "hold"), item("ready", note = "ready"), item("open")))
+        val f = finder()
+        assertEquals(setOf("ready"), names(f.findBy(mapOf("note" to Not("hold")))))
+        assertEquals(1L, f.countBy(mapOf("note" to Not("hold"))))
+        assertEquals(setOf("ready"), names(f.findBy(mapOf("note" to Not(In(listOf("hold")))))))
+        assertEquals(setOf("held", "ready"), names(f.findBy(mapOf("note" to Not(IsNull())))))
+        assertEquals(1L, f.deleteBy(mapOf("note" to Not("hold"))), "the delete matches what the read matched")
+        assertEquals(setOf("held", "open"), names(f.findBy(emptyMap())), "the row with a null note is kept")
+    }
+
+    @TestFactory fun `double negation and negated null checks match as SQL does`() = case("double negation") {
+        repo.saveAll(listOf(item("held", note = "hold"), item("ready", note = "ready"), item("open")))
+        val f = finder()
+        assertEquals(setOf("held"), names(f.findBy(mapOf("note" to Not(Not(Equal("hold")))))), "NOT NOT p is p, so a null row stays out")
+        assertEquals(setOf("open"), names(f.findBy(mapOf("note" to Not(Not(null))))), "NOT NOT null is IS NULL")
+        assertEquals(setOf("held", "ready"), names(f.findBy(mapOf("note" to Not(null)))), "NOT IS NOT NULL is IS NOT NULL")
+        assertEquals(setOf("held", "ready"), names(f.findBy(mapOf("note" to Not(IsNull())))), "NOT IS NULL is IS NOT NULL")
+        assertEquals(1L, f.deleteBy(mapOf("note" to Not(Not(Equal("hold"))))), "the bulk delete removes only the matching row")
+        assertEquals(setOf("ready", "open"), names(f.findBy(emptyMap())), "the rows that did not match are kept, the null one included")
+    }
+
+    @TestFactory fun `NOT IN an empty list matches every row, nulls included`() = case("empty not-in") {
+        repo.saveAll(listOf(item("held", note = "hold"), item("open")))
+        val f = finder()
+        assertEquals(setOf("held", "open"), names(f.findBy(mapOf("note" to Not(In(emptyList<String>()))))), "NOT (x IN ()) holds for every row")
+        assertEquals(setOf("held", "open"), names(f.query { where(Item::note notWithin emptyList<String>()) }), "x NOT IN () holds for every row")
+        assertEquals(2L, f.countBy(mapOf("note" to Not(In(emptyList<String>())))))
     }
 
     @TestFactory fun `find takes where, order, take and skip`() = case("find") {
