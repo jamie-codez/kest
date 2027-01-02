@@ -34,8 +34,8 @@ import java.util.concurrent.ConcurrentHashMap
 import java.util.regex.Pattern
 
 /**
- * MongoDB datastore. Single-document writes are atomic natively; [transaction] and `saveAll` use multi-document
- * transactions, which MongoDB only offers on a replica set or sharded cluster (a single-node replica set is enough).
+ * MongoDB datastore. Single-document writes are atomic natively; [transaction], `saveAll` and the bulk `updateWhere` and `delete` use
+ * multi-document transactions, which MongoDB only offers on a replica set or sharded cluster (a single-node replica set is enough).
  * Pass `transactions = false` for a standalone server: batches then stop being all-or-nothing.
  */
 /** A change to a MongoDB schema, as the data a migration file stores. */
@@ -383,18 +383,26 @@ class MongoDatastore(
         if (s != null) col(meta).countDocuments(s, f, opts) else col(meta).countDocuments(f, opts)
     }
 
-    override fun delete(meta: EntityMeta<*>, query: Query, args: Array<Any?>): Long = guard {
-        val s = current.get()
-        val f = filter(meta, query.where, args)
-        (if (s != null) col(meta).deleteMany(s, f) else col(meta).deleteMany(f)).deletedCount
+    // A bulk write is one transaction when none is open, as saveAll is: updateMany and deleteMany change one document at a time, so a
+    // failure part-way (a duplicate unique value on the second document, say) would otherwise keep the documents already changed.
+    override fun delete(meta: EntityMeta<*>, query: Query, args: Array<Any?>): Long = transaction {
+        guard {
+            val s = current.get()
+            val f = filter(meta, query.where, args)
+            (if (s != null) col(meta).deleteMany(s, f) else col(meta).deleteMany(f)).deletedCount
+        }
     }
 
-    override fun updateWhere(meta: EntityMeta<*>, query: Query, args: Array<Any?>, set: List<Assignment>): Long = guard {
+    override fun updateWhere(meta: EntityMeta<*>, query: Query, args: Array<Any?>, set: List<Assignment>): Long {
         if (set.isEmpty()) throw OrmException("A bulk update needs at least one set(...)")
-        val s = current.get()
-        val f = filter(meta, query.where, args)
-        val u = Updates.combine(set.map { Updates.set(fieldOf(meta.column(it.property)), it.value) })
-        (if (s != null) col(meta).updateMany(s, f, u) else col(meta).updateMany(f, u)).modifiedCount
+        return transaction {
+            guard {
+                val s = current.get()
+                val f = filter(meta, query.where, args)
+                val u = Updates.combine(set.map { Updates.set(fieldOf(meta.column(it.property)), it.value) })
+                (if (s != null) col(meta).updateMany(s, f, u) else col(meta).updateMany(f, u)).modifiedCount
+            }
+        }
     }
 
     override fun ping() { database.runCommand(Document("ping", 1)) }

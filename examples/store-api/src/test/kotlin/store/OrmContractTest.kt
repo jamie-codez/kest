@@ -230,6 +230,16 @@ class OrmContractTest {
         assertEquals(4, f.count(listOf<Map<String, Any?>>(emptyMap())).toInt())
     }
 
+    @TestFactory fun `a bulk update that hits a unique violation changes no row`() = case("bulk atomic") {
+        val a = repo.save(item("a1"))
+        val b = repo.save(item("b1"))
+        val taken = "taken-${System.nanoTime()}"                // unused, so both rows would get it
+        assertThrows<DuplicateKeyException> { finder().updateBy(mapOf("name" to In(listOf("a1", "b1"))), mapOf("sku" to taken)) }
+        assertEquals(a.sku, repo.findById(a.id!!)!!.sku, "the first row must not keep the change the second one failed")
+        assertEquals(b.sku, repo.findById(b.id!!)!!.sku)
+        assertEquals(0L, finder().countBy(mapOf("sku" to taken)), "no row may keep the value that was refused")
+    }
+
     @TestFactory fun `find takes where, order, take and skip`() = case("find") {
         seedWhereRows()
         val f = finder()
