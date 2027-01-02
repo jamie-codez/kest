@@ -36,26 +36,106 @@ interface EntityRepository<T : Any> : CrudRepository<T, Any> {
     fun findByIds(ids: Collection<Any>, columns: List<String>): List<Projection<T>>
     /** A page of rows as Projections of [columns] (see [findPage]). */
     fun findPage(where: Map<String, Any?> = emptyMap(), orderBy: String? = null, descending: Boolean = false, limit: Int? = null, offset: Int? = null, columns: List<String>): List<Projection<T>>
-    /** The rows of a page as Projections of [columns], and the total count of matching rows (see [findAndCount]). */
-    fun findAndCount(where: Map<String, Any?> = emptyMap(), orderBy: String? = null, descending: Boolean = false, limit: Int? = null, offset: Int? = null, columns: List<String>): Pair<List<Projection<T>>, Long>
     fun countBy(where: Map<String, Any?>): Long
     fun existsBy(where: Map<String, Any?>): Boolean
     /** Deletes the rows that match (soft-deletes with a `@DeleteDate`); returns how many. */
     fun deleteBy(where: Map<String, Any?>): Long
+
+    // ---- TypeORM-style where objects: a value may be an operator (MoreThan, Like, In, Not, ...), and a list of maps is an OR ----
+    /** Rows matching any of [where] (TypeORM `where: [{...}, {...}]`). An empty list is refused, so a delete cannot match every row by mistake. */
+    fun findBy(where: List<Map<String, Any?>>): List<T>
+    fun findOneBy(where: List<Map<String, Any?>>): T?
+    fun countBy(where: List<Map<String, Any?>>): Long
+    fun existsBy(where: List<Map<String, Any?>>): Boolean
+    fun deleteBy(where: List<Map<String, Any?>>): Long
+    /**
+     * Sets [values] (property name to value) on the rows matching [where], in one statement (TypeORM `update(criteria, partial)`). Returns how
+     * many rows changed. Soft-deleted rows are skipped, as for the other bulk writes.
+     */
+    fun updateBy(where: Map<String, Any?>, values: Map<String, Any?>): Long
+    fun updateBy(where: List<Map<String, Any?>>, values: Map<String, Any?>): Long
+
+    /**
+     * TypeORM `find({ where, order, take, skip })`: the rows matching [where], ordered by [order] (property name to `"ASC"` or `"DESC"`, in
+     * the order given), skipping [skip] rows and returning at most [take]. Soft-deleted rows are skipped.
+     * ```
+     * users.find(where = mapOf("status" to In(listOf("active", "trial"))), order = mapOf("age" to "DESC", "name" to "ASC"), take = 20, skip = 40)
+     * ```
+     */
+    fun find(where: Map<String, Any?> = emptyMap(), order: Map<String, String> = emptyMap(), take: Int? = null, skip: Int? = null): List<T>
+    /** [find] over an OR of where maps (TypeORM `where: [...]`). */
+    fun find(where: List<Map<String, Any?>>, order: Map<String, String> = emptyMap(), take: Int? = null, skip: Int? = null): List<T>
+    /** TypeORM `count({ where })`: how many rows match [where]. */
+    fun count(where: Map<String, Any?>): Long
+    /** [count] over an OR of where maps. */
+    fun count(where: List<Map<String, Any?>>): Long
     /** A page of rows: ordered by [orderBy] (`"name"`, descending when [descending]), skipping [offset] and returning at most [limit]. */
     fun findPage(where: Map<String, Any?> = emptyMap(), orderBy: String? = null, descending: Boolean = false, limit: Int? = null, offset: Int? = null): List<T>
-    /** The rows of a page and the total count of matching rows, like TypeORM `findAndCount`. */
-    fun findAndCount(where: Map<String, Any?> = emptyMap(), orderBy: String? = null, descending: Boolean = false, limit: Int? = null, offset: Int? = null): Pair<List<T>, Long>
+    /**
+     * TypeORM `findAndCount({ where, order, take, skip })`: the rows of [find] and the count of every row that matches [where], ignoring
+     * [take] and [skip], so the total can size a pager. It returns the same pair as [findAllAndCount].
+     * ```
+     * val (page, total) = users.findAndCount(where = mapOf("active" to true), order = mapOf("name" to "ASC"), take = 20, skip = 40)
+     * ```
+     */
+    fun findAndCount(where: Map<String, Any?> = emptyMap(), order: Map<String, String> = emptyMap(), take: Int? = null, skip: Int? = null): Pair<List<T>, Long>
+    /** [findAndCount] over an OR of where maps (TypeORM `where: [...]`). */
+    fun findAndCount(where: List<Map<String, Any?>>, order: Map<String, String> = emptyMap(), take: Int? = null, skip: Int? = null): Pair<List<T>, Long>
+
+    // ---- TypeORM-style find, findAll and findAllAndCount: where, order, paging, column selection and joins ----
+    /** Every row matching [where], in TypeORM `find` form (see [find]). Soft-deleted rows are skipped. */
+    fun findAll(where: Map<String, Any?>, order: Map<String, String> = emptyMap(), take: Int? = null, skip: Int? = null): List<T>
+    /** The rows matching [where] and their total; the total ignores [take] and [skip] (see [findAndCount]). */
+    fun findAllAndCount(where: Map<String, Any?>, order: Map<String, String> = emptyMap(), take: Int? = null, skip: Int? = null): Pair<List<T>, Long>
+    /**
+     * The rows matching [where] as Projections of [columns], each joined to the related rows of [joins]. A column is a property of the entity,
+     * or `relation.property` for a joined one. At least one column is needed.
+     * ```
+     * shelves.find(where = mapOf("name" to "Main"), columns = listOf("name", "boxes.label"), joins = listOf(Join("boxes", JoinType.RIGHT)))
+     * ```
+     */
+    fun find(where: Map<String, Any?> = emptyMap(), order: Map<String, String> = emptyMap(), take: Int? = null, skip: Int? = null, columns: List<String>, joins: List<Join> = emptyList()): List<Projection<T>>
+    /** Like [find], as `findAll`: every row matching [where]. */
+    fun findAll(where: Map<String, Any?>, order: Map<String, String> = emptyMap(), take: Int? = null, skip: Int? = null, columns: List<String>, joins: List<Join> = emptyList()): List<Projection<T>>
+    /**
+     * [findAndCount] with [columns] and [joins]: the rows as Projections, and the total of matching rows. With joins the total counts the
+     * joined rows, as [find] returns them.
+     */
+    fun findAndCount(where: Map<String, Any?> = emptyMap(), order: Map<String, String> = emptyMap(), take: Int? = null, skip: Int? = null, columns: List<String>, joins: List<Join> = emptyList()): Pair<List<Projection<T>>, Long>
+    /** Like [findAndCount] with [columns] and [joins]: the rows as Projections and the total of joined rows. */
+    fun findAllAndCount(where: Map<String, Any?>, order: Map<String, String> = emptyMap(), take: Int? = null, skip: Int? = null, columns: List<String>, joins: List<Join> = emptyList()): Pair<List<Projection<T>>, Long>
 }
 
 /** The shared implementation of [EntityRepository]; the SQL and MongoDB repositories extend it. */
 abstract class GenericRepository<T : Any>(store: Datastore, meta: EntityMeta<T>, orm: Orm?) : BaseRepository<T, Any>(store, meta, orm), EntityRepository<T> {
+    /**
+     * The condition of one where map: each entry is a property with a plain value (equality, `IS NULL` for `null`) or a [FindOperator].
+     * The entries are ANDed. Every map-based finder, counter, delete and update goes through here, so they all read the same operators.
+     */
+    private fun conditionOf(where: Map<String, Any?>, args: MutableList<Any?>, m: EntityMeta<*> = meta): Condition? {
+        where.keys.forEach { m.column(it) }                          // a clear error for an unknown property
+        val parts = where.map { (property, value) ->
+            when (value) {
+                is FindOperator -> value.build(property, args)
+                // TypeORM's default: a plain null is an error, so a missing value is never matched by accident; IsNull() says it on purpose
+                null -> throw OrmException("Null value encountered in property '$property' of a where condition. Use IsNull() to match null values")
+                else -> { args += value; Cmp(property, Op.EQ, args.size - 1) }
+            }
+        }
+        return when (parts.size) { 0 -> null; 1 -> parts[0]; else -> And(parts) }
+    }
     private fun condition(where: Map<String, Any?>): Pair<Query, Array<Any?>> {
-        val entries = where.entries.toList()
-        entries.forEach { meta.column(it.key) }                      // a clear error for an unknown property
-        val parts = entries.mapIndexed { i, e -> if (e.value == null) Cmp(e.key, Op.IS_NULL) else Cmp(e.key, Op.EQ, i) }
-        val cond: Condition? = when (parts.size) { 0 -> null; 1 -> parts[0]; else -> And(parts) }
-        return Query(cond) to entries.map { it.value }.toTypedArray()
+        val args = ArrayList<Any?>()
+        return Query(conditionOf(where, args)) to args.toTypedArray()
+    }
+    /** The rows matching any of [wheres]. An empty list is refused: it would otherwise read as "every row", and a delete would remove them all. */
+    private fun condition(wheres: List<Map<String, Any?>>): Pair<Query, Array<Any?>> {
+        if (wheres.isEmpty()) throw OrmException("a list of where clauses needs at least one clause: an empty list would match every row")
+        val args = ArrayList<Any?>()
+        val parts = wheres.map { conditionOf(it, args) }
+        // a clause with no conditions matches every row, and so does an OR that contains one
+        val cond: Condition? = if (parts.any { it == null }) null else if (parts.size == 1) parts[0] else Or(parts.map { it!! })
+        return Query(cond) to args.toTypedArray()
     }
     override fun findBy(property: String, value: Any?) = findBy(mapOf(property to value))
     override fun findBy(where: Map<String, Any?>): List<T> = condition(where).let { (q, a) -> findWhere(q, *a) }
@@ -65,14 +145,39 @@ abstract class GenericRepository<T : Any>(store: Datastore, meta: EntityMeta<T>,
     override fun countBy(where: Map<String, Any?>): Long = condition(where).let { (q, a) -> queryCount(q, a) }
     override fun existsBy(where: Map<String, Any?>): Boolean = condition(where).let { (q, a) -> queryExists(q, a) }
     override fun deleteBy(where: Map<String, Any?>): Long = condition(where).let { (q, a) -> queryDelete(q, a) }
+    override fun findBy(where: List<Map<String, Any?>>): List<T> = condition(where).let { (q, a) -> findWhere(q, *a) }
+    override fun findOneBy(where: List<Map<String, Any?>>): T? = findBy(where).firstOrNull()
+    override fun countBy(where: List<Map<String, Any?>>): Long = condition(where).let { (q, a) -> queryCount(q, a) }
+    override fun existsBy(where: List<Map<String, Any?>>): Boolean = condition(where).let { (q, a) -> queryExists(q, a) }
+    override fun deleteBy(where: List<Map<String, Any?>>): Long = condition(where).let { (q, a) -> queryDelete(q, a) }
+    override fun updateBy(where: Map<String, Any?>, values: Map<String, Any?>): Long = updateWith(condition(where), values)
+    override fun updateBy(where: List<Map<String, Any?>>, values: Map<String, Any?>): Long = updateWith(condition(where), values)
+
+    override fun find(where: Map<String, Any?>, order: Map<String, String>, take: Int?, skip: Int?): List<T> = findMatching(condition(where), order, take, skip)
+    override fun find(where: List<Map<String, Any?>>, order: Map<String, String>, take: Int?, skip: Int?): List<T> = findMatching(condition(where), order, take, skip)
+    override fun count(where: Map<String, Any?>): Long = countBy(where)
+    override fun count(where: List<Map<String, Any?>>): Long = countBy(where)
+
+    private fun findMatching(matched: Pair<Query, Array<Any?>>, order: Map<String, String>, take: Int?, skip: Int?): List<T> {
+        checkPaging(take, skip)
+        val (q, a) = matched
+        return findWhere(Query(q.where, ordersOf(order), take, skip), *a)
+    }
+
+    private fun updateWith(matched: Pair<Query, Array<Any?>>, values: Map<String, Any?>): Long {
+        if (values.isEmpty()) throw OrmException("updateBy needs at least one value to set")
+        values.forEach { (property, value) ->
+            meta.column(property)
+            if (value is FindOperator) throw OrmException("updateBy sets values: '$property' cannot be an operator such as MoreThan or Like")
+        }
+        val (q, a) = matched
+        return updateRows(q, values.map { (property, value) -> Assignment(property, value) }, *a)
+    }
     override fun findPage(where: Map<String, Any?>, orderBy: String?, descending: Boolean, limit: Int?, offset: Int?): List<T> {
         val (q, a) = condition(where)
         orderBy?.let { meta.column(it) }
         return findWhere(Query(q.where, if (orderBy == null) emptyList() else listOf(Order(orderBy, descending)), limit, offset), *a)
     }
-    override fun findAndCount(where: Map<String, Any?>, orderBy: String?, descending: Boolean, limit: Int?, offset: Int?): Pair<List<T>, Long> =
-        findPage(where, orderBy, descending, limit, offset) to countBy(where)
-
     // ---- with columns: the same reads as Projections of the named columns ----
     private fun projectedWhere(where: Map<String, Any?>, columns: List<String>, limit: Int? = null, orderBy: String? = null, descending: Boolean = false, offset: Int? = null): List<Projection<T>> {
         val (q, a) = condition(where)
@@ -87,8 +192,77 @@ abstract class GenericRepository<T : Any>(store: Datastore, meta: EntityMeta<T>,
         if (ids.isEmpty()) emptyList() else findProjected(Query(Cmp(meta.idColumn.property, Op.IN, 0), select = columns), ids.toList())
     override fun findPage(where: Map<String, Any?>, orderBy: String?, descending: Boolean, limit: Int?, offset: Int?, columns: List<String>): List<Projection<T>> =
         projectedWhere(where, columns, limit, orderBy, descending, offset)
-    override fun findAndCount(where: Map<String, Any?>, orderBy: String?, descending: Boolean, limit: Int?, offset: Int?, columns: List<String>): Pair<List<Projection<T>>, Long> =
-        findPage(where, orderBy, descending, limit, offset, columns = columns) to countBy(where)
+    // ---- TypeORM-style find, findAll and findAllAndCount: the where objects, with column selection and joins ----
+    override fun findAll(where: Map<String, Any?>, order: Map<String, String>, take: Int?, skip: Int?): List<T> = find(where, order, take, skip)
+    override fun find(where: Map<String, Any?>, order: Map<String, String>, take: Int?, skip: Int?, columns: List<String>, joins: List<Join>): List<Projection<T>> =
+        projectedMatching(where, order, take, skip, columns, joins)
+    override fun findAll(where: Map<String, Any?>, order: Map<String, String>, take: Int?, skip: Int?, columns: List<String>, joins: List<Join>): List<Projection<T>> =
+        find(where, order, take, skip, columns, joins)
+
+    // findAndCount is the one definition of "a page and its total"; findAllAndCount delegates here so the two cannot drift
+    override fun findAndCount(where: Map<String, Any?>, order: Map<String, String>, take: Int?, skip: Int?): Pair<List<T>, Long> =
+        find(where, order, take, skip) to countBy(where)
+    override fun findAndCount(where: List<Map<String, Any?>>, order: Map<String, String>, take: Int?, skip: Int?): Pair<List<T>, Long> =
+        find(where, order, take, skip) to countBy(where)
+    override fun findAndCount(where: Map<String, Any?>, order: Map<String, String>, take: Int?, skip: Int?, columns: List<String>, joins: List<Join>): Pair<List<Projection<T>>, Long> =
+        projectedMatching(where, order, take, skip, columns, joins) to joinedCount(where, joins)
+    override fun findAllAndCount(where: Map<String, Any?>, order: Map<String, String>, take: Int?, skip: Int?): Pair<List<T>, Long> =
+        findAndCount(where, order, take, skip)
+    override fun findAllAndCount(where: Map<String, Any?>, order: Map<String, String>, take: Int?, skip: Int?, columns: List<String>, joins: List<Join>): Pair<List<Projection<T>>, Long> =
+        findAndCount(where, order, take, skip, columns, joins)
+
+    /** Validates the paging of a find: take and skip cannot be negative. */
+    private fun checkPaging(take: Int?, skip: Int?) {
+        if ((take ?: 0) < 0 || (skip ?: 0) < 0) throw OrmException("take and skip cannot be negative")
+    }
+
+    /** The order of a find as [Order]s: a property name to "ASC" or "DESC", in the order given. */
+    private fun ordersOf(order: Map<String, String>): List<Order> = order.map { (property, direction) ->
+        meta.column(property)                                    // a clear error for an unknown property
+        when (direction.uppercase()) {
+            "ASC" -> Order(property, false)
+            "DESC" -> Order(property, true)
+            else -> throw OrmException("the order of '$property' must be \"ASC\" or \"DESC\", not \"$direction\"")
+        }
+    }
+
+    /**
+     * The where of a joined read: the entity's own clauses, then each join's clauses, all compiled into [args] in that order, so one argument
+     * array binds every placeholder. The soft-delete scope of a related table is added by the datastore, not here.
+     */
+    private fun joinedWhere(where: Map<String, Any?>, joins: List<Join>, args: MutableList<Any?>): Pair<Condition?, List<ResolvedJoin>> {
+        val cond = conditionOf(where, args)
+        val resolved = joins.map { j ->
+            val relation = meta.relations[j.relation] ?: throw OrmException("${meta.type.simpleName} has no relation '${j.relation}' to join")
+            ResolvedJoin(relation, j.type, conditionOf(j.where, args, relation.target))
+        }
+        return cond to resolved
+    }
+
+    /** The rows matching [where] as Projections of [columns], joined to [joins]. With no joins this is the same read as [findProjected]. */
+    private fun projectedMatching(where: Map<String, Any?>, order: Map<String, String>, take: Int?, skip: Int?, columns: List<String>, joins: List<Join>): List<Projection<T>> {
+        if (columns.isEmpty()) throw OrmException("name the columns to read: a find with columns or joins returns Projections")
+        columns.forEach { c ->
+            val rel = c.substringBefore('.', "")
+            if (rel.isNotEmpty() && joins.none { it.relation == rel }) throw OrmException("'$c' is a column of '$rel', which is not joined: add Join(\"$rel\") to the query")
+        }
+        checkPaging(take, skip)
+        val args = ArrayList<Any?>()
+        val (cond, resolved) = joinedWhere(where, joins, args)
+        val query = Query(cond, ordersOf(order), take, skip, select = columns)
+        if (resolved.isEmpty()) return findProjected(query, *args.toTypedArray())
+        val (q, a) = prepared(query, args.toTypedArray())
+        return store.projectJoined(meta, q, a, resolved).map { Projection<T>(it) }
+    }
+
+    /** The joined rows that [where] and [joins] match, ignoring paging: the total a paged joined read is counted against. */
+    private fun joinedCount(where: Map<String, Any?>, joins: List<Join>): Long {
+        val args = ArrayList<Any?>()
+        val (cond, resolved) = joinedWhere(where, joins, args)
+        if (resolved.isEmpty()) return queryCount(Query(cond), args.toTypedArray())
+        val (q, a) = prepared(Query(cond), args.toTypedArray())
+        return store.countJoined(meta, q, a, resolved)
+    }
 }
 
 /** Hands out one repository per (entity, data source), for generated code that has an `@InjectRepository` parameter. */

@@ -43,4 +43,14 @@ class KestProcessor(codegen: CodeGenerator, logger: KSPLogger) : SymbolProcessor
         // what could not be written yet (unresolved types) is presented again next round
         return env.deferred.toList()
     }
+
+    /**
+     * KSP calls this once it has stopped running rounds. A module still waiting here will never get its descriptor in this build, so say
+     * so and fail the build, instead of letting the app start without it and fail at run time with "No generated descriptor".
+     */
+    override fun finish() {
+        env.waiting.forEach { (fqn, waiting) ->
+            env.logger.error("@Module $fqn has no descriptor: ${waiting.second}. KSP stopped without resolving it; the type must be on the compile classpath and generated before this module's round.", waiting.first)
+        }
+    }
 }

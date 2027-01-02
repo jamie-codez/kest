@@ -10,6 +10,12 @@ interface CrudRepository<T : Any, ID : Any> {
     /** All or nothing: if one entity fails, none are stored. */
     fun saveAll(entities: List<T>): List<T>
 
+    /**
+     * Inserts every entity as a new row, in one batch. All or nothing: a duplicate key stores none of them. Unlike [saveAll], an entity
+     * whose row already exists is an error, not an update.
+     */
+    fun insertMany(entities: List<T>): List<T>
+
     fun findById(id: ID): T?
 
     /** Java-friendly [findById]. */
@@ -177,6 +183,9 @@ abstract class BaseRepository<T : Any, ID : Any>(
         else -> store.transaction { entities.map { save(it) } }
     }
 
+    override fun insertMany(entities: List<T>): List<T> =
+        if (entities.isEmpty()) emptyList() else store.insertAll(meta, entities.map { Soft.stamp(meta, it, true) })
+
     private val soft = meta.deleteColumn != null
 
     /** The row with [id] that this repository owns: soft-deleted rows only when [live] is false. A plain store lookup when no filter applies. */
@@ -284,7 +293,7 @@ abstract class BaseRepository<T : Any, ID : Any>(
         if (soft) findAll().onEach { store.update(meta, Soft.stamp(meta, Soft.deleted(meta, it, restore = false), false)) }.size.toLong()
         else Soft.scoped(meta, Query.ALL, NO_ARGS).let { (q, a) -> store.delete(meta, q, a) }
     /** Resolves conditions on related entities the datastore cannot join itself, see [RelationFilters]. */
-    private fun prepared(q: Query, args: Array<Any?>): Pair<Query, Array<Any?>> =
+    protected fun prepared(q: Query, args: Array<Any?>): Pair<Query, Array<Any?>> =
         Soft.scoped(meta, q, args).let { (sq, sa) -> RelationFilters.resolve(meta, store, sq, sa, ::storeFor) }
     private fun scopedFind(q: Query, args: Array<Any?>): List<T> = Soft.scoped(meta, q, args).let { (sq, sa) -> store.find(meta, sq, sa) }
 
