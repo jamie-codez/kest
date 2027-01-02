@@ -34,11 +34,19 @@ class MappedTypesContributor {
             if (name.isBlank()) { env.logger.error("@MappedType needs a name", spec); continue }
             val pkg = spec.packageName.asString()
             if (!done.add("$pkg.$name")) continue
+            val clash = resolver.getClassDeclarationByName(resolver.getKSNameFromString("$pkg.$name"))?.takeUnless { it.isWrittenByKest() }
+            if (clash != null) {
+                env.logger.error("@MappedType $name: $pkg.$name is already declared in ${clash.containingFile?.fileName ?: "another file"}. The generated class would be a second declaration of it. Give this mapped type another name, or remove the hand-written class.", spec)
+                continue
+            }
             generate(spec, a, name, pkg, env)
             wrote = true
         }
         return wrote
     }
+
+    // a class the processor wrote earlier (its output lives under build/generated), so a rerun may replace it
+    private fun KSClassDeclaration.isWrittenByKest(): Boolean = containingFile?.filePath?.contains("/build/generated/") == true
 
     private fun generate(spec: KSClassDeclaration, a: KSAnnotation, name: String, pkg: String, env: Env) {
         val ann = KsAnn(a)
