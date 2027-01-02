@@ -3,7 +3,12 @@ package io.kest.core
 /** A bad page number, page size or sort in a request for a page. The HTTP layer answers it with 400. */
 class InvalidPagingException(message: String) : IllegalArgumentException(message)
 
+/** The direction of one sort key. Pass it where a sort is named: `order = mapOf("name" to SortDirection.DESC)`, `findPage(orderBy = "name", direction = SortDirection.DESC)`. */
+enum class SortDirection { ASC, DESC }
+
 class SortOrder(val property: String, val descending: Boolean = false) {
+    constructor(property: String, direction: SortDirection) : this(property, direction == SortDirection.DESC)
+    val direction: SortDirection get() = if (descending) SortDirection.DESC else SortDirection.ASC
     override fun toString() = (if (descending) "-" else "") + property
 }
 
