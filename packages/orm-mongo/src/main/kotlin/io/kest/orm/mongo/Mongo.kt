@@ -417,14 +417,25 @@ class MongoDatastore(
     private fun cond(m: EntityMeta<*>, c: Condition, args: Array<Any?>): Bson = when (c) {
         is And -> Filters.and(c.parts.map { cond(m, it, args) })
         is Or -> Filters.or(c.parts.map { cond(m, it, args) })
-        is Not -> Filters.nor(cond(m, c.inner, args))
+        // SQL's negations (<>, NOT IN, NOT (...)) are unknown for a null column, so such a row is not matched. MongoDB's $ne, $nin and $nor match
+        // null and missing fields, so each negation of one column also requires the column to be set. A negation over several columns (a Not of
+        // an And or an Or) keeps MongoDB's $nor: a per-column guard would be wrong there, so it can differ from SQL when a column is null.
+        is Not -> {
+            val negated = Filters.nor(cond(m, c.inner, args))
+            val inner = c.inner
+            if (inner is Cmp) Filters.and(negated, Filters.ne(fieldOf(m.column(inner.property)), null)) else negated
+        }
+        // the orm resolves these into IN conditions before a document store sees them (see RelationFilters)
+        is Match -> throw OrmException("internal: a condition on related rows (${c.relation}) reached MongoDB unresolved")
         is Cmp -> {
             if ('.' in c.property) throw OrmException("Filtering on a related entity ('${c.property}') needs a SQL datastore; MongoDB documents hold no joins. Load the relation with fetch() or query the other collection first")
             val col = m.column(c.property)
             val f = fieldOf(col)
             fun arg(i: Int = c.arg): Any? = if (col.id) idToBson(m, args[i]) else toBson(col.type, args[i])
             when (c.op) {
-                Op.EQ -> Filters.eq(f, arg()); Op.NE -> Filters.ne(f, arg())
+                Op.EQ -> Filters.eq(f, arg())
+                // `<>` is unknown for a null column in SQL, so a null field is not matched here either (see Not above)
+                Op.NE -> Filters.and(Filters.ne(f, arg()), Filters.ne(f, null))
                 Op.LT -> Filters.lt(f, arg()); Op.LE -> Filters.lte(f, arg())
                 Op.GT -> Filters.gt(f, arg()); Op.GE -> Filters.gte(f, arg())
                 Op.LIKE -> Filters.regex(f, "^" + likeToRegex(args[c.arg].toString()) + "$")
@@ -432,7 +443,7 @@ class MongoDatastore(
                 Op.ENDS_WITH -> Filters.regex(f, Pattern.quote(args[c.arg].toString()) + "$")
                 Op.CONTAINS -> Filters.regex(f, Pattern.quote(args[c.arg].toString()))
                 Op.IN -> Filters.`in`(f, (args[c.arg] as Collection<*>).map { toBsonValue(col, m, it) })
-                Op.NOT_IN -> Filters.nin(f, (args[c.arg] as Collection<*>).map { toBsonValue(col, m, it) })
+                Op.NOT_IN -> Filters.and(Filters.nin(f, (args[c.arg] as Collection<*>).map { toBsonValue(col, m, it) }), Filters.ne(f, null))
                 Op.BETWEEN -> Filters.and(Filters.gte(f, arg()), Filters.lte(f, arg(c.arg + 1)))
                 Op.IS_NULL -> Filters.eq(f, null)
                 Op.IS_NOT_NULL -> Filters.ne(f, null)

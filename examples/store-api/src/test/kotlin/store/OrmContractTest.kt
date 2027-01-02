@@ -258,6 +258,17 @@ class OrmContractTest {
         assertEquals(0L, finder().countBy(mapOf("due" to LocalDate.of(2030, 2, 4))))
     }
 
+    @TestFactory fun `negation and inequality leave out a row whose column is null, as SQL does`() = case("negation") {
+        repo.saveAll(listOf(item("held", note = "hold"), item("ready", note = "ready"), item("open")))
+        val f = finder()
+        assertEquals(setOf("ready"), names(f.findBy(mapOf("note" to Not("hold")))))
+        assertEquals(1L, f.countBy(mapOf("note" to Not("hold"))))
+        assertEquals(setOf("ready"), names(f.findBy(mapOf("note" to Not(In(listOf("hold")))))))
+        assertEquals(setOf("held", "ready"), names(f.findBy(mapOf("note" to Not(IsNull())))))
+        assertEquals(1L, f.deleteBy(mapOf("note" to Not("hold"))), "the delete matches what the read matched")
+        assertEquals(setOf("held", "open"), names(f.findBy(emptyMap())), "the row with a null note is kept")
+    }
+
     @TestFactory fun `find takes where, order, take and skip`() = case("find") {
         seedWhereRows()
         val f = finder()
